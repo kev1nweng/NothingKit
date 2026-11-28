@@ -44,13 +44,6 @@ object AospQuickSettingsHook : Hook {
     private const val QQS_TOP_PADDING_DP = 12f
     private const val GRID_TOP_PADDING_DP = 8f
     private const val BRIGHTNESS_VERTICAL_PADDING_DP = 4f
-    private const val EDIT_BUTTON_DP = 48f
-    private const val EDIT_TOP_PADDING_DP = 4f
-    private const val EDIT_ICON_PADDING_DP = 12f
-    private const val FALLBACK_TILE_RADIUS_DP = 20f
-    private const val ICON_INSET_DP = 4f
-    /** AOSP's inactive radius: larger than half the tile, so a pill / circle. */
-    private const val PILL_RADIUS_DP = 50f
     // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
     private const val TILE_LABEL_GAP_DP = 12f
     private const val PAGER_DOTS_PADDING_DP = 8f
@@ -100,7 +93,6 @@ object AospQuickSettingsHook : Hook {
             }
         }
 
-        installTileShapes(ctx)
         installLargeTiles(ctx)
         installEditTiles(ctx)
         installTileLayout(ctx)
@@ -873,34 +865,4 @@ object AospQuickSettingsHook : Hook {
         }
     }
 
-    private fun installTileShapes(ctx: HookContext) {
-        val defaults = ctx.findClassOrNull(TILE_DEFAULTS)
-        if (defaults == null) {
-            ctx.logError("CommonTileDefaults not found; tiles keep AOSP's corners")
-            return
-        }
-        val tileRadius by lazy {
-            HostResources.dimenDp("qs_large_corner_radius", Packages.SYSTEM_UI) ?: FALLBACK_TILE_RADIUS_DP
-        }
-        // AOSP morphs a pill (off) into a rounded rectangle (on). Keep the pill and use Nothing's
-        // own tile radius for the rectangle; the icon background follows concentrically.
-        val iconRadius by lazy { (tileRadius - ICON_INSET_DP).coerceAtLeast(0f) }
-        val overrides = mapOf<String, () -> Float>(
-            "getActiveTileCornerRadius" to { tileRadius },
-            "getInactiveTileCornerRadius" to { PILL_RADIUS_DP },
-            "getActiveIconCornerRadius" to { iconRadius },
-            "getInactiveIconCornerRadius" to { PILL_RADIUS_DP },
-        )
-        for ((name, value) in overrides) {
-            val method = defaults.declaredMethods.singleOrNull { it.name == name && it.parameterCount == 2 }
-            if (method == null) {
-                ctx.logError("CommonTileDefaults.$name not found")
-                continue
-            }
-            ctx.module.hook(method).intercept { chain ->
-                chain.proceed()
-                value()
-            }
-        }
-    }
 }
