@@ -421,6 +421,7 @@ object AospQuickSettingsHook : Hook {
         }.getOrDefault(emptyList())
         val mediaScenes = setOf(shadeScene, quickSettingsScene) + qsInternal
         val mediaModifier = padding.invoke(null, fillMaxWidth.invoke(null, modifierCompanion, 1f), SIDE_PADDING_DP, 0f)
+        val shadeMediaModifier = fillMaxWidth.invoke(null, modifierCompanion, 1f)
         if (mediaKey == null || element == null) {
             ctx.logError("Media carousel element not found; media keeps Nothing's width")
         } else {
@@ -431,7 +432,8 @@ object AospQuickSettingsHook : Hook {
                     return@intercept chain.proceed()
                 }
                 val args = chain.args.toTypedArray()
-                args[1] = mediaModifier
+                // The shade's column is already inset like the tiles; QS's media box spans the screen.
+                args[1] = if (getContentKey.invoke(chain.thisObject) == shadeScene) shadeMediaModifier else mediaModifier
                 chain.proceed(args)
             }
         }
