@@ -7,7 +7,10 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Picture
 import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import io.github.kev1nweng.nothingkit.shared.Features
@@ -30,12 +33,17 @@ import kotlin.math.pow
  * In all of them waking rises with easeOutExpo over 500ms; in the first two the content also
  * fades in from 0 with easeOutExpo (a visible AOD keeps its alpha).
  *
- * Waking right after locking from an app or home (before the GONE → AOD entry has finished) must
- * not rise: the AOD content is already in place, while `currentTranslationY` reads a large
- * leftover offset. Some lockscreen views are also rebound then and subscribe mid-transition,
- * missing `onStart`; every subscriber of one transition therefore shares one start value. While
- * they are rebound, `AodBurnInViewModel.movement` also emits Nothing's leftover entry offset
- * (~550px) for a frame, so during AOD → LOCKSCREEN the burn-in layer is pinned to our value.
+ * Waking right after locking from an app or home cuts into the GONE → AOD entry, where
+ * `currentTranslationY` reads Nothing's entry offset (~550px) rather than what is on screen. So
+ * AOD → LOCKSCREEN rises from the translation the burn-in layer last applied before the wake.
+ * Some lockscreen views are also rebound then and subscribe mid-transition, missing `onStart`;
+ * every subscriber of one transition therefore shares one start value. While they are rebound,
+ * `AodBurnInViewModel.movement` emits the entry offset for a frame, so during AOD → LOCKSCREEN
+ * the burn-in layer is pinned to our value. Nothing also starts that interrupting transition far
+ * along (progress ~0.8, done in ~150ms), so the AOD rise runs on its own [DURATION_MS] clock from
+ * the wake, re-running the layer every frame, instead of following the transition's progress.
+ * That clock advances at most [MAX_FRAME_MS] per frame: SystemUI stalls while it rebinds the
+ * lockscreen, and the rise should pause through a stall rather than jump ahead after it.
  *
  * Going to sleep, the clock, widgets, media, shortcuts and indication are each hidden by their
  * own doze-aware gate as soon as the transition starts. Instead of fighting every gate, when the
@@ -56,6 +64,9 @@ object LockscreenWakeAnimationHook : Hook {
 
     const val DURATION_MS = 500L
     const val FADE_OUT_MS = 500L
+
+    /** The most one frame advances our AOD rise clock. */
+    private const val MAX_FRAME_MS = 20L
 
     /** How long after going to AOD / DOZING from an app or home a wake counts as interrupting it. */
     private const val ENTRY_WINDOW_MS = 1000L
@@ -105,8 +116,15 @@ object LockscreenWakeAnimationHook : Hook {
     /** Progress (0..1) of the running DOZING → LOCKSCREEN transition, or null. */
     @Volatile private var dozingWakeProgress: Float? = null
 
-    /** Progress (0..1) of the running AOD → LOCKSCREEN transition, or null. */
+    /** Whether the burn-in layer hook is installed (so [layerX] / [layerY] are tracked). */
+    @Volatile private var burnInHooked = false
+
+    /** Progress (0..1) of our own AOD → LOCKSCREEN rise, or null when none runs. */
     @Volatile private var aodWakeProgress: Float? = null
+
+    /** Drives [aodWakeProgress] frame by frame while set. Main thread. */
+    private var aodWakeFrameCallback: Choreographer.FrameCallback? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     /** The snapshot fading out on top of the shade window, if any. Main thread. */
     private var fadeOut: ValueAnimator? = null
@@ -118,6 +136,13 @@ object LockscreenWakeAnimationHook : Hook {
     /** True when waking cuts into the entry to AOD / DOZING from an app or home. */
     private fun interruptedEntry(): Boolean =
         sleepFrom != "LOCKSCREEN" && SystemClock.uptimeMillis() - sleepAt < ENTRY_WINDOW_MS
+
+    /** Translation the burn-in layer last applied to non-clock content, outside our override. */
+    @Volatile private var layerX = 0f
+    @Volatile private var layerY = 0f
+
+    /** [layerX] / [layerY] when the current AOD → LOCKSCREEN transition started. */
+    @Volatile private var aodWakeFrom: Pair<Float, Float>? = null
 
     override fun install(ctx: HookContext) {
         val cl = ctx.classLoader
@@ -148,6 +173,10 @@ object LockscreenWakeAnimationHook : Hook {
                         lastFrom = getFrom.invoke(info)?.toString()
                         lastTo = getTo.invoke(info)?.toString()
                         transitionSeq++
+                        val aodWake = lastFrom == "AOD" && lastTo == "LOCKSCREEN" && burnInHooked
+                        aodWakeFrom = if (aodWake) layerX to layerY else null
+                        if (aodWake) aodWakeProgress = 0f
+                        mainHandler.post { restartAodWake(aodWake) }
                         if (lastTo == "AOD" || lastTo == "DOZING") {
                             sleepFrom = lastFrom
                             sleepAt = SystemClock.uptimeMillis()
@@ -213,8 +242,8 @@ object LockscreenWakeAnimationHook : Hook {
         }
         check(builders.size == 2) { "FlowBuilder.sharedFlow* not found: ${builders.map { it.name }}" }
         val invoke1 = function1.getMethod("invoke", Any::class.java)
-        /** Called on every DOZING → LOCKSCREEN step; set up by step 3. */
-        var onDozingWakeStep: (Float) -> Unit = {}
+        /** Called on every DOZING / AOD → LOCKSCREEN step; set up by step 3. */
+        var onWakeStep: (Float) -> Unit = {}
         for (builder in builders) {
             ctx.module.hook(builder).intercept { chain ->
                 val p = pending.get() ?: return@intercept chain.proceed()
@@ -240,9 +269,16 @@ object LockscreenWakeAnimationHook : Hook {
                             val seq = transitionSeq
                             // The first subscriber to start this transition decides for all.
                             if (translationStarts[p.key]?.first != seq) {
-                                translationStarts[p.key] = seq to (if (interruptedEntry()) 0f else p.current())
+                                // From AOD: where the content is on screen. The burn-in layer
+                                // only exists with the Compose lockscreen; else Nothing's value.
+                                val shown = aodWakeFrom?.takeIf { !p.fromDozing && burnInHooked }
+                                val start = when {
+                                    shown != null -> if (p.key.endsWith(".x")) shown.first else shown.second
+                                    else -> p.current()
+                                }
+                                translationStarts[p.key] = seq to start
                             }
-                            if (p.fromDozing) dozingWakeProgress = 0f else aodWakeProgress = 0f
+                            if (p.fromDozing) dozingWakeProgress = 0f
                             result
                         }
                         args[2] = function(function1) { step ->
@@ -250,11 +286,11 @@ object LockscreenWakeAnimationHook : Hook {
                             val start = translationStarts[p.key]?.takeIf { it.first == transitionSeq }?.second ?: 0f
                             if (p.fromDozing) {
                                 dozingWakeProgress = if (t >= 1f) null else t
-                                onDozingWakeStep(t)
-                            } else {
-                                aodWakeProgress = if (t >= 1f) null else t
+                                onWakeStep(t)
                             }
-                            start * (1f - easeOutExpo(t))
+                            // From AOD our own clock drives the rise (see restartAodWake).
+                            val progress = if (!p.fromDozing && aodWakeFrom != null) aodWakeProgress ?: 1f else t
+                            start * (1f - easeOutExpo(progress))
                         }
                     }
                 }
@@ -286,28 +322,38 @@ object LockscreenWakeAnimationHook : Hook {
             val frame = snapshotState.getMethod(
                 "mutableStateOf", Any::class.java, ctx.findClass("androidx.compose.runtime.SnapshotMutationPolicy"),
             ).invoke(null, 0f, snapshotState.getMethod("structuralEqualityPolicy").invoke(null))
-            onDozingWakeStep = { t -> runCatching { setValue.invoke(frame, t) } }
+            onWakeStep = { t -> runCatching { setValue.invoke(frame, t) } }
+            onAodWakeFrame = onWakeStep
 
             var startX = 0f
             var startY = 0f
             var started = false
             ctx.deoptimize(burnInLayer)
+            burnInHooked = true
             ctx.module.hook(burnInLayer).intercept { chain ->
                 val aodProgress = aodWakeProgress
                 if (aodProgress != null && lastFrom == "AOD" && lastTo == "LOCKSCREEN") {
+                    // Nothing's movement flow updates sparsely while the lockscreen is rebound;
+                    // reading the step state makes every step re-run this layer.
+                    getValue.invoke(frame)
                     val result = chain.proceed()
                     val layer = chain.getArg(2)
                     val k = 1f - easeOutExpo(aodProgress)
-                    fun start(axis: String) = translationStarts["AodToLockscreenTransitionViewModel.$axis"]
-                        ?.takeIf { it.first == transitionSeq }?.second ?: 0f
-                    if (!(chain.getArg(0) as Boolean)) setTranslationX.invoke(layer, start("x") * k)
-                    setTranslationY.invoke(layer, start("y") * k)
+                    val (fromX, fromY) = aodWakeFrom ?: (0f to 0f)
+                    if (!(chain.getArg(0) as Boolean)) setTranslationX.invoke(layer, fromX * k)
+                    setTranslationY.invoke(layer, fromY * k)
                     return@intercept result
                 }
                 val progress = dozingWakeProgress
                 if (progress == null || lastFrom != "DOZING" || lastTo != "LOCKSCREEN") {
                     started = false
-                    return@intercept chain.proceed()
+                    val result = chain.proceed()
+                    if (!(chain.getArg(0) as Boolean)) {
+                        val layer = chain.getArg(2)
+                        layerX = getTranslationX.invoke(layer) as Float
+                        layerY = getTranslationY.invoke(layer) as Float
+                    }
+                    return@intercept result
                 }
                 getValue.invoke(frame)
                 val result = chain.proceed()
@@ -359,6 +405,45 @@ object LockscreenWakeAnimationHook : Hook {
             fadeOut?.cancel()
             chain.proceed()
         }
+    }
+
+    /** Re-runs the burn-in layer for a frame of the AOD rise; set up with the layer hook. */
+    private var onAodWakeFrame: (Float) -> Unit = {}
+
+    /** Starts our own AOD → LOCKSCREEN rise clock if [start], else stops it. Main thread. */
+    private fun restartAodWake(start: Boolean) {
+        aodWakeFrameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        aodWakeFrameCallback = null
+        if (!start) {
+            aodWakeProgress = null
+            return
+        }
+        val scale = ValueAnimator.getDurationScale().takeIf { it > 0f } ?: 1f
+        var elapsed = 0f
+        var lastFrame = 0L
+        aodWakeProgress = 0f
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (aodWakeFrameCallback !== this) return
+                if (lastFrame != 0L) {
+                    val dt = ((frameTimeNanos - lastFrame) / 1_000_000L).coerceIn(0L, MAX_FRAME_MS)
+                    elapsed += dt / scale
+                }
+                lastFrame = frameTimeNanos
+                val t = (elapsed / DURATION_MS).coerceAtMost(1f)
+                if (t >= 1f) {
+                    aodWakeProgress = null
+                    aodWakeFrameCallback = null
+                    onAodWakeFrame(2f) // one last layer pass at rest
+                } else {
+                    aodWakeProgress = t
+                    onAodWakeFrame(t)
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+        }
+        aodWakeFrameCallback = callback
+        Choreographer.getInstance().postFrameCallback(callback)
     }
 
     /** Draws [root] into a bitmap and fades that out on top of it. Main thread. */
