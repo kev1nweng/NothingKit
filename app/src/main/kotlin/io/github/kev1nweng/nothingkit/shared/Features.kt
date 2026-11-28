@@ -83,6 +83,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val UNLOCK_ZOOM_ANIMATION = Feature(
+        key = "unlock_zoom_animation",
+        category = Category.LOCKSCREEN,
+        title = "解锁放大动画",
+        summary = "解锁时应用或桌面从屏幕中心 90% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val BOUNCER_MESSAGE_SIZE = Feature(
         key = "bouncer_message_size",
         category = Category.BOUNCER,
@@ -162,6 +170,7 @@ object Features {
         LOCKSCREEN_HIDE_NAV_HANDLE,
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
+        UNLOCK_ZOOM_ANIMATION,
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,
         BOUNCER_EMERGENCY_ALIGN,
