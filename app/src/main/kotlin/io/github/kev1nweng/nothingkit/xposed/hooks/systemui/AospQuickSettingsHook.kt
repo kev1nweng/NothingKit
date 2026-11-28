@@ -50,9 +50,8 @@ object AospQuickSettingsHook : Hook {
     private const val FALLBACK_TILE_RADIUS_DP = 20f
     private const val ICON_INSET_DP = 4f
     private const val ACTIVE_RADIUS_RATIO = 24f / 36f
-    // AOSP: 72dp tile, 56dp toggle target, 8dp start padding, 6dp icon-label gap. Keep the toggle
-    // target, give it Nothing-like breathing room around it.
-    private const val TILE_HEIGHT_DP = 80f
+    // AOSP: 72dp tile, 56dp toggle target, 8dp start padding, 6dp icon-label gap. Keep the tile and
+    // toggle target sizes, only widen the horizontal spacing inside the tile.
     private const val TILE_START_PADDING_DP = 12f
     private const val TILE_LABEL_GAP_DP = 12f
 
@@ -566,7 +565,6 @@ object AospQuickSettingsHook : Hook {
             return
         }
         val dims = mapOf(
-            "getTileHeight" to TILE_HEIGHT_DP,
             "getStartPadding" to TILE_START_PADDING_DP,
             "getTileArrangementPadding-D9Ej5fM" to TILE_LABEL_GAP_DP,
         )
