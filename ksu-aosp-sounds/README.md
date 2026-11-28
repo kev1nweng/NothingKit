@@ -5,6 +5,11 @@ Material set from `frameworks/base/data/sounds` (Apache 2.0), to `/product/media
 Nothing's own sounds and defaults are untouched. In Nothing's sound picker they show up
 under "Machines" (built-in sounds that are not on Nothing's own list).
 
+It also adds AOSP's UI sounds (lock, unlock, charging, low battery, dock, camera shutter…) to
+`/product/media/audio/ui_aosp/` under the same file names as Nothing's `ui/`. NothingKit's
+"使用 AOSP 音效" switch points the system sound paths there; for the lock and screenshot sounds,
+which SystemUI loads itself, turn off "Umount modules" for `com.android.systemui` too.
+
 ## Requirements
 
 - A KernelSU metamodule to mount module files (KernelSU 3.x mounts nothing by itself),

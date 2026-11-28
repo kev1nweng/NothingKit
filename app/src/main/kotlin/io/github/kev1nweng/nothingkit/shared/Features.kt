@@ -19,6 +19,7 @@ enum class Category(val title: String) {
     LOCKSCREEN("锁屏"),
     BOUNCER("密码界面"),
     NAVIGATION("导航"),
+    SOUND("声音"),
     DEBUG("调试"),
     ;
 
@@ -35,6 +36,7 @@ enum class Category(val title: String) {
 object Packages {
     const val SYSTEM_UI = "com.android.systemui"
     const val NOTHING_LAUNCHER = "com.nothing.launcher"
+    const val SETTINGS = "com.android.settings"
 }
 
 object ModulePrefs {
@@ -147,6 +149,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val AOSP_UI_SOUNDS = Feature(
+        key = "aosp_ui_sounds",
+        category = Category.SOUND,
+        title = "“使用 AOSP 音效”开关",
+        summary = "在系统设置“声音与振动 → 系统提示音和振动”里加一个开关，把锁屏、充电、低电量、底座和截屏提示音换成原生 Android 音效。需要安装 ksu-aosp-sounds 模块，并为 SystemUI 关闭“卸载模块”",
+        targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -178,6 +188,7 @@ object Features {
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
         LAUNCHER_ANIM_EXPO,
+        AOSP_UI_SOUNDS,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
     )
