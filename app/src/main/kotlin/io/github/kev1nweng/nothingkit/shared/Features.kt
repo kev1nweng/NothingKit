@@ -131,6 +131,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val LAUNCHER_ANIM_EXPO = Feature(
+        key = "launcher_anim_expo",
+        category = Category.NAVIGATION,
+        title = "应用动画 easeOutExpo",
+        summary = "打开应用、上滑回桌面和多任务的动画统一改为 500ms easeOutExpo",
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -160,6 +168,7 @@ object Features {
         BOUNCER_PIN_DOTS_POSITION,
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
+        LAUNCHER_ANIM_EXPO,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
     )

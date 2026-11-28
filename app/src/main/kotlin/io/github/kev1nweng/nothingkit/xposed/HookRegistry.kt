@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed
 
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
@@ -33,6 +34,7 @@ object HookRegistry {
         BouncerPinDotsPositionHook,
         BouncerSwipeFollowHook,
         NavHandleWidthHook,
+        LauncherAnimExpoHook,
         DebugProbeHook,
         AllowSecureCaptureHook,
     )
