@@ -4,6 +4,8 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.settings.SarasaFontSettingsHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.system.SarasaFontSystemHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospQuickSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospUiSoundsHook
@@ -47,6 +49,8 @@ object HookRegistry {
         ShadeQsExpoHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
+        SarasaFontSettingsHook,
+        SarasaFontSystemHook,
         DebugProbeHook,
         AllowSecureCaptureHook,
     )

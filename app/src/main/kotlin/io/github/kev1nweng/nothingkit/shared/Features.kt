@@ -21,6 +21,7 @@ enum class Category(val title: String) {
     NAVIGATION("导航"),
     SHADE("快捷设置"),
     SOUND("声音"),
+    FONT("字体"),
     DEBUG("调试"),
     ;
 
@@ -38,6 +39,9 @@ object Packages {
     const val SYSTEM_UI = "com.android.systemui"
     const val NOTHING_LAUNCHER = "com.nothing.launcher"
     const val SETTINGS = "com.android.settings"
+
+    /** system_server; the libxposed scope name of the system framework. */
+    const val SYSTEM = "system"
 }
 
 object ModulePrefs {
@@ -182,6 +186,14 @@ object Features {
         targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
     )
 
+    val SARASA_FONT = Feature(
+        key = "sarasa_font",
+        category = Category.FONT,
+        title = "“更纱黑体”系统字体",
+        summary = "在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic SC 选项，选中并重启后作为系统默认字体。需要安装 ksu-sarasa-font 模块，并在作用域里勾选“系统框架”",
+        targets = setOf(Packages.SETTINGS, Packages.SYSTEM),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -217,6 +229,7 @@ object Features {
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,
         AOSP_UI_SOUNDS,
+        SARASA_FONT,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
     )

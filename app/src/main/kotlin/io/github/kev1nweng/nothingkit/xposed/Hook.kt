@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed
 
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import io.github.kev1nweng.nothingkit.shared.Feature
 import io.github.libxposed.api.XposedInterface
@@ -16,13 +17,15 @@ interface Hook {
     fun install(ctx: HookContext)
 }
 
-/** What a hook gets when it is installed into a target package. */
+/** What a hook gets when it is installed into a target package (or system_server). */
 class HookContext(
     val module: XposedModule,
-    val param: PackageReadyParam,
+    val packageName: String,
+    val classLoader: ClassLoader,
+    private val applicationInfo: ApplicationInfo?,
 ) {
-    val packageName: String get() = param.packageName
-    val classLoader: ClassLoader get() = param.classLoader
+    constructor(module: XposedModule, param: PackageReadyParam) :
+        this(module, param.packageName, param.classLoader, param.applicationInfo)
 
     fun findClass(name: String): Class<*> = Class.forName(name, false, classLoader)
 
@@ -30,7 +33,7 @@ class HookContext(
 
     /** The package's Application class as declared in its manifest, if any. */
     fun applicationClassOrNull(): Class<*>? =
-        param.applicationInfo.className?.let { findClassOrNull(it) }
+        applicationInfo?.className?.let { findClassOrNull(it) }
 
     /**
      * Hooks a method by name and parameter types, declared on [clazz] or the nearest superclass

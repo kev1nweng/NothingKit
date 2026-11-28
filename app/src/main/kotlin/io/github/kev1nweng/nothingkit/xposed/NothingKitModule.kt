@@ -6,6 +6,8 @@ import io.github.kev1nweng.nothingkit.shared.ModulePrefs
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
+import io.github.kev1nweng.nothingkit.shared.Packages
 
 /**
  * Entry point, listed in META-INF/xposed/java_init.list.
@@ -40,9 +42,22 @@ class NothingKitModule : XposedModule() {
             }
         }
         if (candidates.isEmpty()) return
+        installAll(HookContext(this, param), candidates)
+    }
 
+    /** system_server is scoped as [Packages.SYSTEM] ("系统框架" in the manager). */
+    override fun onSystemServerStarting(param: SystemServerStartingParam) {
+        val candidates = synchronized(installed) {
+            HookRegistry.hooks.filter {
+                Packages.SYSTEM in it.targets && installed.add("${Packages.SYSTEM}/${it.javaClass.name}")
+            }
+        }
+        if (candidates.isEmpty()) return
+        installAll(HookContext(this, Packages.SYSTEM, param.classLoader, null), candidates)
+    }
+
+    private fun installAll(ctx: HookContext, candidates: List<Hook>) {
         val prefs = remotePrefsOrNull()
-        val ctx = HookContext(this, param)
         for (hook in candidates) {
             val feature = hook.feature
             val category = feature.category

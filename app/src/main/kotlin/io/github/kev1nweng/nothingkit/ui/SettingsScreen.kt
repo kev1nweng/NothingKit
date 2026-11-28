@@ -119,6 +119,7 @@ private fun Category.icon(): Int = when (this) {
     Category.NAVIGATION -> R.drawable.ic_category_navigation
     Category.SHADE -> R.drawable.ic_category_shade
     Category.SOUND -> R.drawable.ic_category_sound
+    Category.FONT -> R.drawable.ic_category_font
     Category.DEBUG -> R.drawable.ic_category_debug
 }
 

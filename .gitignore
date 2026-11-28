@@ -42,3 +42,6 @@ keystore.properties
 *.iml
 .DS_Store
 !gradle/wrapper/gradle-wrapper.jar
+
+# Downloaded by ksu-sarasa-font/build.sh
+ksu-sarasa-font/fonts/
