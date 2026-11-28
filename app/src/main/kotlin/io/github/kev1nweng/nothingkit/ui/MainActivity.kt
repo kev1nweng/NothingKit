@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             NothingKitTheme {
                 val service by FrameworkState.service.collectAsStateWithLifecycle()
-                SettingsScreen(service)
+                HomeScreen(service) { startActivity(CategoryActivity.intent(this, it)) }
             }
         }
     }

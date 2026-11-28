@@ -1,22 +1,7 @@
 package io.github.kev1nweng.nothingkit.ui
 
 import android.content.SharedPreferences
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.PathEasing
-import androidx.compose.animation.core.SeekableTransitionState
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,25 +34,16 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.kev1nweng.nothingkit.BuildConfig
 import io.github.kev1nweng.nothingkit.R
@@ -77,102 +53,46 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.libxposed.service.XposedService
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * Two-level settings, Android-Settings style:
- * - home: framework status + one row per category (tap to open, trailing switch = master switch);
- * - category page: main switch on top, then that category's features.
+ * Two-level settings, Android-Settings style, one activity per level so page transitions and
+ * predictive back are the platform's own:
+ * - home ([MainActivity]): framework status + one row per category (tap to open, trailing
+ *   switch = master switch);
+ * - category page ([CategoryActivity]): main switch on top, then that category's features.
  */
+private val sections: Map<Category, List<Feature>> =
+    Features.all.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })
+
 @Composable
-fun SettingsScreen(service: XposedService?) {
-    val prefs = remember(service) { service?.getRemotePreferences(ModulePrefs.GROUP) }
-    val store = remember(prefs) { SettingsStore(prefs) }
-    val sections = remember { Features.all.groupBy { it.category }.toSortedMap(compareBy { it.ordinal }) }
-    var openName by rememberSaveable { mutableStateOf<String?>(null) }
-    val nav = remember { SeekableTransitionState(openName) }
-    val scope = rememberCoroutineScope()
-    val pages = rememberSaveableStateHolder()
-    var backGesture by remember { mutableStateOf(false) }
-
-    LaunchedEffect(openName) {
-        if (nav.targetState != openName) {
-            // Compose and draw the incoming page at fraction 0 before the clock starts: building
-            // it takes a few frames, which would otherwise eat the fast first part of the curve.
-            nav.seekTo(0f, openName)
-            withFrameNanos {}
-            withFrameNanos {}
-        }
-        nav.animateTo(openName)
-        backGesture = false
-    }
-
-    // Predictive back: the page follows the back gesture and settles when it is released.
-    PredictiveBackHandler(enabled = openName != null) { events ->
-        backGesture = true
-        try {
-            events.collect { nav.seekTo(it.progress, targetState = null) }
-            openName = null
-        } catch (e: CancellationException) {
-            val current = openName
-            scope.launch {
-                nav.animateTo(current)
-                backGesture = false
-            }
-            throw e
-        }
-    }
-
-    // The platform's activity transition (activity_open_* / activity_close_*): the page on top
-    // turns opaque in 83ms while both pages slide 10% with fast_out_extra_slow_in over 450ms.
-    rememberTransition(nav, label = "settingsNav").AnimatedContent(
-        transitionSpec = {
-            val slide = tween<IntOffset>(PAGE_MS, easing = FastOutExtraSlowIn)
-            if (backGesture) {
-                // Seeked by the finger: linear, the page shrinks and fades only near the end.
-                val linear = tween<IntOffset>(PAGE_MS, easing = LinearEasing)
-                (slideInHorizontally(linear) { -it / 10 })
-                    .togetherWith(
-                        slideOutHorizontally(linear) { it / 10 } +
-                            scaleOut(tween(PAGE_MS, easing = LinearEasing), targetScale = 0.9f) +
-                            fadeOut(keyframes { durationMillis = PAGE_MS; 1f at PAGE_MS * 6 / 10 }),
-                    )
-                    .apply { targetContentZIndex = -1f }
-            } else if (targetState != null) {
-                (slideInHorizontally(slide) { it / 10 } + fadeIn(tween(83, 50, LinearEasing)))
-                    .togetherWith(slideOutHorizontally(slide) { -it / 10 })
-            } else {
-                (slideInHorizontally(slide) { -it / 10 })
-                    .togetherWith(slideOutHorizontally(slide) { it / 10 } + fadeOut(tween(83, 35, LinearEasing)))
-                    .apply { targetContentZIndex = -1f }
-            }
-        },
-    ) { name ->
-        pages.SaveableStateProvider(name ?: "home") {
-            val category = name?.let { Category.valueOf(it) }
-            if (category == null) {
-                HomePage(service, store, sections.keys.toList(), sections) { openName = it.name }
-            } else {
-                CategoryPage(category, sections[category].orEmpty(), store) { openName = null }
-            }
-        }
-    }
+fun HomeScreen(service: XposedService?, onOpen: (Category) -> Unit) {
+    val store = rememberStore(service)
+    HomePage(service, store, sections.keys.toList(), sections, onOpen)
 }
 
-private const val PAGE_MS = 450
+@Composable
+fun CategoryScreen(service: XposedService?, category: Category, onBack: () -> Unit) {
+    val store = rememberStore(service)
+    CategoryPage(category, sections[category].orEmpty(), store, onBack)
+}
 
-/** The platform's `fast_out_extra_slow_in` (Material emphasized). */
-private val FastOutExtraSlowIn: Easing = PathEasing(
-    Path().apply {
-        moveTo(0f, 0f)
-        cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
-        cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
-    },
-)
+@Composable
+private fun rememberStore(service: XposedService?): SettingsStore {
+    val prefs = remember(service) { service?.getRemotePreferences(ModulePrefs.GROUP) }
+    return remember(prefs) { SettingsStore.of(prefs) }
+}
 
 /** Switch values backed by remote preferences, observable from both pages. */
-private class SettingsStore(private val prefs: SharedPreferences?) {
+private class SettingsStore private constructor(private val prefs: SharedPreferences?) {
+    companion object {
+        private var shared: SettingsStore? = null
+
+        /** One store per preferences object, shared by both activities so counts stay current. */
+        fun of(prefs: SharedPreferences?): SettingsStore =
+            shared?.takeIf { it.prefs === prefs } ?: SettingsStore(prefs).also { if (prefs != null) shared = it }
+    }
+
     private val values = mutableStateMapOf<String, Boolean>().apply {
         Category.entries.forEach { put(it.masterKey, prefs?.getBoolean(it.masterKey, it.masterDefault) ?: it.masterDefault) }
         Features.all.forEach { put(it.key, prefs?.getBoolean(it.key, it.defaultEnabled) ?: it.defaultEnabled) }
