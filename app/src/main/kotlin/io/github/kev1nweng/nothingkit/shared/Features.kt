@@ -19,6 +19,7 @@ enum class Category(val title: String) {
     LOCKSCREEN("锁屏"),
     BOUNCER("密码界面"),
     NAVIGATION("导航"),
+    SHADE("快捷设置"),
     SOUND("声音"),
     DEBUG("调试"),
     ;
@@ -157,6 +158,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val AOSP_QUICK_SETTINGS = Feature(
+        key = "aosp_quick_settings",
+        category = Category.SHADE,
+        title = "使用 AOSP 快捷设置",
+        summary = "用 Android 17 原生的快捷设置面板替换 Nothing 的磁贴布局（实验性）",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val AOSP_UI_SOUNDS = Feature(
         key = "aosp_ui_sounds",
         category = Category.SOUND,
@@ -197,6 +206,7 @@ object Features {
         NAV_HANDLE_AOSP_WIDTH,
         LAUNCHER_ANIM_EXPO,
         BACK_GESTURE_AOSP_STYLE,
+        AOSP_QUICK_SETTINGS,
         AOSP_UI_SOUNDS,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,

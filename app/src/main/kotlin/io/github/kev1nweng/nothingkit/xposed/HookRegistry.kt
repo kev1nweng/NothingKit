@@ -5,6 +5,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleH
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospQuickSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospUiSoundsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BackGestureAospStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerMessageSizeHook
@@ -41,6 +42,7 @@ object HookRegistry {
         NavHandleWidthHook,
         LauncherAnimExpoHook,
         BackGestureAospStyleHook,
+        AospQuickSettingsHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         DebugProbeHook,
