@@ -1,0 +1,56 @@
+# NothingKit
+
+一个面向 Nothing OS 的 Xposed 自定义模块，基于现代 Xposed API（[libxposed](https://github.com/libxposed/api) API 101/102），运行在 [Vector](https://github.com/JingMatrix/Vector)（原 LSPosed JingMatrix 分支）或 LSPosed 2 上。
+
+> 早期开发中。目前只有一个用来确认注入成功的调试 Hook。
+
+## 要求
+
+- Nothing / CMF 手机，Nothing OS 4.x（Android 16）或 5.0
+- Magisk 或 KernelSU，并开启 Zygisk
+- Vector / LSPosed 2（需要支持 libxposed API 101 及以上）
+- 旧版 LSPosed（只支持 `de.robv` 旧 API）**不**兼容
+
+## 构建
+
+需要 JDK 17+ 和 Android SDK（compileSdk 37.2，缺失时 Gradle 会自动下载）。
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+APK 在 `app/build/outputs/apk/debug/`。安装后在 Vector 里启用模块，勾选作用域（默认推荐 SystemUI 和 Nothing Launcher），然后重启对应进程：
+
+```bash
+adb shell killall com.android.systemui
+```
+
+日志在 Vector 管理器的日志页，或用 `adb logcat -s NothingKit`。
+
+## 项目结构
+
+```
+app/src/main/
+├── resources/META-INF/xposed/   # 模块元数据：入口类、API 版本、推荐作用域
+├── kotlin/io/github/kev1nweng/nothingkit/
+│   ├── shared/                  # 功能定义（Feature）与偏好键，UI 和 Hook 共用
+│   ├── xposed/                  # 注入到目标进程的代码
+│   │   ├── NothingKitModule.kt  # 入口：按包名分发、读取开关、安装 Hook
+│   │   ├── Hook.kt              # Hook 接口与 HookContext 工具方法
+│   │   ├── HookRegistry.kt      # 所有 Hook 的注册表
+│   │   └── hooks/<目标>/         # 具体 Hook，按目标应用分目录
+│   └── ui/                      # 模块自身的设置界面（Compose）
+```
+
+设置界面通过 libxposed service 把开关写进框架托管的 remote preferences，Hook 端在目标进程里读取同一组偏好。
+
+## 添加一个功能
+
+1. 在 `shared/Features.kt` 里加一个 `Feature`（key 一旦发布就不要改），并加进 `Features.all`。
+2. 在 `xposed/hooks/<目标>/` 下实现 `Hook`。
+3. 在 `HookRegistry.hooks` 里注册。
+4. 如果目标是新的应用，把包名加进 `META-INF/xposed/scope.list` 和 `Packages`。
+
+## 许可
+
+待定。

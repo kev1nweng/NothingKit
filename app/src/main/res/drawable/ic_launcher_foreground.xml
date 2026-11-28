@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder: a 3x3 dot matrix. Replace with a real icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,40m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M54,40m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M68,40m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M40,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M68,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M40,68m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M54,68m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M68,68m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+    <path
+        android:fillColor="#D71921"
+        android:pathData="M54,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

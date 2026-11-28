@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NothingKit</string>
+    <string name="xposed_description">Customization toolkit for Nothing OS (LSPosed 2 / Vector).</string>
+</resources>
