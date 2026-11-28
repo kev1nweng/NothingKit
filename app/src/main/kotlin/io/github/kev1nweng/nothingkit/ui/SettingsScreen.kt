@@ -125,6 +125,7 @@ private class SettingsStore(private val prefs: SharedPreferences?) {
 private fun Category.icon(): Int = when (this) {
     Category.LOCKSCREEN -> R.drawable.ic_category_lockscreen
     Category.BOUNCER -> R.drawable.ic_category_bouncer
+    Category.NAVIGATION -> R.drawable.ic_category_navigation
     Category.DEBUG -> R.drawable.ic_category_debug
 }
 

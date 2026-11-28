@@ -18,6 +18,7 @@ data class Feature(
 enum class Category(val title: String) {
     LOCKSCREEN("锁屏"),
     BOUNCER("密码界面"),
+    NAVIGATION("导航"),
     DEBUG("调试"),
     ;
 
@@ -122,6 +123,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val NAV_HANDLE_AOSP_WIDTH = Feature(
+        key = "nav_handle_aosp_width",
+        category = Category.NAVIGATION,
+        title = "小白条恢复 AOSP 宽度",
+        summary = "把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上为 108dp）",
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -150,6 +159,7 @@ object Features {
         BOUNCER_EMERGENCY_ALIGN,
         BOUNCER_PIN_DOTS_POSITION,
         BOUNCER_SWIPE_FOLLOW,
+        NAV_HANDLE_AOSP_WIDTH,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
     )
