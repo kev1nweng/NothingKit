@@ -45,8 +45,10 @@ class NothingKitModule : XposedModule() {
         val ctx = HookContext(this, param)
         for (hook in candidates) {
             val feature = hook.feature
+            val category = feature.category
+            val masterOn = prefs?.getBoolean(category.masterKey, category.masterDefault) ?: category.masterDefault
             val enabled = prefs?.getBoolean(feature.key, feature.defaultEnabled) ?: feature.defaultEnabled
-            if (!enabled) continue
+            if (!masterOn || !enabled) continue
             runCatching { hook.install(ctx) }
                 .onSuccess { ctx.log("Installed ${feature.key}") }
                 .onFailure { ctx.logError("Failed to install ${feature.key}", it) }

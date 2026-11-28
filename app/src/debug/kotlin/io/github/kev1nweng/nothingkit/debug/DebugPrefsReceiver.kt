@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import io.github.kev1nweng.nothingkit.shared.Category
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
 import io.github.kev1nweng.nothingkit.ui.FrameworkState
@@ -19,15 +20,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * can be switched from adb even while the phone is locked:
  *
  *     adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver \
- *         -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key <feature_key> --ez enabled true
+ *         -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key <feature_key or category_xxx> --ez enabled true
  *
  * Result code: 0 ok, 1 bad arguments, 2 framework not connected.
  */
 class DebugPrefsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val key = intent.getStringExtra("key")
-        if (key == null || Features.all.none { it.key == key } || !intent.hasExtra("enabled")) {
-            Log.w(TAG, "Unknown or missing key/enabled: $key (known: ${Features.all.joinToString { it.key }})")
+        val known = Features.all.map { it.key } + Category.entries.map { it.masterKey }
+        if (key == null || key !in known || !intent.hasExtra("enabled")) {
+            Log.w(TAG, "Unknown or missing key/enabled: $key (known: ${known.joinToString()})")
             resultCode = 1
             return
         }

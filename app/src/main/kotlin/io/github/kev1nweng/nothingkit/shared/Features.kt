@@ -19,6 +19,16 @@ enum class Category(val title: String) {
     LOCKSCREEN("锁屏"),
     BOUNCER("密码界面"),
     DEBUG("调试"),
+    ;
+
+    /**
+     * Remote-preferences key of this category's master switch. A feature is active only when
+     * both its own switch and its category's master switch are on. Never rename once shipped.
+     */
+    val masterKey: String get() = "category_${name.lowercase()}"
+
+    /** On by default, so adding the master switch doesn't change anyone's existing setup. */
+    val masterDefault: Boolean get() = true
 }
 
 object Packages {
