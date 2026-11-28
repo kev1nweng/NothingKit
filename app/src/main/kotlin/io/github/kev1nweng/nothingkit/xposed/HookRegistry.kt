@@ -1,6 +1,12 @@
 package io.github.kev1nweng.nothingkit.xposed
 
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerMessageSizeHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerEmergencyAlignHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerPinDotsPositionHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerPinPadStyleHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerSwipeFollowHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DebugProbeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenIndicationOffsetHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenMediaStyleHook
@@ -16,6 +22,12 @@ object HookRegistry {
         LockscreenShortcutSpacingHook,
         LockscreenNavHandleHook,
         LockscreenIndicationOffsetHook,
+        BouncerMessageSizeHook,
+        BouncerPinPadStyleHook,
+        BouncerEmergencyAlignHook,
+        BouncerPinDotsPositionHook,
+        BouncerSwipeFollowHook,
         DebugProbeHook,
+        AllowSecureCaptureHook,
     )
 }

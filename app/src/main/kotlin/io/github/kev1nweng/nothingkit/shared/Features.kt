@@ -17,6 +17,7 @@ data class Feature(
 
 enum class Category(val title: String) {
     LOCKSCREEN("锁屏"),
+    BOUNCER("密码界面"),
     DEBUG("调试"),
 }
 
@@ -55,6 +56,46 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
+    val BOUNCER_MESSAGE_SIZE = Feature(
+        key = "bouncer_message_size",
+        category = Category.BOUNCER,
+        title = "放大密码界面提示文字",
+        summary = "把“输入数字密码”等提示从 14sp 放大到 20sp",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
+    val BOUNCER_PIN_PAD_STYLE = Feature(
+        key = "bouncer_pin_pad_style",
+        category = Category.BOUNCER,
+        title = "密码键盘样式优化",
+        summary = "数字键加上圆形背景，行列间距统一，键盘不再过宽",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
+    val BOUNCER_EMERGENCY_ALIGN = Feature(
+        key = "bouncer_emergency_align",
+        category = Category.BOUNCER,
+        title = "紧急呼叫与指纹对齐",
+        summary = "把数字密码界面的紧急呼叫按钮下移到与屏下指纹同一高度",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
+    val BOUNCER_PIN_DOTS_POSITION = Feature(
+        key = "bouncer_pin_dots_position",
+        category = Category.BOUNCER,
+        title = "密码圆点紧跟提示文字",
+        summary = "把输入的密码圆点移到“输入数字密码”正下方，而不是贴着键盘",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
+    val BOUNCER_SWIPE_FOLLOW = Feature(
+        key = "bouncer_swipe_follow",
+        category = Category.BOUNCER,
+        title = "上滑密码界面跟手",
+        summary = "上滑呼出密码界面时内容随手指 1:1 移动，松手后以 500ms easeOutExpo 收尾",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -63,11 +104,25 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val DEBUG_ALLOW_SECURE_CAPTURE = Feature(
+        key = "debug_allow_secure_capture",
+        category = Category.DEBUG,
+        title = "允许截取锁屏密码界面",
+        summary = "去掉密码键盘界面的防截屏标记，方便调试布局。调试完请关闭",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     /** Order here is the order shown in the settings screen (grouped by category). */
     val all: List<Feature> = listOf(
         LOCKSCREEN_MEDIA_STYLE,
         LOCKSCREEN_SHORTCUT_SPACING,
         LOCKSCREEN_HIDE_NAV_HANDLE,
+        BOUNCER_MESSAGE_SIZE,
+        BOUNCER_PIN_PAD_STYLE,
+        BOUNCER_EMERGENCY_ALIGN,
+        BOUNCER_PIN_DOTS_POSITION,
+        BOUNCER_SWIPE_FOLLOW,
         DEBUG_PROBE,
+        DEBUG_ALLOW_SECURE_CAPTURE,
     )
 }

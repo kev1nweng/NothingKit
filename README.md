@@ -13,8 +13,16 @@
 - 统一锁屏快捷按钮边距：手电筒 / 相机按钮到底部的距离与到两侧的距离一致
 - 锁屏隐藏小白条：锁屏时隐藏手势导航条（手势不受影响），底部提示文字移到指纹与屏幕底边正中间。需要作用域同时勾选 SystemUI 和 Nothing Launcher
 
+**密码界面**
+- 放大密码界面提示文字：把“输入数字密码”等提示从 14sp 放大到 20sp
+- 密码键盘样式优化：数字键加上圆形背景，行列间距统一为 20dp，键盘不再过宽
+- 紧急呼叫与指纹对齐：把紧急呼叫按钮下移到与屏下指纹同一高度
+- 密码圆点紧跟提示文字：输入的密码圆点移到“输入数字密码”正下方，不再贴着键盘
+- 上滑密码界面跟手：上滑呼出密码界面时内容随手指 1:1 移动，松手后以 500ms easeOutExpo 收尾
+
 **调试**
 - 注入探针：SystemUI 启动时写日志，确认模块已注入
+- 允许截取锁屏密码界面：去掉密码键盘的防截屏标记，方便调试布局（调试完请关闭）
 
 ## 要求
 
@@ -38,6 +46,12 @@ adb shell killall com.android.systemui
 ```
 
 日志在 Vector 管理器的日志页，或用 `adb logcat -s NothingKit`。
+
+debug 包可以在锁屏状态下用 adb 切换功能开关：
+
+```bash
+adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key bouncer_message_size --ez enabled true
+```
 
 ## 项目结构
 
