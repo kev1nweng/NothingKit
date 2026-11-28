@@ -30,7 +30,10 @@ import kotlin.math.pow
  *   (`RecentsDismissUtils.buildDismissReflowSpringAnimationChain`): a driver spring, and one spring
  *   per card that chases the one before it. Chasing compounds the curves into a soft start, so
  *   each spring instead goes straight to the chain's final translation on its own easeOutExpo;
- *   each card still starts a frame after its leader.
+ *   each card still starts a frame after its leader. A new touch on recents calls
+ *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
+ *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
+ *   cards mid-animation.
  */
 object LauncherAnimExpoHook : Hook {
     override val feature = Features.LAUNCHER_ANIM_EXPO
@@ -232,6 +235,17 @@ object LauncherAnimExpoHook : Hook {
             } finally {
                 buildingReflow = null
             }
+        }
+        // A new touch snaps running reflows to the end with a very stiff spring; let it.
+        val springSet = ctx.findClass("com.android.quickstep.views.RecentsDismissUtils\$SpringSet")
+        val trackedSprings = springSet.getDeclaredField("trackedSprings").apply { isAccessible = true }
+        val speedUp = springSet.getDeclaredMethod("speedUpSpringsToEnd")
+        ctx.deoptimize(speedUp)
+        ctx.findClassOrNull("com.android.launcher3.uioverrides.touchcontrollers.TaskViewDismissTouchController")
+            ?.declaredMethods?.filter { it.name == "onControllerInterceptTouchEvent" }?.forEach { ctx.deoptimize(it) }
+        ctx.module.hook(speedUp).intercept { chain ->
+            (trackedSprings.get(chain.thisObject) as? Collection<*>)?.forEach { driven.remove(it) }
+            chain.proceed()
         }
         // Every spring given a SpringForce while the chain is built is a per-card reflow spring.
         val setSpring = spring.declaredMethods.single { it.name == "setSpring" && it.parameterCount == 1 }
