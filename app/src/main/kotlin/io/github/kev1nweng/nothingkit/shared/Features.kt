@@ -66,6 +66,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
+    val LOCKSCREEN_WAKE_ANIMATION = Feature(
+        key = "lockscreen_wake_animation",
+        category = Category.LOCKSCREEN,
+        title = "亮屏 / 熄屏动画优化",
+        summary = "亮屏时锁屏元素以 500ms easeOutExpo 上浮并淡入，熄屏时淡出而不是瞬间消失；息屏显示关闭、定时未到和常亮三种模式分别适配，AOD 可见时不淡入淡出",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val BOUNCER_MESSAGE_SIZE = Feature(
         key = "bouncer_message_size",
         category = Category.BOUNCER,
@@ -127,6 +135,7 @@ object Features {
         LOCKSCREEN_MEDIA_STYLE,
         LOCKSCREEN_SHORTCUT_SPACING,
         LOCKSCREEN_HIDE_NAV_HANDLE,
+        LOCKSCREEN_WAKE_ANIMATION,
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,
         BOUNCER_EMERGENCY_ALIGN,

@@ -11,6 +11,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DebugProbeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenIndicationOffsetHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenMediaStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenShortcutSpacingHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenWakeAnimationHook
 
 /**
  * Every hook the module ships. Add new hooks here. A feature may have several hooks
@@ -22,6 +23,7 @@ object HookRegistry {
         LockscreenShortcutSpacingHook,
         LockscreenNavHandleHook,
         LockscreenIndicationOffsetHook,
+        LockscreenWakeAnimationHook,
         BouncerMessageSizeHook,
         BouncerPinPadStyleHook,
         BouncerEmergencyAlignHook,
