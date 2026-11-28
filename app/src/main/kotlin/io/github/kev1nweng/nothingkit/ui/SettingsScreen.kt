@@ -1,12 +1,19 @@
 package io.github.kev1nweng.nothingkit.ui
 
 import android.content.SharedPreferences
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.PathEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -24,8 +31,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,17 +49,25 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.kev1nweng.nothingkit.BuildConfig
 import io.github.kev1nweng.nothingkit.R
@@ -64,6 +77,7 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.libxposed.service.XposedService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -77,28 +91,85 @@ fun SettingsScreen(service: XposedService?) {
     val store = remember(prefs) { SettingsStore(prefs) }
     val sections = remember { Features.all.groupBy { it.category }.toSortedMap(compareBy { it.ordinal }) }
     var openName by rememberSaveable { mutableStateOf<String?>(null) }
-    val open = openName?.let { Category.valueOf(it) }
+    val nav = remember { SeekableTransitionState(openName) }
+    val scope = rememberCoroutineScope()
+    val pages = rememberSaveableStateHolder()
+    var backGesture by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = open != null) { openName = null }
+    LaunchedEffect(openName) {
+        if (nav.targetState != openName) {
+            // Compose and draw the incoming page at fraction 0 before the clock starts: building
+            // it takes a few frames, which would otherwise eat the fast first part of the curve.
+            nav.seekTo(0f, openName)
+            withFrameNanos {}
+            withFrameNanos {}
+        }
+        nav.animateTo(openName)
+        backGesture = false
+    }
 
-    // Material shared-axis X: forward slides in from the right, back from the left.
-    AnimatedContent(
-        targetState = open,
+    // Predictive back: the page follows the back gesture and settles when it is released.
+    PredictiveBackHandler(enabled = openName != null) { events ->
+        backGesture = true
+        try {
+            events.collect { nav.seekTo(it.progress, targetState = null) }
+            openName = null
+        } catch (e: CancellationException) {
+            val current = openName
+            scope.launch {
+                nav.animateTo(current)
+                backGesture = false
+            }
+            throw e
+        }
+    }
+
+    // The platform's activity transition (activity_open_* / activity_close_*): the page on top
+    // turns opaque in 83ms while both pages slide 10% with fast_out_extra_slow_in over 450ms.
+    rememberTransition(nav, label = "settingsNav").AnimatedContent(
         transitionSpec = {
-            val forward = targetState != null
-            val dir = if (forward) 1 else -1
-            (slideInHorizontally(tween(300)) { dir * it / 10 } + fadeIn(tween(300, delayMillis = 60)))
-                .togetherWith(slideOutHorizontally(tween(300)) { -dir * it / 10 } + fadeOut(tween(90)))
+            val slide = tween<IntOffset>(PAGE_MS, easing = FastOutExtraSlowIn)
+            if (backGesture) {
+                // Seeked by the finger: linear, the page shrinks and fades only near the end.
+                val linear = tween<IntOffset>(PAGE_MS, easing = LinearEasing)
+                (slideInHorizontally(linear) { -it / 10 })
+                    .togetherWith(
+                        slideOutHorizontally(linear) { it / 10 } +
+                            scaleOut(tween(PAGE_MS, easing = LinearEasing), targetScale = 0.9f) +
+                            fadeOut(keyframes { durationMillis = PAGE_MS; 1f at PAGE_MS * 6 / 10 }),
+                    )
+                    .apply { targetContentZIndex = -1f }
+            } else if (targetState != null) {
+                (slideInHorizontally(slide) { it / 10 } + fadeIn(tween(83, 50, LinearEasing)))
+                    .togetherWith(slideOutHorizontally(slide) { -it / 10 })
+            } else {
+                (slideInHorizontally(slide) { -it / 10 })
+                    .togetherWith(slideOutHorizontally(slide) { it / 10 } + fadeOut(tween(83, 35, LinearEasing)))
+                    .apply { targetContentZIndex = -1f }
+            }
         },
-        label = "settingsNav",
-    ) { category ->
-        if (category == null) {
-            HomePage(service, store, sections.keys.toList(), sections) { openName = it.name }
-        } else {
-            CategoryPage(category, sections[category].orEmpty(), store) { openName = null }
+    ) { name ->
+        pages.SaveableStateProvider(name ?: "home") {
+            val category = name?.let { Category.valueOf(it) }
+            if (category == null) {
+                HomePage(service, store, sections.keys.toList(), sections) { openName = it.name }
+            } else {
+                CategoryPage(category, sections[category].orEmpty(), store) { openName = null }
+            }
         }
     }
 }
+
+private const val PAGE_MS = 450
+
+/** The platform's `fast_out_extra_slow_in` (Material emphasized). */
+private val FastOutExtraSlowIn: Easing = PathEasing(
+    Path().apply {
+        moveTo(0f, 0f)
+        cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+        cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+    },
+)
 
 /** Switch values backed by remote preferences, observable from both pages. */
 private class SettingsStore(private val prefs: SharedPreferences?) {
@@ -229,32 +300,71 @@ private fun <T> LazyListScope.segmented(items: List<T>, row: @Composable (T, Rou
     }
 }
 
+/**
+ * Framework status: a header (state icon, title, module version) and, when active, tiles for the
+ * framework, its API level and the module version.
+ */
 @Composable
 private fun StatusCard(service: XposedService?) {
     val active = service != null
-    val colors = if (active) {
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-    } else {
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
-    }
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = colors) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (active) "已激活" else "未激活", style = MaterialTheme.typography.titleLarge)
-            if (service != null) {
-                Text(
-                    "${service.frameworkName} ${service.frameworkVersion} · API ${service.apiVersion}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                Text("请在 Vector / LSPosed 2 中启用 NothingKit", style = MaterialTheme.typography.bodyMedium)
+    val scheme = MaterialTheme.colorScheme
+    val container = if (active) scheme.primaryContainer else scheme.errorContainer
+    val content = if (active) scheme.onPrimaryContainer else scheme.onErrorContainer
+    // The card's own colors inverted: always contrasted, even with monochrome dynamic palettes
+    // where primary is close to primaryContainer.
+    val badge = content
+    val onBadge = container
+    Surface(shape = RoundedCornerShape(28.dp), color = container, contentColor = content, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = badge, contentColor = onBadge, modifier = Modifier.size(48.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painterResource(if (active) R.drawable.ic_check else R.drawable.ic_priority_high),
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text(
+                        if (active) "已激活" else "未激活",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (active) "模块已在 Vector / LSPosed 2 中启用" else "请在 Vector / LSPosed 2 中启用 NothingKit",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = content.copy(alpha = 0.8f),
+                    )
+                }
             }
-            Text("模块版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+            if (service != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // frameworkVersion is e.g. "2.2 (3080) 88f8e1fa-JingMatrix-Vector".
+                    val version = service.frameworkVersion.substringBefore(' ')
+                    StatusTile("框架", "${service.frameworkName} $version", content, Modifier.weight(1.4f))
+                    StatusTile("API 级别", service.apiVersion.toString(), content, Modifier.weight(1f))
+                    StatusTile("模块", BuildConfig.VERSION_NAME, content, Modifier.weight(1f))
+                }
+            } else {
+                Text("模块版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusTile(label: String, value: String, content: Color, modifier: Modifier) {
+    Surface(shape = RoundedCornerShape(16.dp), color = content.copy(alpha = 0.08f), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = content.copy(alpha = 0.7f), maxLines = 1)
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
