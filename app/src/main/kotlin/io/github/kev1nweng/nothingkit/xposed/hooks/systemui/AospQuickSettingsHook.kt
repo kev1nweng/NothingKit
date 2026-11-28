@@ -54,6 +54,8 @@ object AospQuickSettingsHook : Hook {
     // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
     private const val TILE_LABEL_GAP_DP = 12f
     private const val PAGER_DOTS_PADDING_DP = 8f
+    /** (56dp toggle target - 28dp large-tile icon) / 2. */
+    private const val SINGLE_TARGET_LABEL_SHIFT_DP = 14f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
@@ -689,6 +691,7 @@ object AospQuickSettingsHook : Hook {
     }
 
     private val inTileLabels = ThreadLocal<Boolean>()
+    private val singleTarget = ThreadLocal<Boolean>()
 
     private fun installTileLayout(ctx: HookContext) {
         val defaults = ctx.findClassOrNull(TILE_DEFAULTS)
@@ -728,11 +731,42 @@ object AospQuickSettingsHook : Hook {
             return
         }
         ctx.deoptimize(labels)
+        // Single-target tiles (no onClick for a separate toggle) draw their icon without a
+        // background, centered in the 56dp toggle target; pull their labels left by the icon's
+        // side margin in that target, so the gap to the icon matches the dual-target tiles.
+        val largeContent = ctx.findClassOrNull("$INFINITE_GRID.CommonTileKt")?.declaredMethods
+            ?.singleOrNull { it.name == "LargeTileContent" && it.parameterCount == 17 }
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val float = Float::class.javaPrimitiveType
+        val offset = ctx.findClass("androidx.compose.foundation.layout.OffsetKt")
+            .getMethod("offset-VpY3zN4", modifierClass, float, float)
+        val shifted: MutableSet<Any> = Collections.newSetFromMap(WeakHashMap())
+        if (largeContent == null) {
+            ctx.logError("LargeTileContent not found; single-target labels keep AOSP's position")
+        } else {
+            ctx.module.hook(largeContent).intercept { chain ->
+                val outer = singleTarget.get()
+                singleTarget.set(chain.getArg(11) == null)
+                try {
+                    chain.proceed()
+                } finally {
+                    singleTarget.set(outer)
+                }
+            }
+        }
         ctx.module.hook(labels).intercept { chain ->
             val outer = inTileLabels.get()
             inTileLabels.set(true)
             try {
-                chain.proceed()
+                val modifier = chain.getArg(3)
+                if (singleTarget.get() == true && modifier != null && modifier !in shifted) {
+                    val args = chain.args.toTypedArray()
+                    // Restarts of LargeTileLabels get this modifier back: don't shift it twice.
+                    args[3] = offset.invoke(null, modifier, -SINGLE_TARGET_LABEL_SHIFT_DP, 0f)!!.also { shifted.add(it) }
+                    chain.proceed(args)
+                } else {
+                    chain.proceed()
+                }
             } finally {
                 inTileLabels.set(outer)
             }
