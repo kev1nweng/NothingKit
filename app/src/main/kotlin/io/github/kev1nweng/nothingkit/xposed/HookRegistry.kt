@@ -6,6 +6,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospUiSoundsHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BackGestureAospStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerMessageSizeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerEmergencyAlignHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerPinDotsPositionHook
@@ -39,6 +40,7 @@ object HookRegistry {
         BouncerSwipeFollowHook,
         NavHandleWidthHook,
         LauncherAnimExpoHook,
+        BackGestureAospStyleHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         DebugProbeHook,

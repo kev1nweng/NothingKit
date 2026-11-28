@@ -149,6 +149,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val BACK_GESTURE_AOSP_STYLE = Feature(
+        key = "back_gesture_aosp_style",
+        category = Category.NAVIGATION,
+        title = "返回手势 AOSP 样式",
+        summary = "边缘返回时显示原生 Android 的箭头：带随手势伸缩变形的圆角背景，颜色跟随系统主题色，取代 Nothing 的透明点阵箭头",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val AOSP_UI_SOUNDS = Feature(
         key = "aosp_ui_sounds",
         category = Category.SOUND,
@@ -188,6 +196,7 @@ object Features {
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
         LAUNCHER_ANIM_EXPO,
+        BACK_GESTURE_AOSP_STYLE,
         AOSP_UI_SOUNDS,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
