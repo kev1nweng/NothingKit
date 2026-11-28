@@ -52,7 +52,8 @@ object AospQuickSettingsHook : Hook {
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
-    private const val TILE_DEFAULTS = "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults"
+    private const val INFINITE_GRID = "com.android.systemui.qs.panels.ui.compose.infinitegrid"
+    private const val TILE_DEFAULTS = "$INFINITE_GRID.CommonTileDefaults"
 
     /** Whether `QuickSettingsContent` is composing on this thread. */
     private val inQsContent = ThreadLocal<Boolean>()
@@ -93,6 +94,7 @@ object AospQuickSettingsHook : Hook {
 
         installTileShapes(ctx)
         installLargeTiles(ctx)
+        installEditTiles(ctx)
 
         val float = Float::class.javaPrimitiveType
         val scene = ctx.findClass(QS_SCENE)
@@ -409,6 +411,38 @@ object AospQuickSettingsHook : Hook {
             val set = flow.javaClass.getMethod("getValue").invoke(flow)
             !(wrap(set) as Set<*>).contains(chain.getArg(0))
         }
+        // The editor's resize checks the tile against the current tiles and the saved set with
+        // TileSpec.equals, which also compares Nothing's workspace cell, so it silently does nothing.
+        val resize = iconTiles.declaredMethods.singleOrNull { it.name == "resize" && it.parameterCount == 2 }
+        val currentTiles = runCatching { iconTiles.getDeclaredField("currentTilesInteractor") }.getOrNull()
+        val prefs = runCatching { iconTiles.getDeclaredField("preferencesInteractor") }.getOrNull()
+        val setSpecs = prefs?.type?.declaredMethods
+            ?.singleOrNull { it.name == "setLargeTilesSpecs" && it.parameterCount == 1 }
+        val currentSpecs = currentTiles?.type?.methods?.singleOrNull { it.name == "getCurrentTilesSpecs" }
+        if (resize == null || currentSpecs == null || setSpecs == null) {
+            ctx.logError("IconTilesInteractor.resize not found; editor resizes are not saved")
+            return
+        }
+        currentTiles.isAccessible = true
+        prefs.isAccessible = true
+        ctx.module.hook(resize).intercept { chain ->
+            val self = chain.thisObject
+            val spec = chain.getArg(0) ?: return@intercept null
+            val toIcon = chain.getArg(1) as Boolean
+            val key = getSpec.invoke(spec)
+            val current = currentSpecs.invoke(currentTiles.get(self)) as List<*>
+            if (current.none { it != null && getSpec.invoke(it) == key }) return@intercept null
+            val flow = largeSpecs.invoke(self)
+            val large = flow.javaClass.getMethod("getValue").invoke(flow) as Set<*>
+            val isLarge = large.any { it != null && getSpec.invoke(it) == key }
+            val updated = when {
+                toIcon && isLarge -> large.filterTo(LinkedHashSet()) { it == null || getSpec.invoke(it) != key }
+                !toIcon && !isLarge -> LinkedHashSet<Any?>(large).apply { add(spec) }
+                else -> return@intercept null
+            }
+            setSpecs.invoke(prefs.get(self), updated)
+            null
+        }
     }
 
     /** A set of `TileSpec`s whose `contains` compares spec strings only. */
@@ -440,6 +474,82 @@ object AospQuickSettingsHook : Hook {
      * background gets the matching concentric radius.
      * The composable getters still run (their composer calls stay balanced), only the value changes.
      */
+    /**
+     * Nothing replaced the content of AOSP's `EditTile` with its own `TileBody`, which lays out a
+     * LARGE tile as Nothing's 2×2 cell (icon above the label), so in AOSP's one-row edit tiles the
+     * icon lands on the label. When `TileBody` is called from `EditTile` (its icon slot is one of
+     * `EditTileKt`'s lambdas), this draws AOSP's `LargeTileContent` instead: icon, then label, in
+     * the Row that `EditTile` measures and offsets for its resize animation.
+     */
+    private fun installEditTiles(ctx: HookContext) {
+        val tileBody = ctx.findClassOrNull("com.nothing.systemui.qs.workspace.workspace.TileBodyKt")
+            ?.declaredMethods?.singleOrNull { it.name.startsWith("TileBody-") && it.parameterCount == 19 }
+        val common = ctx.findClassOrNull("$INFINITE_GRID.CommonTileKt")
+        val largeContent = common?.declaredMethods?.singleOrNull { it.name == "LargeTileContent" && it.parameterCount == 17 }
+        val editTileViewModel = ctx.findClassOrNull("com.android.systemui.qs.panels.ui.viewmodel.EditTileViewModel")
+        val tileColors = ctx.findClassOrNull("$INFINITE_GRID.TileColors")
+        if (tileBody == null || largeContent == null || editTileViewModel == null || tileColors == null) {
+            ctx.logError("Edit tile classes not found; the tile editor keeps Nothing's tile bodies")
+            return
+        }
+        val lambdaImpl = ctx.findClass("androidx.compose.runtime.internal.ComposableLambdaImpl")
+        val block = lambdaImpl.getDeclaredField("_block").apply { isAccessible = true }
+        val getIcon = editTileViewModel.getMethod("getIcon")
+        val getLabel = editTileViewModel.getMethod("getLabel")
+        val annotatedText = getLabel.returnType.getMethod("getText")
+        val function0 = ctx.findClass("kotlin.jvm.functions.Function0")
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val editTilePrefix = "$INFINITE_GRID.EditTileKt"
+
+        fun proxy(iface: Class<*>, name: String, body: (Array<Any?>?) -> Any?): Any =
+            Proxy.newProxyInstance(ctx.classLoader, arrayOf(iface)) { p, m, args ->
+                when (m.name) {
+                    "equals" -> p === args?.get(0)
+                    "hashCode" -> System.identityHashCode(p)
+                    "toString" -> "NothingKit.$name"
+                    else -> body(args)
+                }
+            }
+        val fullSquish = proxy(function0, "EditTileSquish") { 1f }
+        // Icon providers per tile, so LargeTileContent sees a stable lambda across recompositions.
+        val iconProviders = WeakHashMap<Any, Any>()
+        val invoke0 = function0.getMethod("invoke")
+        var failureLogged = false
+
+        // TileBody(state, label, labelColor, icon, …, modifier, composer, changed, changed1, default)
+        ctx.module.hook(tileBody).intercept { chain ->
+            val icon = chain.getArg(3)
+            val captured = (if (lambdaImpl.isInstance(icon)) block.get(icon) else icon)
+            if (captured == null || !captured.javaClass.name.startsWith(editTilePrefix)) return@intercept chain.proceed()
+            val fields = captured.javaClass.declaredFields.onEach { it.isAccessible = true }
+            val tile = fields.firstOrNull { editTileViewModel.isAssignableFrom(it.type) }?.get(captured)
+            val colors = fields.firstOrNull { tileColors.isAssignableFrom(it.type) }?.get(captured)
+            if (tile == null || colors == null) {
+                if (!failureLogged) ctx.logError("Edit tile lambda has no tile/colors: ${fields.map { it.type.simpleName }}")
+                failureLogged = true
+                return@intercept chain.proceed()
+            }
+            val label = annotatedText.invoke(getLabel.invoke(tile)) as String
+            val iconProvider = synchronized(iconProviders) {
+                iconProviders.getOrPut(tile) { proxy(function1, "EditTileIcon") { getIcon.invoke(tile) } }
+            }
+            val modifier = chain.getArg(14)
+            // EditTile's resize progress (0 = icon tile, 1 = large tile), read during composition so
+            // a resize recomposes. Icon tiles don't clip their content, so the label is dropped until
+            // the tile is more than half way to large instead of spilling past the tile's edge.
+            val progress = (chain.getArg(5)?.let { invoke0.invoke(it) } as? Float) ?: 1f
+            val shownLabel = if (progress > 0.5f) label else ""
+            // LargeTileContent(label, secondaryLabel, iconProvider, sideDrawable, colors, squishiness,
+            //   modifier, isVisible, accessibilityUiState, iconShape, textScale, onClick, onLongClick,
+            //   composer, changed, changed1, default): everything after modifier takes its default.
+            largeContent.invoke(
+                null, shownLabel, "", iconProvider, null, colors, fullSquish, modifier,
+                null, null, null, null, null, null, chain.getArg(15), 0, 0, 0b1_1111_1000_0000,
+            )
+            null
+        }
+    }
+
     private fun installTileShapes(ctx: HookContext) {
         val defaults = ctx.findClassOrNull(TILE_DEFAULTS)
         if (defaults == null) {
