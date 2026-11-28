@@ -50,6 +50,11 @@ object AospQuickSettingsHook : Hook {
     private const val FALLBACK_TILE_RADIUS_DP = 20f
     private const val ICON_INSET_DP = 4f
     private const val ACTIVE_RADIUS_RATIO = 24f / 36f
+    // AOSP: 72dp tile, 56dp toggle target, 8dp start padding, 6dp icon-label gap. Keep the toggle
+    // target, give it Nothing-like breathing room around it.
+    private const val TILE_HEIGHT_DP = 80f
+    private const val TILE_START_PADDING_DP = 12f
+    private const val TILE_LABEL_GAP_DP = 12f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
@@ -96,6 +101,7 @@ object AospQuickSettingsHook : Hook {
         installTileShapes(ctx)
         installLargeTiles(ctx)
         installEditTiles(ctx)
+        installTileLayout(ctx)
 
         val float = Float::class.javaPrimitiveType
         val scene = ctx.findClass(QS_SCENE)
@@ -548,6 +554,67 @@ object AospQuickSettingsHook : Hook {
                 null, null, null, null, null, null, chain.getArg(15), 0, 0, 0b1_1111_1000_0000,
             )
             null
+        }
+    }
+
+    private val inTileLabels = ThreadLocal<Boolean>()
+
+    private fun installTileLayout(ctx: HookContext) {
+        val defaults = ctx.findClassOrNull(TILE_DEFAULTS)
+        if (defaults == null) {
+            ctx.logError("CommonTileDefaults not found; tiles keep AOSP's layout")
+            return
+        }
+        val dims = mapOf(
+            "getTileHeight" to TILE_HEIGHT_DP,
+            "getStartPadding" to TILE_START_PADDING_DP,
+            "getTileArrangementPadding-D9Ej5fM" to TILE_LABEL_GAP_DP,
+        )
+        for ((name, value) in dims) {
+            val method = defaults.declaredMethods.singleOrNull { it.name == name }
+            if (method == null) {
+                ctx.logError("CommonTileDefaults.$name not found")
+                continue
+            }
+            ctx.module.hook(method).intercept { chain ->
+                chain.proceed()
+                value
+            }
+        }
+        // The arrangement padding is a plain getter: keep it from being inlined.
+        ctx.findClassOrNull("$INFINITE_GRID.TileKt")?.declaredMethods
+            ?.filter { it.name.startsWith("tileHorizontalArrangement") || it.name.startsWith("LargeTileContent") }
+            ?.forEach { ctx.deoptimize(it) }
+        ctx.findClassOrNull("$INFINITE_GRID.CommonTileKt")?.declaredMethods
+            ?.filter { it.name.startsWith("LargeTileContent") }
+            ?.forEach { ctx.deoptimize(it) }
+
+        // Labels: AOSP's titleSmallEmphasized (14sp) / labelMedium (12sp) are smaller than
+        // Nothing's 16sp tile labels; use the next step up while the labels compose.
+        val labels = ctx.findClassOrNull("$INFINITE_GRID.CommonTileKt")?.declaredMethods
+            ?.singleOrNull { it.name == "LargeTileLabels" && !it.isSynthetic }
+        val typography = ctx.findClassOrNull("androidx.compose.material3.Typography")
+        if (labels == null || typography == null) {
+            ctx.logError("LargeTileLabels not found; tile labels keep AOSP's size")
+            return
+        }
+        ctx.deoptimize(labels)
+        ctx.module.hook(labels).intercept { chain ->
+            val outer = inTileLabels.get()
+            inTileLabels.set(true)
+            try {
+                chain.proceed()
+            } finally {
+                inTileLabels.set(outer)
+            }
+        }
+        val swaps = mapOf("getTitleSmallEmphasized" to "getTitleMediumEmphasized", "getLabelMedium" to "getBodyMedium")
+        for ((from, to) in swaps) {
+            val original = typography.getMethod(from)
+            val replacement = typography.getMethod(to)
+            ctx.module.hook(original).intercept { chain ->
+                if (inTileLabels.get() == true) replacement.invoke(chain.thisObject) else chain.proceed()
+            }
         }
     }
 
