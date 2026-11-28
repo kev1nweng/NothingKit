@@ -58,6 +58,7 @@ object AospQuickSettingsHook : Hook {
     private const val SINGLE_TARGET_LABEL_SHIFT_DP = 14f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
+    private const val QS_SCENE_CLASS = "com.android.systemui.qs.ui.composable.QuickSettingsScene"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
     private const val INFINITE_GRID = "com.android.systemui.qs.panels.ui.compose.infinitegrid"
     private const val TILE_DEFAULTS = "$INFINITE_GRID.CommonTileDefaults"
@@ -181,7 +182,9 @@ object AospQuickSettingsHook : Hook {
         val getLayoutState = baseScope.getMethod("getLayoutState")
         val getContentKey = baseScope.getMethod("getContentKey")
         var alphaFailureLogged = false
-        val shadeScene = ctx.findClass("com.android.systemui.scene.shared.model.Scenes").getField("Shade").get(null)
+        val scenes = ctx.findClass("com.android.systemui.scene.shared.model.Scenes")
+        val shadeScene = scenes.getField("Shade").get(null)
+        val quickSettingsScene = scenes.getField("QuickSettings").get(null)
         val getProgress = transitionClass.getMethod("getProgress")
         fun qsAlpha(): Float {
             val scope = sceneScope ?: return 1f
@@ -216,6 +219,24 @@ object AospQuickSettingsHook : Hook {
         // The paginated grid returns to its first page whenever this turns true. Reads snapshot
         // state (the transition), so it updates as the shade opens and closes.
         val qsListening = lambda(function0, "QsListening") { qsAlpha() > 0f }
+        // The pager dots aren't shared with the shade: fade them out over the first half of
+        // QS → shade (and in over the second half of shade → QS) instead of leaving them behind.
+        paging?.dotsAlpha = {
+            var alpha = qsAlpha()
+            val scope = sceneScope
+            if (scope != null) runCatching {
+                val state = getTransitionState.invoke(getLayoutState.invoke(scope))
+                if (transitionClass.isInstance(state)) {
+                    val from = getFromContent.invoke(state)
+                    val to = getToContent.invoke(state)
+                    val progress = (getProgress.invoke(state) as Float).coerceIn(0f, 1f)
+                    val key = getContentKey.invoke(scope)
+                    if (from == key && to == shadeScene) alpha = (1f - 2f * progress).coerceIn(0f, 1f)
+                    if (from == shadeScene && to == key) alpha = (2f * progress - 1f).coerceIn(0f, 1f)
+                }
+            }
+            alpha
+        }
         val startEditing = lambda(function0, "QsStartEditing") {
             editModeViewModel?.let { vm ->
                 ctx.log("QS edit button: start editing")
@@ -238,15 +259,6 @@ object AospQuickSettingsHook : Hook {
             Boolean::class.javaPrimitiveType, ctx.findClass("androidx.compose.foundation.gestures.FlingBehavior"),
             Boolean::class.javaPrimitiveType,
         )
-        var editModifier = padding4.invoke(
-            null, fillMaxWidth.invoke(null, visible, 1f), 0f, EDIT_TOP_PADDING_DP, SIDE_PADDING_DP, 0f,
-        )
-        editModifier = wrapContentWidth.invoke(null, editModifier, alignEnd, false)
-        editModifier = size.invoke(null, editModifier, EDIT_BUTTON_DP)
-        editModifier = clip.invoke(null, editModifier, circle)
-        // clickable(enabled = true, onClickLabel = null, role = null, onClick), no defaults used.
-        editModifier = clickable.invoke(null, editModifier, true, null, null, startEditing, 0, null)
-        editModifier = paddingAll.invoke(null, editModifier, EDIT_ICON_PADDING_DP)
         val brightnessModifier = padding.invoke(
             null, fillMaxWidth.invoke(null, modifierCompanion, 1f), SIDE_PADDING_DP, BRIGHTNESS_VERTICAL_PADDING_DP,
         )
@@ -347,19 +359,80 @@ object AospQuickSettingsHook : Hook {
             null
         }
 
-        // The edit button goes right below the brightness slider, before the media slot.
-        val media = scene.declaredMethods.singleOrNull { it.name.startsWith("QuickSettingsChromeMedia-") }
-        if (media == null) {
-            ctx.logError("QuickSettingsChromeMedia not found; no tile edit button")
+        // The edit button sits in the footer, between the running-apps text and the settings
+        // button: the user switcher's slot, which is empty unless several users exist.
+        val footerKt = ctx.findClassOrNull("com.android.systemui.qs.footer.ui.compose.FooterActionsKt")
+        val footerButton = footerKt?.declaredMethods?.singleOrNull {
+            it.name == "IconButton" && it.parameterCount == 6 && it.parameterTypes[0] == function0
+        }
+        // Styled like the settings button (its tint and background), with the edit icon.
+        val settingsVm = ctx.findClassOrNull(
+            "com.android.systemui.qs.footer.ui.viewmodel.FooterActionsButtonViewModel\$SettingsActionViewModel",
+        )
+        val iconResource = ctx.findClassOrNull("com.android.systemui.common.shared.model.Icon\$Resource")
+        val description = ctx.findClassOrNull("com.android.systemui.common.shared.model.ContentDescription\$Loaded")
+        if (footerButton == null || settingsVm == null || iconResource == null || description == null) {
+            ctx.logError("QS footer buttons not found; no tile edit button")
         } else {
-            // QuickSettingsChromeMedia(contentScope, containerViewModel, mediaInRow, width, composer, changed)
-            ctx.module.hook(media).intercept { chain ->
-                if (inQsContent.get() == true && editIcon != 0 && editModeViewModel != null) {
-                    val composerArg = chain.getArg(4)
-                    val painter = painterResource.invoke(null, editIcon, composerArg, 0)
-                    icon.invoke(null, painter, iconTint, editLabel, editModifier, composerArg, 0, 0)
+            val onEditClick = lambda(function1, "QsEditClick") {
+                function0.getMethod("invoke").invoke(startEditing)
+            }
+            val editButton by lazy {
+                if (editIcon == 0) return@lazy null
+                runCatching {
+                    val icon = iconResource.getConstructor(Int::class.javaPrimitiveType, description.superclass)
+                        .newInstance(editIcon, description.getConstructor(String::class.java).newInstance(editLabel ?: "Edit"))
+                    val context = HostResources.application() ?: return@runCatching null
+                    settingsVm.declaredConstructors.single { it.parameterCount == 2 }.newInstance(context, onEditClick)
+                        .also { vm -> settingsVm.getDeclaredField("icon").apply { isAccessible = true }.set(vm, icon) }
+                }.onFailure { ctx.logError("QS edit button: could not build its view model", it) }.getOrNull()
+            }
+            val wrapped: MutableMap<Any, Any> = WeakHashMap()
+            ctx.module.hook(footerButton).intercept { chain ->
+                val original = chain.getArg(0) ?: return@intercept chain.proceed()
+                if (editModeViewModel == null) return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                // Only the user switcher's view model can be null; fill that gap with the edit button.
+                args[0] = synchronized(wrapped) {
+                    wrapped.getOrPut(original) {
+                        lambda(function0, "QsFooterButton") {
+                            // SystemUI's own kotlin Function0, not the module's: call it reflectively.
+                            val vm = function0.getMethod("invoke").invoke(original)
+                            vm ?: runCatching { editButton }.getOrNull()
+                        }
+                    }
                 }
-                chain.proceed()
+                chain.proceed(args)
+            }
+        }
+
+        // Nothing sizes the media carousel to its own tile grid, in the shade and in QS alike;
+        // give it the AOSP grid's side margins in both so it doesn't jump between them.
+        val mediaKey = runCatching {
+            val elements = ctx.findClass("com.android.systemui.media.remedia.ui.compose.Media\$Elements")
+            elements.getMethod("getMediaCarousel").invoke(elements.getField("INSTANCE").get(null))
+        }.getOrNull()
+        val element = ctx.findClassOrNull("com.android.compose.animation.scene.content.ContentScopeImpl")
+            ?.declaredMethods?.singleOrNull { it.name == "Element" && it.parameterCount == 5 }
+        val qsInternal = runCatching {
+            val internal = ctx.findClass("$QS_SCENE_CLASS\$Companion\$InternalScenes")
+            val instance = internal.getField("INSTANCE").get(null)
+            listOf("getQS", "getEdit").map { internal.getMethod(it).invoke(instance) }
+        }.getOrDefault(emptyList())
+        val mediaScenes = setOf(shadeScene, quickSettingsScene) + qsInternal
+        val mediaModifier = padding.invoke(null, fillMaxWidth.invoke(null, modifierCompanion, 1f), SIDE_PADDING_DP, 0f)
+        if (mediaKey == null || element == null) {
+            ctx.logError("Media carousel element not found; media keeps Nothing's width")
+        } else {
+            ctx.module.hook(element).intercept { chain ->
+                if (chain.getArg(0) != mediaKey || chain.getArg(1) == modifierCompanion ||
+                    getContentKey.invoke(chain.thisObject) !in mediaScenes
+                ) {
+                    return@intercept chain.proceed()
+                }
+                val args = chain.args.toTypedArray()
+                args[1] = mediaModifier
+                chain.proceed(args)
             }
         }
     }
@@ -577,6 +650,7 @@ object AospQuickSettingsHook : Hook {
         val tileGrid: java.lang.reflect.Method,
         private val build: (Any) -> Any?,
     ) {
+        @Volatile var dotsAlpha: () -> Float = { 1f }
         private val layouts = WeakHashMap<Any, Any?>()
         fun layoutFor(grid: Any?): Any? = grid?.let { synchronized(layouts) { layouts.getOrPut(it) { build(it) } } }
     }
@@ -677,17 +751,33 @@ object AospQuickSettingsHook : Hook {
             wrapContentWidth.invoke(null, fillMaxWidth.invoke(null, modifierCompanion, 1f), center, false),
             0f, PAGER_DOTS_PADDING_DP, 0f, PAGER_DOTS_PADDING_DP,
         )
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val setAlpha = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setAlpha", float)
+        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        lateinit var paging: Paging
+        // graphicsLayer { alpha = paging.dotsAlpha() }: read at draw time, so it follows the transition.
+        val dotsLayer = Proxy.newProxyInstance(cl, arrayOf(function1)) { p, m, args ->
+            when (m.name) {
+                "equals" -> p === args?.get(0)
+                "hashCode" -> System.identityHashCode(p)
+                "toString" -> "NothingKit.QsDotsAlpha"
+                else -> setAlpha.invoke(args!![0], paging.dotsAlpha()).let { unit }
+            }
+        }
+        val fadingDotsModifier = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
+            .getMethod("graphicsLayer", modifierClass, function1).invoke(null, dotsModifier, dotsLayer)
         ctx.module.hook(footer).intercept { chain ->
             val active = iconColor()
             // Same color at ~30% alpha: Compose packs sRGB colors as ARGB in the high 32 bits.
             val inactive = (active and 0x00FFFFFF_00000000L) or (0x4DL shl 56)
             // PagerDots(pagerState, activeColor, nonActiveColor, modifier, dotSize, spaceSize, …, composer, changed, default)
-            dots.invoke(null, chain.getArg(1), active, inactive, dotsModifier, 0f, 0f, false, false, chain.getArg(5), 0, 0xF0)
+            dots.invoke(null, chain.getArg(1), active, inactive, fadingDotsModifier, 0f, 0f, false, false, chain.getArg(5), 0, 0xF0)
             null
         }
 
         val tileGrid = layoutClass.declaredMethods.single { it.name == "TileGrid" && it.parameterCount == 7 }
-        return Paging(tileGrid, ::build)
+        paging = Paging(tileGrid, ::build)
+        return paging
     }
 
     private val inTileLabels = ThreadLocal<Boolean>()

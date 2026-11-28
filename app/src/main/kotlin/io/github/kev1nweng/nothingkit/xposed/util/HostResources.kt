@@ -13,6 +13,9 @@ object HostResources {
     fun resources(): Resources? =
         runCatching { (currentApplication.invoke(null) as? Application)?.resources }.getOrNull()
 
+    fun application(): Application? =
+        runCatching { currentApplication.invoke(null) as? Application }.getOrNull()
+
     fun contentResolver() =
         runCatching { (currentApplication.invoke(null) as? Application)?.contentResolver }.getOrNull()
 
