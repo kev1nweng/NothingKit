@@ -10,6 +10,9 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 /** One user-toggleable feature implemented as one or more hooks. */
 interface Hook {
     val feature: Feature
+
+    /** Packages this hook installs into; defaults to all of the feature's targets. */
+    val targets: Set<String> get() = feature.targets
     fun install(ctx: HookContext)
 }
 
@@ -43,6 +46,14 @@ class HookContext(
             .firstNotNullOfOrNull { c -> runCatching { c.getDeclaredMethod(name, *paramTypes) }.getOrNull() }
             ?: throw NoSuchMethodException("${clazz.name}.$name(${paramTypes.joinToString { it.name }})")
         return module.hook(method).intercept(hooker)
+    }
+
+    /**
+     * Forces [executable] to run interpreted, so hooks on small methods it inlined
+     * (common for private Compose helpers) still take effect.
+     */
+    fun deoptimize(executable: java.lang.reflect.Executable) {
+        if (!module.deoptimize(executable)) logError("Could not deoptimize $executable")
     }
 
     fun log(msg: String) = module.log(Log.INFO, TAG, "[$packageName] $msg")

@@ -15,6 +15,11 @@ Xposed module for Nothing OS (Nothing / CMF phones), built on the **modern libxp
 - `module.prop`: minApiVersion/targetApiVersion. Don't call API 102-only methods (`HookHandle.getId`, hot reload, `HookBuilder.setId`) unless `minApiVersion` is raised to 102.
 - `scope.list` is the recommended scope; every package a hook targets must be listed there and in `shared.Packages`.
 - A feature = a `shared.Feature` (metadata, pref key, target packages) + a `xposed.Hook` implementation registered in `HookRegistry`. The entry class filters by `isFirstPackage` and target package, reads the toggle from remote preferences (group `ModulePrefs.GROUP`), and installs each hook inside `runCatching` so one broken hook cannot take down the process.
+- Settings UI (`ui/`) is Material 3 with dynamic color (`ui/theme`). Features are grouped by `shared.Category`; every feature has its own switch. The "重启 SystemUI" action uses `su`.
+- `xposed/util/`: `ComposeReflect` calls Compose functions in the target classloader (mangled names like `padding-qDBjuR0`); `HostResources` reads the target app's dimens at call time.
+- Nothing OS 5.0 SystemUI lockscreen is fully Compose (Android 17 scene container). Element providers live in `com.android.systemui.keyguard.ui.composable.elements`. Every lockscreen element renders through `LockscreenScopeImpl.LockscreenElement(key, modifier)`; use `hooks/systemui/LockscreenElements.hookModifier` to change one element by its ElementKey. Hook composables by modifying their `Modifier` argument or return value; call `HookContext.deoptimize` on callers of small private helpers. Nothing's lockscreen grid unit is `keyguard_status_view_bottom_margin` (29px).
+- To investigate SystemUI: pull `/system_ext/priv-app/SystemUI/SystemUI.apk`, `jadx --no-res`, `aapt2 dump resources` for dimen values, and `uiautomator dump` on the lockscreen for live bounds.
+- The gesture navigation handle is NOT SystemUI: the nav bar window is Nothing Launcher's taskbar (`com.android.launcher3.taskbar.StashedHandleView`). A feature spanning processes uses one `Hook` per process and overrides `Hook.targets`.
 - `shared/` must stay free of Xposed and UI imports: it is used both in the module app and in hooked processes.
 - `libxposed:api` is `compileOnly` (the framework provides it); `libxposed:service` is bundled and only used by the settings UI.
 

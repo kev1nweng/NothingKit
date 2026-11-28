@@ -2,7 +2,19 @@
 
 一个面向 Nothing OS 的 Xposed 自定义模块，基于现代 Xposed API（[libxposed](https://github.com/libxposed/api) API 101/102），运行在 [Vector](https://github.com/JingMatrix/Vector)（原 LSPosed JingMatrix 分支）或 LSPosed 2 上。
 
-> 早期开发中。目前只有一个用来确认注入成功的调试 Hook。
+> 早期开发中，目前在 Nothing Phone (3) / Nothing OS 5.0 上测试。
+
+## 功能
+
+每个功能都可以在模块设置里单独开关，改完后重启对应进程生效（设置页右上角有"重启 SystemUI"）。
+
+**锁屏**
+- 锁屏媒体播放器样式优化：把媒体播放器和上方小组件之间的间距加到与小组件行距一致
+- 统一锁屏快捷按钮边距：手电筒 / 相机按钮到底部的距离与到两侧的距离一致
+- 锁屏隐藏小白条：锁屏时隐藏手势导航条（手势不受影响），底部提示文字移到指纹与屏幕底边正中间。需要作用域同时勾选 SystemUI 和 Nothing Launcher
+
+**调试**
+- 注入探针：SystemUI 启动时写日志，确认模块已注入
 
 ## 要求
 
