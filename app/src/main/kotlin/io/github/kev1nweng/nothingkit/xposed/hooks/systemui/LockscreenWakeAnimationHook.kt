@@ -30,6 +30,13 @@ import kotlin.math.pow
  * In all of them waking rises with easeOutExpo over 500ms; in the first two the content also
  * fades in from 0 with easeOutExpo (a visible AOD keeps its alpha).
  *
+ * Waking right after locking from an app or home (before the GONE → AOD entry has finished) must
+ * not rise: the AOD content is already in place, while `currentTranslationY` reads a large
+ * leftover offset. Some lockscreen views are also rebound then and subscribe mid-transition,
+ * missing `onStart`; every subscriber of one transition therefore shares one start value. While
+ * they are rebound, `AodBurnInViewModel.movement` also emits Nothing's leftover entry offset
+ * (~550px) for a frame, so during AOD → LOCKSCREEN the burn-in layer is pinned to our value.
+ *
  * Going to sleep, the clock, widgets, media, shortcuts and indication are each hidden by their
  * own doze-aware gate as soon as the transition starts. Instead of fighting every gate, when the
  * AOD won't show the lockscreen the notification shade window is snapshotted at
@@ -50,21 +57,30 @@ object LockscreenWakeAnimationHook : Hook {
     const val DURATION_MS = 500L
     const val FADE_OUT_MS = 500L
 
+    /** How long after going to AOD / DOZING from an app or home a wake counts as interrupting it. */
+    private const val ENTRY_WINDOW_MS = 1000L
+
     private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
     /** What the flow being built right now on this thread should do per step, or null. */
     private sealed interface Pending {
-        /** Translation from the value read by [current] at transition start to 0. */
-        class Translation(val current: () -> Float, val fromDozing: Boolean) : Pending
+        /**
+         * Translation from the value read by [current] at transition start to 0; [key] names the
+         * view model and axis, whose subscribers share the start value.
+         */
+        class Translation(val key: String, val current: () -> Float, val fromDozing: Boolean) : Pending
         /** Fade in from 0, unconditionally or only if [onlyIfHidden] and the root was hidden. */
         class FadeIn(val onlyIfHidden: Boolean) : Pending
     }
 
     private val pending = ThreadLocal<Pending?>()
 
-    /** Keyguard root visibility as last set by Nothing, and when it last became visible. */
+    /** Keyguard root visibility as last set by Nothing. */
     @Volatile private var rootHidden = false
-    @Volatile private var revealedAt = 0L
+
+    /** Whether the root was hidden when the phone last started waking up, and when that was. */
+    @Volatile private var hiddenAtWake = false
+    @Volatile private var wokeAt = 0L
 
     /** Nothing's visibility controller, captured from its first setVisibility call. */
     @Volatile private var visibilityController: Any? = null
@@ -76,15 +92,32 @@ object LockscreenWakeAnimationHook : Hook {
     @Volatile private var lastFrom: String? = null
     @Volatile private var lastTo: String? = null
 
+    /** Counts keyguard transitions started, to tell one transition's subscribers from the next. */
+    @Volatile private var transitionSeq = 0
+
+    /** Where the phone last went to sleep (AOD / DOZING) from, and when. */
+    @Volatile private var sleepFrom: String? = null
+    @Volatile private var sleepAt = 0L
+
+    /** Translation start per view model and axis, with the transition it belongs to. */
+    private val translationStarts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Float>>()
+
     /** Progress (0..1) of the running DOZING → LOCKSCREEN transition, or null. */
     @Volatile private var dozingWakeProgress: Float? = null
+
+    /** Progress (0..1) of the running AOD → LOCKSCREEN transition, or null. */
+    @Volatile private var aodWakeProgress: Float? = null
 
     /** The snapshot fading out on top of the shade window, if any. Main thread. */
     private var fadeOut: ValueAnimator? = null
 
     /** True while waking from a state where the lockscreen content wasn't shown. */
     private fun wokeFromHidden(): Boolean =
-        rootHidden || SystemClock.uptimeMillis() - revealedAt < DURATION_MS
+        rootHidden || (hiddenAtWake && SystemClock.uptimeMillis() - wokeAt < DURATION_MS + 500)
+
+    /** True when waking cuts into the entry to AOD / DOZING from an app or home. */
+    private fun interruptedEntry(): Boolean =
+        sleepFrom != "LOCKSCREEN" && SystemClock.uptimeMillis() - sleepAt < ENTRY_WINDOW_MS
 
     override fun install(ctx: HookContext) {
         val cl = ctx.classLoader
@@ -114,6 +147,11 @@ object LockscreenWakeAnimationHook : Hook {
                     if (transitionInfo.isInstance(info)) {
                         lastFrom = getFrom.invoke(info)?.toString()
                         lastTo = getTo.invoke(info)?.toString()
+                        transitionSeq++
+                        if (lastTo == "AOD" || lastTo == "DOZING") {
+                            sleepFrom = lastFrom
+                            sleepAt = SystemClock.uptimeMillis()
+                        }
                     }
                     chain.proceed()
                 }
@@ -140,8 +178,8 @@ object LockscreenWakeAnimationHook : Hook {
         }
         for (vm in listOf("DozingToLockscreenTransitionViewModel", "AodToLockscreenTransitionViewModel")) {
             val fromDozing = vm.startsWith("Dozing")
-            mark(vm, "translationY") { Pending.Translation(currentOf(it), fromDozing) }
-            mark(vm, "translationX") { Pending.Translation(currentOf(it), fromDozing) }
+            mark(vm, "translationY") { Pending.Translation("$vm.y", currentOf(it), fromDozing) }
+            mark(vm, "translationX") { Pending.Translation("$vm.x", currentOf(it), fromDozing) }
         }
         mark("DozingToLockscreenTransitionViewModel", "lockscreenAlpha") { Pending.FadeIn(onlyIfHidden = false) }
         mark("AodToLockscreenTransitionViewModel", "lockscreenAlpha") { Pending.FadeIn(onlyIfHidden = true) }
@@ -155,9 +193,7 @@ object LockscreenWakeAnimationHook : Hook {
         } else {
             ctx.module.hook(setVisibility).intercept { chain ->
                 visibilityController = chain.thisObject
-                val visible = chain.getArg(0) == View.VISIBLE
-                if (visible && rootHidden) revealedAt = SystemClock.uptimeMillis()
-                rootHidden = !visible
+                rootHidden = chain.getArg(0) != View.VISIBLE
                 chain.proceed()
             }
         }
@@ -191,7 +227,7 @@ object LockscreenWakeAnimationHook : Hook {
                         var fade = !p.onlyIfHidden
                         args[4] = function(function0) {
                             val result = originalStart?.let { invoke0.invoke(it) }
-                            if (p.onlyIfHidden) fade = wokeFromHidden()
+                            if (p.onlyIfHidden) fade = wokeFromHidden() && !interruptedEntry()
                             result
                         }
                         args[2] = function(function1) { step ->
@@ -199,18 +235,24 @@ object LockscreenWakeAnimationHook : Hook {
                         }
                     }
                     is Pending.Translation -> {
-                        var start = 0f
                         args[4] = function(function0) {
                             val result = originalStart?.let { invoke0.invoke(it) }
-                            start = p.current()
-                            if (p.fromDozing) dozingWakeProgress = 0f
+                            val seq = transitionSeq
+                            // The first subscriber to start this transition decides for all.
+                            if (translationStarts[p.key]?.first != seq) {
+                                translationStarts[p.key] = seq to (if (interruptedEntry()) 0f else p.current())
+                            }
+                            if (p.fromDozing) dozingWakeProgress = 0f else aodWakeProgress = 0f
                             result
                         }
                         args[2] = function(function1) { step ->
                             val t = step as Float
+                            val start = translationStarts[p.key]?.takeIf { it.first == transitionSeq }?.second ?: 0f
                             if (p.fromDozing) {
                                 dozingWakeProgress = if (t >= 1f) null else t
                                 onDozingWakeStep(t)
+                            } else {
+                                aodWakeProgress = if (t >= 1f) null else t
                             }
                             start * (1f - easeOutExpo(t))
                         }
@@ -251,6 +293,17 @@ object LockscreenWakeAnimationHook : Hook {
             var started = false
             ctx.deoptimize(burnInLayer)
             ctx.module.hook(burnInLayer).intercept { chain ->
+                val aodProgress = aodWakeProgress
+                if (aodProgress != null && lastFrom == "AOD" && lastTo == "LOCKSCREEN") {
+                    val result = chain.proceed()
+                    val layer = chain.getArg(2)
+                    val k = 1f - easeOutExpo(aodProgress)
+                    fun start(axis: String) = translationStarts["AodToLockscreenTransitionViewModel.$axis"]
+                        ?.takeIf { it.first == transitionSeq }?.second ?: 0f
+                    if (!(chain.getArg(0) as Boolean)) setTranslationX.invoke(layer, start("x") * k)
+                    setTranslationY.invoke(layer, start("y") * k)
+                    return@intercept result
+                }
                 val progress = dozingWakeProgress
                 if (progress == null || lastFrom != "DOZING" || lastTo != "LOCKSCREEN") {
                     started = false
@@ -300,6 +353,9 @@ object LockscreenWakeAnimationHook : Hook {
             chain.proceed()
         }
         ctx.module.hook(startedWaking).intercept { chain ->
+            // Before Nothing's own observer reveals a root hidden while asleep.
+            hiddenAtWake = rootHidden
+            wokeAt = SystemClock.uptimeMillis()
             fadeOut?.cancel()
             chain.proceed()
         }

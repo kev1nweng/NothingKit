@@ -24,7 +24,8 @@ import kotlin.math.pow
  *
  * Crossfades every style switch instead: the old style is snapshotted into the parent's overlay
  * and fades out while the host fades in with the new one, over [DURATION_MS] with easeOutExpo.
- * While a crossfade runs, the container is kept opaque.
+ * While a crossfade runs, the container is kept opaque; so is it from the moment of waking while
+ * the widgets are in AOD style, since the wake alpha starts a frame before `switchStyle(1)`.
  */
 object WidgetAodCrossfadeHook : Hook {
     override val feature = Features.LOCKSCREEN_WIDGET_AOD_CROSSFADE
@@ -42,6 +43,9 @@ object WidgetAodCrossfadeHook : Hook {
     /** Until when the widget container is kept opaque (uptime ms). */
     @Volatile private var opaqueUntil = 0L
 
+    /** Whether the widgets were last switched to the AOD style. */
+    @Volatile private var aodStyle = false
+
     override fun install(ctx: HookContext) {
         val host = ctx.findClass(HOST_VIEW)
         fun field(name: String) = host.getDeclaredField(name).apply { isAccessible = true }
@@ -57,6 +61,7 @@ object WidgetAodCrossfadeHook : Hook {
         ctx.module.hook(switchStyle).intercept { chain ->
             val view = chain.thisObject as View
             val style = chain.getArg(0) as Int
+            aodStyle = style == 2
             val target = (if (style == 1) normalStyleView else simpleStyleView).get(view)
             val switches = currentViewMode.getInt(view) == 1 && initialStyle.getInt(view) != style && target != null
             val parent = view.parent as? ViewGroup
@@ -71,6 +76,12 @@ object WidgetAodCrossfadeHook : Hook {
             runCatching { crossfade(view, parent, snapshot) }
                 .onFailure { ctx.logError("Widget crossfade failed", it) }
             result
+        }
+
+        val wakefulness = ctx.findClass("com.android.systemui.keyguard.WakefulnessLifecycle")
+        ctx.module.hook(wakefulness.getMethod("dispatchStartedWakingUp", Int::class.javaPrimitiveType)).intercept { chain ->
+            if (aodStyle) opaqueUntil = SystemClock.uptimeMillis() + DURATION_MS + 50
+            chain.proceed()
         }
 
         // Keep the container opaque while crossfading: NTWidget's AndroidView update lambda sets
