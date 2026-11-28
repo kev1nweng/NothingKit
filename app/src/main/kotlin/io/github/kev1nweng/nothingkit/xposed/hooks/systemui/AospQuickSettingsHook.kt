@@ -49,6 +49,7 @@ object AospQuickSettingsHook : Hook {
     private const val EDIT_ICON_PADDING_DP = 12f
     private const val FALLBACK_TILE_RADIUS_DP = 20f
     private const val ICON_INSET_DP = 4f
+    private const val ACTIVE_RADIUS_RATIO = 24f / 36f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
@@ -559,13 +560,16 @@ object AospQuickSettingsHook : Hook {
         val tileRadius by lazy {
             HostResources.dimenDp("qs_large_corner_radius", Packages.SYSTEM_UI) ?: FALLBACK_TILE_RADIUS_DP
         }
+        // AOSP morphs a pill (off) into a rounder-cornered rectangle (on): 50dp clamps to half the
+        // 72dp tile, so on is 24/36 of off. Keep that ratio around Nothing's smaller radius.
+        val activeRadius by lazy { tileRadius * ACTIVE_RADIUS_RATIO }
         // Concentric with the tile: the icon background is inset ICON_INSET_DP inside it.
-        val iconRadius by lazy { (tileRadius - ICON_INSET_DP).coerceAtLeast(0f) }
+        fun icon(radius: Float) = (radius - ICON_INSET_DP).coerceAtLeast(0f)
         val overrides = mapOf<String, () -> Float>(
-            "getActiveTileCornerRadius" to { tileRadius },
+            "getActiveTileCornerRadius" to { activeRadius },
             "getInactiveTileCornerRadius" to { tileRadius },
-            "getActiveIconCornerRadius" to { iconRadius },
-            "getInactiveIconCornerRadius" to { iconRadius },
+            "getActiveIconCornerRadius" to { icon(activeRadius) },
+            "getInactiveIconCornerRadius" to { icon(tileRadius) },
         )
         for ((name, value) in overrides) {
             val method = defaults.declaredMethods.singleOrNull { it.name == name && it.parameterCount == 2 }
