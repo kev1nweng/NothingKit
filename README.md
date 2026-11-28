@@ -28,6 +28,7 @@
 - 应用动画 easeOutExpo：打开应用、上滑回桌面、多任务（松手归位、从多任务打开应用、划掉卡片后其余卡片补位）统一改为 500ms easeOutExpo。作用域需要勾选 Nothing Launcher
 
 - 返回手势 AOSP 样式：边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头
+- 使用 AOSP 快捷设置（实验性）：用 Android 17 原生磁贴网格替换 Nothing 的磁贴布局，窄边距、Nothing 圆角，大/小磁贴按 AOSP 设置显示，亮度条下方有编辑按钮进入 AOSP 磁贴编辑（编辑页布局仍有问题）
 
 **声音**
 - “使用 AOSP 音效”开关：在系统设置“声音与振动 → 系统提示音和振动”顶部加一个开关，把锁屏 / 解锁、充电、低电量、底座和截屏提示音换成原生 Android 音效（按键音由 system_server 加载，不在其中）。需要作用域勾选“设置”和 SystemUI，安装 [`ksu-aosp-sounds`](ksu-aosp-sounds/) 模块，并在 KernelSU 里为 SystemUI 关闭“卸载模块”

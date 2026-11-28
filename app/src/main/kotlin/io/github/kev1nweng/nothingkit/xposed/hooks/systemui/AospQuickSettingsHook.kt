@@ -1,8 +1,14 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.systemui
 
+import android.content.res.Configuration
 import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.HostResources
+import java.lang.reflect.Proxy
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Nothing's quick settings plug into AOSP 17's QS framework: `PanelsModuleBase` provides
@@ -14,47 +20,81 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *
  * The expanded QS scene has no such fallback: Nothing removed AOSP's tile grid from
  * `QuickSettingsContent` and only reserves its height with `QuickSettingsChromeGridSlot` (an empty
- * spacer under Nothing's workspace overlay). That slot is replaced by AOSP's
+ * spacer in a Column, under Nothing's workspace overlay). That slot is replaced by AOSP's
  * `TileGridKt.TileGrid(contentScope, tileGridViewModel)`, with the scope and view model taken from
- * the enclosing `QuickSettingsContent`.
+ * the enclosing `QuickSettingsContent`, followed by an edit button that opens AOSP's tile editor
+ * (`EditModeViewModel.startEditing`; its `EditMode` is still in the QS scene).
+ *
+ * Both grids get narrow side margins ([SIDE_PADDING_DP]) instead of lining up with the header,
+ * and the brightness slider, which Nothing sizes to its own grid width, is widened to match.
+ * Tiles take Nothing's corner radius (`qs_large_corner_radius`) instead of AOSP's pill / 24dp, and
+ * large tiles' icon backgrounds a concentric one.
+ *
+ * Collapsing the shade while QS → shade is still running keeps the QS scene composed under the
+ * newer shade → gone transition, which would draw the full grid squished over the home screen;
+ * the grid is hidden while the latest transition no longer involves the QS scene.
  */
 object AospQuickSettingsHook : Hook {
     override val feature = Features.AOSP_QUICK_SETTINGS
 
-    /** Side inset of the grid, lining it up with the brightness slider. */
-    private const val SIDE_PADDING_DP = 33f
+    /** Side margin of the expanded grid and brightness slider. */
+    private const val SIDE_PADDING_DP = 16f
 
-    /** The collapsed shade already insets quick-QS by 16dp; line it up with the header too. */
-    private const val QQS_EXTRA_PADDING_DP = 17f
-
-    /** Extra room below the status bar / header. */
+    /** Extra room below the status bar / header in the collapsed shade (already inset 16dp). */
     private const val QQS_TOP_PADDING_DP = 12f
     private const val GRID_TOP_PADDING_DP = 8f
+    private const val BRIGHTNESS_VERTICAL_PADDING_DP = 4f
+    private const val EDIT_BUTTON_DP = 48f
+    private const val EDIT_TOP_PADDING_DP = 4f
+    private const val EDIT_ICON_PADDING_DP = 12f
+    private const val FALLBACK_TILE_RADIUS_DP = 20f
+    private const val ICON_INSET_DP = 4f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
+    private const val TILE_DEFAULTS = "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults"
+
+    /** Whether `QuickSettingsContent` is composing on this thread. */
+    private val inQsContent = ThreadLocal<Boolean>()
 
     override fun install(ctx: HookContext) {
+        val cl = ctx.classLoader
         val gridViewModel = ctx.findClass("com.android.systemui.qs.panels.ui.viewmodel.TileGridViewModel")
         val ntInfinite = ctx.findClass(NT_INFINITE)
         val delegate = ntInfinite.getDeclaredField("delegate").apply { isAccessible = true }
-        val constructor = gridViewModel.declaredConstructors.single { it.parameterCount == 4 }
+        val gridLayoutClass = ctx.findClass("com.android.systemui.qs.panels.ui.compose.GridLayout")
+        val editModeViewModelClass = ctx.findClass("com.android.systemui.qs.panels.ui.viewmodel.EditModeViewModel")
 
-        // TileGridViewModel(gridLayoutTypeInteractor, gridLayoutMap, tilesInteractor, defaultGridLayout)
-        ctx.module.hook(constructor).intercept { chain ->
-            val map = chain.getArg(1) as Map<*, *>
-            val aosp = map.values.firstOrNull { ntInfinite.isInstance(it) }?.let { delegate.get(it) }
-            if (aosp == null) {
-                ctx.logError("AOSP InfiniteGridLayout not found in ${map.values.map { it?.javaClass?.name }}")
-                return@intercept chain.proceed()
+        // TileGridViewModel and EditModeViewModel both take (…, gridLayoutMap, …, defaultGridLayout, …);
+        // swap Nothing's layouts in both for AOSP's, or the tile editor renders Nothing's (empty) one.
+        for (vmClass in listOf(gridViewModel, editModeViewModelClass)) {
+            val constructor = vmClass.declaredConstructors.maxBy { it.parameterCount }
+            val types = constructor.parameterTypes
+            val mapIndex = types.indexOfFirst { Map::class.java.isAssignableFrom(it) }
+            val defaultIndex = types.indexOfFirst { it == gridLayoutClass }
+            if (mapIndex < 0 || defaultIndex < 0) {
+                ctx.logError("${vmClass.simpleName}: grid layout parameters not found")
+                continue
             }
-            val args = chain.args.toTypedArray()
-            args[1] = map.mapValues { aosp }
-            args[3] = aosp
-            ctx.log("QS grid: ${map.values.map { it?.javaClass?.simpleName }} -> ${aosp.javaClass.simpleName}")
-            chain.proceed(args)
+            ctx.module.hook(constructor).intercept { chain ->
+                val map = chain.getArg(mapIndex) as Map<*, *>
+                val aosp = map.values.firstOrNull { ntInfinite.isInstance(it) }?.let { delegate.get(it) }
+                if (aosp == null) {
+                    ctx.logError("AOSP InfiniteGridLayout not found in ${map.values.map { it?.javaClass?.name }}")
+                    return@intercept chain.proceed()
+                }
+                val args = chain.args.toTypedArray()
+                args[mapIndex] = map.mapValues { aosp }
+                args[defaultIndex] = aosp
+                ctx.log("${vmClass.simpleName}: ${map.values.map { it?.javaClass?.simpleName }} -> ${aosp.javaClass.simpleName}")
+                chain.proceed(args)
+            }
         }
 
+        installTileShapes(ctx)
+        installLargeTiles(ctx)
+
+        val float = Float::class.javaPrimitiveType
         val scene = ctx.findClass(QS_SCENE)
         val content = scene.declaredMethods.single { it.name == "QuickSettingsContent" }
         val slot = scene.declaredMethods.single { it.name == "QuickSettingsChromeGridSlot" }
@@ -62,23 +102,148 @@ object AospQuickSettingsHook : Hook {
             .declaredMethods.single { it.name == "TileGrid" && it.parameterCount == 8 }
         val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
         val modifierCompanion = modifierClass.getField("Companion").get(null)
-        val padding = ctx.findClass("androidx.compose.foundation.layout.PaddingKt").getMethod(
-            "padding-VpY3zN4", modifierClass, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+        val function0 = ctx.findClass("kotlin.jvm.functions.Function0")
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        val paddingKt = ctx.findClass("androidx.compose.foundation.layout.PaddingKt")
+        val padding = paddingKt.getMethod("padding-VpY3zN4", modifierClass, float, float)
+        val paddingAll = paddingKt.getMethod("padding-3ABfNKs", modifierClass, float)
+        val padding4 = paddingKt.getMethod("padding-qDBjuR0", modifierClass, float, float, float, float)
+        val sizeKt = ctx.findClass("androidx.compose.foundation.layout.SizeKt")
+        val fillMaxWidth = sizeKt.getMethod("fillMaxWidth", modifierClass, float)
+        val size = sizeKt.getMethod("size-3ABfNKs", modifierClass, float)
+        val horizontal = ctx.findClass("androidx.compose.ui.Alignment\$Horizontal")
+        val wrapContentWidth = sizeKt.getMethod("wrapContentWidth", modifierClass, horizontal, Boolean::class.javaPrimitiveType)
+        val alignmentCompanion = ctx.findClass("androidx.compose.ui.Alignment").getField("Companion").get(null)
+        val alignEnd = alignmentCompanion.javaClass.getMethod("getEnd").invoke(alignmentCompanion)
+        val graphicsLayer = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
+            .getMethod("graphicsLayer", modifierClass, function1)
+        val setAlpha = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setAlpha", float)
+        val shape = ctx.findClass("androidx.compose.ui.graphics.Shape")
+        val clip = ctx.findClass("androidx.compose.ui.draw.ClipKt").getMethod("clip", modifierClass, shape)
+        val circle = ctx.findClass("androidx.compose.foundation.shape.RoundedCornerShapeKt").getMethod("getCircleShape").invoke(null)
+        val role = ctx.findClass("androidx.compose.ui.semantics.Role")
+        val clickable = ctx.findClass("androidx.compose.foundation.ClickableKt").getMethod(
+            "clickable-XHw0xAI\$default", modifierClass, Boolean::class.javaPrimitiveType, String::class.java, role,
+            function0, Int::class.javaPrimitiveType, Any::class.java,
         )
-        val padding4 = ctx.findClass("androidx.compose.foundation.layout.PaddingKt").getMethod(
-            "padding-qDBjuR0", modifierClass, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+        val painterClass = ctx.findClass("androidx.compose.ui.graphics.painter.Painter")
+        val composer = ctx.findClass("androidx.compose.runtime.Composer")
+        val painterResource = ctx.findClass("androidx.compose.ui.res.PainterResources_androidKt")
+            .getMethod("painterResource", Int::class.javaPrimitiveType, composer, Int::class.javaPrimitiveType)
+        val colorProducer = ctx.findClass("androidx.compose.ui.graphics.ColorProducer")
+        val icon = ctx.findClass("androidx.compose.material3.IconKt").getMethod(
+            "Icon", painterClass, colorProducer, String::class.java, modifierClass, composer,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
         )
-        val gridModifier = padding4.invoke(
-            null, modifierCompanion, SIDE_PADDING_DP, GRID_TOP_PADDING_DP, SIDE_PADDING_DP, 0f,
-        )
-        // Modifiers this hook built: a composable restarting on its own is called again with them.
-        val ours: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
-        ctx.deoptimize(content)
+        val layoutStateClass = ctx.findClass("com.android.compose.animation.scene.SceneTransitionLayoutState")
+        val getTransitionState = layoutStateClass.getMethod("getTransitionState")
+        val transitionClass = ctx.findClass("com.android.compose.animation.scene.content.state.TransitionState\$Transition")
+        val getFromContent = transitionClass.getMethod("getFromContent")
+        val getToContent = transitionClass.getMethod("getToContent")
 
         // Only one QS scene is composed at a time; the slot may also recompose on its own.
         var contentScope: Any? = null
+        // The QS scene's own scope in the shade's layout; QuickSettingsContent gets the scope of
+        // the scene's nested layout (normal / edit), which stays idle during shade transitions.
+        var sceneScope: Any? = null
         var tileGridViewModel: Any? = null
+        var editModeViewModel: Any? = null
+
+        fun lambda(iface: Class<*>, name: String, body: (Array<Any?>?) -> Any?): Any =
+            Proxy.newProxyInstance(cl, arrayOf(iface)) { proxy, m, args ->
+                when (m.name) {
+                    "equals" -> proxy === args?.get(0)
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "NothingKit.$name"
+                    else -> body(args)
+                }
+            }
+
+        /**
+         * The grid's alpha during scene transitions. QS ↔ shade is left to AOSP (the tiles are
+         * shared elements there). Nothing's transitions to anything else don't know AOSP's grid,
+         * so it fades with the transition, and it is hidden once the newest transition no longer
+         * involves the QS scene (QS → shade interrupted by shade → gone).
+         */
+        val baseScope = ctx.findClass("com.android.compose.animation.scene.BaseContentScope")
+        val getLayoutState = baseScope.getMethod("getLayoutState")
+        val getContentKey = baseScope.getMethod("getContentKey")
+        var alphaFailureLogged = false
+        val shadeScene = ctx.findClass("com.android.systemui.scene.shared.model.Scenes").getField("Shade").get(null)
+        val getProgress = transitionClass.getMethod("getProgress")
+        val gridAlpha = lambda(function1, "QsGridAlpha") { args ->
+            val scope = sceneScope
+            var alpha = 1f
+            if (scope != null) {
+                runCatching {
+                    val layoutState = getLayoutState.invoke(scope)
+                    val key = getContentKey.invoke(scope)
+                    val state = getTransitionState.invoke(layoutState)
+                    if (transitionClass.isInstance(state)) {
+                        val from = getFromContent.invoke(state)
+                        val to = getToContent.invoke(state)
+                        val progress = (getProgress.invoke(state) as Float).coerceIn(0f, 1f)
+                        alpha = when {
+                            from != key && to != key -> 0f
+                            from == shadeScene || to == shadeScene -> 1f
+                            from == key -> 1f - progress
+                            else -> progress
+                        }
+                    }
+                }.onFailure {
+                    if (!alphaFailureLogged) ctx.logError("QS grid alpha failed", it)
+                    alphaFailureLogged = true
+                }
+            }
+            setAlpha.invoke(args!![0], alpha)
+            unit
+        }
+        val startEditing = lambda(function0, "QsStartEditing") {
+            editModeViewModel?.let { vm ->
+                ctx.log("QS edit button: start editing")
+                runCatching { vm.javaClass.getMethod("startEditing").invoke(vm) }
+                    .onFailure { ctx.logError("Could not start QS edit mode", it) }
+            }
+            unit
+        }
+        val iconTint = lambda(colorProducer, "QsEditTint") { iconColor() }
+
+        val visible = graphicsLayer.invoke(null, modifierCompanion, gridAlpha)
+        // The grid is at most as tall as Nothing's reserved grid slot and scrolls inside it.
+        val heightIn = sizeKt.getMethod("heightIn-VpY3zN4", modifierClass, float, float)
+        val scrollKt = ctx.findClass("androidx.compose.foundation.ScrollKt")
+        val rememberScrollState = scrollKt.getMethod(
+            "rememberScrollState", Int::class.javaPrimitiveType, composer, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        val verticalScroll = scrollKt.getMethod(
+            "verticalScroll", modifierClass, ctx.findClass("androidx.compose.foundation.ScrollState"),
+            Boolean::class.javaPrimitiveType, ctx.findClass("androidx.compose.foundation.gestures.FlingBehavior"),
+            Boolean::class.javaPrimitiveType,
+        )
+        var editModifier = padding4.invoke(
+            null, fillMaxWidth.invoke(null, visible, 1f), 0f, EDIT_TOP_PADDING_DP, SIDE_PADDING_DP, 0f,
+        )
+        editModifier = wrapContentWidth.invoke(null, editModifier, alignEnd, false)
+        editModifier = size.invoke(null, editModifier, EDIT_BUTTON_DP)
+        editModifier = clip.invoke(null, editModifier, circle)
+        // clickable(enabled = true, onClickLabel = null, role = null, onClick), no defaults used.
+        editModifier = clickable.invoke(null, editModifier, true, null, null, startEditing, 0, null)
+        editModifier = paddingAll.invoke(null, editModifier, EDIT_ICON_PADDING_DP)
+        val brightnessModifier = padding.invoke(
+            null, fillMaxWidth.invoke(null, modifierCompanion, 1f), SIDE_PADDING_DP, BRIGHTNESS_VERTICAL_PADDING_DP,
+        )
+
+        // Modifiers this hook built: a composable restarting on its own is called again with them.
+        val ours: MutableSet<Any> = Collections.newSetFromMap(WeakHashMap())
+        ctx.deoptimize(content)
+
+        scene.declaredMethods.filter { it.name == "QuickSettingsScene" && it.parameterCount > 3 }.forEach { method ->
+            ctx.module.hook(method).intercept { chain ->
+                sceneScope = chain.getArg(0)
+                chain.proceed()
+            }
+        }
 
         // QuickSettingsContent(contentScope, modifier, viewModel, headerViewModel, overscroll, fn, composer, changed, default)
         ctx.module.hook(content).intercept { chain ->
@@ -86,9 +251,30 @@ object AospQuickSettingsHook : Hook {
                 val vm = chain.getArg(2)!!
                 val container = vm.javaClass.getMethod("getQsContainerViewModel").invoke(vm)!!
                 tileGridViewModel = container.javaClass.getMethod("getTileGridViewModel").invoke(container)
+                editModeViewModel = container.javaClass.getMethod("getEditModeViewModel").invoke(container)
                 contentScope = chain.getArg(0)
             }.onFailure { ctx.logError("QuickSettingsContent: no tile grid view model", it) }
-            chain.proceed()
+            val outer = inQsContent.get()
+            inQsContent.set(true)
+            try {
+                chain.proceed()
+            } finally {
+                inQsContent.set(outer)
+            }
+        }
+
+        // The brightness slider's Box: alphaWithA11y(width(gridWidth).align(center).padding(v = 4dp), alpha, z).
+        val alphaWithA11y = ctx.findClassOrNull("com.nothing.systemui.qs.panels.ui.compose.NTPagedGridLayoutKt")
+            ?.declaredMethods?.singleOrNull { it.name == "alphaWithA11y" && it.parameterCount == 3 }
+        if (alphaWithA11y == null) {
+            ctx.logError("NTPagedGridLayoutKt.alphaWithA11y not found; brightness slider keeps its width")
+        } else {
+            ctx.module.hook(alphaWithA11y).intercept { chain ->
+                if (inQsContent.get() != true) return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[0] = brightnessModifier
+                chain.proceed(args)
+            }
         }
 
         // QuickQuickSettings(contentScope, viewModel, modifier, listening, composer, changed, default)
@@ -98,12 +284,23 @@ object AospQuickSettingsHook : Hook {
             val modifier = chain.getArg(2)
             if (modifier == null || modifier in ours) return@intercept chain.proceed()
             val args = chain.args.toTypedArray()
-            val padded = padding4.invoke(
-                null, modifier, QQS_EXTRA_PADDING_DP, QQS_TOP_PADDING_DP, QQS_EXTRA_PADDING_DP, 0f,
-            )!!
+            val padded = padding4.invoke(null, modifier, 0f, QQS_TOP_PADDING_DP, 0f, 0f)!!
             ours.add(padded)
             args[2] = padded
             chain.proceed(args)
+        }
+
+        // SystemUI's Application doesn't exist yet while hooks install; resolve on first use.
+        @Suppress("DiscouragedApi")
+        val editIcon by lazy {
+            HostResources.resources()?.getIdentifier("ic_edit", "drawable", Packages.SYSTEM_UI) ?: 0
+        }
+        val editLabel by lazy {
+            HostResources.resources()?.let { res ->
+                @Suppress("DiscouragedApi")
+                val id = res.getIdentifier("accessibility_quick_settings_edit", "string", Packages.SYSTEM_UI)
+                if (id != 0) res.getString(id) else null
+            }
         }
 
         // QuickSettingsChromeGridSlot(height, onPositioned, composer, changed)
@@ -111,10 +308,165 @@ object AospQuickSettingsHook : Hook {
             val scope = contentScope
             val vm = tileGridViewModel
             if (scope == null || vm == null) return@intercept chain.proceed()
+            val composerArg = chain.getArg(2)
             // TileGrid(contentScope, viewModel, modifier, listening, z, composer, changed, default):
             // listening and z take their defaults.
-            tileGrid.invoke(null, scope, vm, gridModifier, null, false, chain.getArg(2), 0, 0b1100)
+            val scrollState = rememberScrollState.invoke(null, 0, composerArg, 0, 1)
+            val maxHeight = chain.getArg(0) as Float
+            val bounded = heightIn.invoke(null, visible, 0f, maxHeight)
+            val gridModifier = padding4.invoke(
+                null, verticalScroll.invoke(null, bounded, scrollState, true, null, false),
+                SIDE_PADDING_DP, GRID_TOP_PADDING_DP, SIDE_PADDING_DP, 0f,
+            )
+            tileGrid.invoke(null, scope, vm, gridModifier, null, false, composerArg, 0, 0b1100)
             null
+        }
+
+        // The edit button goes right below the brightness slider, before the media slot.
+        val media = scene.declaredMethods.singleOrNull { it.name.startsWith("QuickSettingsChromeMedia-") }
+        if (media == null) {
+            ctx.logError("QuickSettingsChromeMedia not found; no tile edit button")
+        } else {
+            // QuickSettingsChromeMedia(contentScope, containerViewModel, mediaInRow, width, composer, changed)
+            ctx.module.hook(media).intercept { chain ->
+                if (inQsContent.get() == true && editIcon != 0 && editModeViewModel != null) {
+                    val composerArg = chain.getArg(4)
+                    val painter = painterResource.invoke(null, editIcon, composerArg, 0)
+                    icon.invoke(null, painter, iconTint, editLabel, editModifier, composerArg, 0, 0)
+                }
+                chain.proceed()
+            }
+        }
+    }
+
+    /**
+     * Nothing made `TileSpec.equals` also compare the tile's workspace cell (`itemInfo`), so the
+     * large tiles read from the preferences never equal the live tiles: the grid and quick-QS draw
+     * every tile as an icon while the editor, which matches by name, shows them large. The sets
+     * of large tiles are wrapped so membership is decided by the spec string, as in AOSP.
+     */
+    private fun installLargeTiles(ctx: HookContext) {
+        val tileSpec = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec")
+        val getSpec = tileSpec.getMethod("getSpec")
+        fun wrap(set: Any?): Any? = if (set is Set<*> && set !is SpecSet) SpecSet(set, getSpec) else set
+        val sources = listOf(
+            "com.android.systemui.qs.panels.data.repository.QSPreferencesRepository" to "getLargeTilesSpecs",
+            "com.android.systemui.qs.panels.data.repository.DefaultLargeTilesRepository" to "getDefaultLargeTiles",
+        )
+        for ((className, name) in sources) {
+            val methods = ctx.findClassOrNull(className)?.declaredMethods
+                ?.filter { it.name == name && Set::class.java.isAssignableFrom(it.returnType) && !it.isBridge }
+            if (methods.isNullOrEmpty()) {
+                ctx.logError("$className.$name not found; large tiles show as icons")
+                continue
+            }
+            for (method in methods) {
+                if (java.lang.reflect.Modifier.isAbstract(method.modifiers)) continue
+                ctx.module.hook(method).intercept { chain -> wrap(chain.proceed()) }
+            }
+        }
+        // The grid reads them through a hydrated compose State, quick-QS through a private getter.
+        val stateClass = ctx.findClass("androidx.compose.runtime.State")
+        val stateProxies = WeakHashMap<Any, Any>()
+        ctx.findClassOrNull("com.android.systemui.qs.panels.ui.viewmodel.DynamicIconTilesViewModel")
+            ?.declaredMethods?.singleOrNull { it.name == "getLargeTilesState" && it.parameterCount == 0 }
+            ?.let { method ->
+                ctx.module.hook(method).intercept { chain ->
+                    val state = chain.proceed() ?: return@intercept null
+                    synchronized(stateProxies) {
+                        stateProxies.getOrPut(state) {
+                            Proxy.newProxyInstance(ctx.classLoader, arrayOf(stateClass)) { proxy, m, args ->
+                                when (m.name) {
+                                    "getValue" -> wrap(m.invoke(state))
+                                    "equals" -> proxy === args?.get(0)
+                                    "hashCode" -> System.identityHashCode(proxy)
+                                    "toString" -> "NothingKit.LargeTilesState"
+                                    else -> m.invoke(state, *(args ?: emptyArray()))
+                                }
+                            }
+                        }
+                    }
+                }
+            } ?: ctx.logError("DynamicIconTilesViewModel.getLargeTilesState not found")
+        val qqsViewModel = ctx.findClassOrNull("com.android.systemui.qs.panels.ui.viewmodel.QuickQuickSettingsViewModel")
+        qqsViewModel?.declaredMethods?.singleOrNull { it.name == "getLargeTiles" && it.parameterCount == 0 }
+            ?.let { method ->
+                ctx.module.hook(method).intercept { chain -> wrap(chain.proceed()) }
+                // A small private getter: keep it from being inlined into its callers.
+                qqsViewModel.declaredMethods.filter { it != method }.forEach { ctx.deoptimize(it) }
+            }
+            ?: ctx.logError("QuickQuickSettingsViewModel.getLargeTiles not found")
+
+        val iconTiles = ctx.findClassOrNull("com.android.systemui.qs.panels.domain.interactor.IconTilesInteractor")
+        val isIconTile = iconTiles?.declaredMethods?.singleOrNull { it.name == "isIconTile" && it.parameterCount == 1 }
+        val largeSpecs = iconTiles?.getMethod("getLargeTilesSpecs")
+        if (isIconTile == null || largeSpecs == null) {
+            ctx.logError("IconTilesInteractor.isIconTile not found")
+            return
+        }
+        ctx.module.hook(isIconTile).intercept { chain ->
+            val flow = largeSpecs.invoke(chain.thisObject)
+            val set = flow.javaClass.getMethod("getValue").invoke(flow)
+            !(wrap(set) as Set<*>).contains(chain.getArg(0))
+        }
+    }
+
+    /** A set of `TileSpec`s whose `contains` compares spec strings only. */
+    private class SpecSet(private val base: Set<*>, private val getSpec: java.lang.reflect.Method) : AbstractSet<Any?>() {
+        private val specs: Set<Any?> by lazy { base.mapTo(HashSet()) { key(it) } }
+        private fun key(e: Any?): Any? = if (e != null && getSpec.declaringClass.isInstance(e)) getSpec.invoke(e) else e
+        override val size get() = base.size
+        override fun iterator(): Iterator<Any?> = base.iterator()
+        override fun contains(element: Any?) = base.contains(element) || key(element) in specs
+    }
+
+    /** Compose `Color` (packed ARGB in the high 32 bits) for the edit icon. */
+    private fun iconColor(): Long {
+        val res = HostResources.resources()
+        val night = res != null &&
+            res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val argb = runCatching {
+            res!!.getColor(
+                if (night) android.R.color.system_on_surface_dark else android.R.color.system_on_surface_light,
+                null,
+            )
+        }.getOrDefault(if (night) -0x1 else -0x1000000)
+        return (argb.toLong() and 0xFFFFFFFFL) shl 32
+    }
+
+    /**
+     * AOSP's tiles morph between a pill (inactive) and 24dp corners (active); Nothing's tiles are
+     * rounded rectangles with `qs_large_corner_radius` (20dp) either way; a large tile's icon
+     * background gets the matching concentric radius.
+     * The composable getters still run (their composer calls stay balanced), only the value changes.
+     */
+    private fun installTileShapes(ctx: HookContext) {
+        val defaults = ctx.findClassOrNull(TILE_DEFAULTS)
+        if (defaults == null) {
+            ctx.logError("CommonTileDefaults not found; tiles keep AOSP's corners")
+            return
+        }
+        val tileRadius by lazy {
+            HostResources.dimenDp("qs_large_corner_radius", Packages.SYSTEM_UI) ?: FALLBACK_TILE_RADIUS_DP
+        }
+        // Concentric with the tile: the icon background is inset ICON_INSET_DP inside it.
+        val iconRadius by lazy { (tileRadius - ICON_INSET_DP).coerceAtLeast(0f) }
+        val overrides = mapOf<String, () -> Float>(
+            "getActiveTileCornerRadius" to { tileRadius },
+            "getInactiveTileCornerRadius" to { tileRadius },
+            "getActiveIconCornerRadius" to { iconRadius },
+            "getInactiveIconCornerRadius" to { iconRadius },
+        )
+        for ((name, value) in overrides) {
+            val method = defaults.declaredMethods.singleOrNull { it.name == name && it.parameterCount == 2 }
+            if (method == null) {
+                ctx.logError("CommonTileDefaults.$name not found")
+                continue
+            }
+            ctx.module.hook(method).intercept { chain ->
+                chain.proceed()
+                value()
+            }
         }
     }
 }
