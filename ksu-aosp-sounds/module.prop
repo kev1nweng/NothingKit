@@ -1,0 +1,6 @@
+id=nothingkit_aosp_sounds
+name=AOSP Sounds for Nothing OS
+version=1.0
+versionCode=1
+author=kev1nweng
+description=Adds AOSP's ringtones, notification sounds and alarms (Android 13/14 set) next to Nothing's own in /product/media/audio. Nothing's sounds and defaults are unchanged.
