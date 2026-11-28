@@ -74,6 +74,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val LOCKSCREEN_WIDGET_AOD_CROSSFADE = Feature(
+        key = "lockscreen_widget_aod_crossfade",
+        category = Category.LOCKSCREEN,
+        title = "AOD 小组件交叉渐变",
+        summary = "进入或退出息屏显示时，小组件在正常样式和 AOD 样式之间以 500ms easeOutExpo 交叉渐变，而不是瞬间切换",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val BOUNCER_MESSAGE_SIZE = Feature(
         key = "bouncer_message_size",
         category = Category.BOUNCER,
@@ -136,6 +144,7 @@ object Features {
         LOCKSCREEN_SHORTCUT_SPACING,
         LOCKSCREEN_HIDE_NAV_HANDLE,
         LOCKSCREEN_WAKE_ANIMATION,
+        LOCKSCREEN_WIDGET_AOD_CROSSFADE,
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,
         BOUNCER_EMERGENCY_ALIGN,
