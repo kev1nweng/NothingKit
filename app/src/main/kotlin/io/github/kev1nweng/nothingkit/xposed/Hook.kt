@@ -25,14 +25,23 @@ class HookContext(
 
     fun findClassOrNull(name: String): Class<*>? = runCatching { findClass(name) }.getOrNull()
 
-    /** Hooks a declared method by name and parameter types. */
+    /** The package's Application class as declared in its manifest, if any. */
+    fun applicationClassOrNull(): Class<*>? =
+        param.applicationInfo.className?.let { findClassOrNull(it) }
+
+    /**
+     * Hooks a method by name and parameter types, declared on [clazz] or the nearest superclass
+     * (note: hooking an inherited method affects every subclass that doesn't override it).
+     */
     fun hookMethod(
         clazz: Class<*>,
         name: String,
         vararg paramTypes: Class<*>,
         hooker: XposedInterface.Hooker,
     ): HookHandle {
-        val method = clazz.getDeclaredMethod(name, *paramTypes)
+        val method = generateSequence(clazz) { it.superclass }
+            .firstNotNullOfOrNull { c -> runCatching { c.getDeclaredMethod(name, *paramTypes) }.getOrNull() }
+            ?: throw NoSuchMethodException("${clazz.name}.$name(${paramTypes.joinToString { it.name }})")
         return module.hook(method).intercept(hooker)
     }
 

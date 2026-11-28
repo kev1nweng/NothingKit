@@ -15,6 +15,13 @@ class NothingKitModule : XposedModule() {
 
     private val tag = HookContext.TAG
 
+    /**
+     * "package/featureKey" pairs already installed in this process. onPackageReady can fire
+     * again for the same package (e.g. SystemUI creating extra package contexts on
+     * Nothing OS 5.0), and hooks must not be installed twice.
+     */
+    private val installed = HashSet<String>()
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         log(
             Log.INFO, tag,
@@ -26,7 +33,12 @@ class NothingKitModule : XposedModule() {
         // A scoped process may load other packages too; only act on its own package.
         if (!param.isFirstPackage) return
 
-        val candidates = HookRegistry.hooks.filter { param.packageName in it.feature.targets }
+        val candidates = synchronized(installed) {
+            HookRegistry.hooks.filter {
+                param.packageName in it.feature.targets &&
+                    installed.add("${param.packageName}/${it.feature.key}")
+            }
+        }
         if (candidates.isEmpty()) return
 
         val prefs = remotePrefsOrNull()
