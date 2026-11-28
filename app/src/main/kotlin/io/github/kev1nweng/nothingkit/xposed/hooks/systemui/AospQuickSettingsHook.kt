@@ -49,11 +49,11 @@ object AospQuickSettingsHook : Hook {
     private const val EDIT_ICON_PADDING_DP = 12f
     private const val FALLBACK_TILE_RADIUS_DP = 20f
     private const val ICON_INSET_DP = 4f
-    private const val ACTIVE_RADIUS_RATIO = 24f / 36f
-    // AOSP: 72dp tile, 56dp toggle target, 8dp start padding, 6dp icon-label gap. Keep the tile and
-    // toggle target sizes, only widen the horizontal spacing inside the tile.
-    private const val TILE_START_PADDING_DP = 12f
+    /** AOSP's inactive radius: larger than half the tile, so a pill / circle. */
+    private const val PILL_RADIUS_DP = 50f
+    // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
     private const val TILE_LABEL_GAP_DP = 12f
+    private const val PAGER_DOTS_PADDING_DP = 8f
 
     private const val QS_SCENE = "com.android.systemui.qs.ui.composable.QuickSettingsSceneKt"
     private const val NT_INFINITE = "com.nothing.systemui.qs.panels.ui.compose.infinitegrid.NTInfiniteGridLayout"
@@ -101,6 +101,7 @@ object AospQuickSettingsHook : Hook {
         installLargeTiles(ctx)
         installEditTiles(ctx)
         installTileLayout(ctx)
+        val paging = installPaging(ctx)
 
         val float = Float::class.javaPrimitiveType
         val scene = ctx.findClass(QS_SCENE)
@@ -180,33 +181,39 @@ object AospQuickSettingsHook : Hook {
         var alphaFailureLogged = false
         val shadeScene = ctx.findClass("com.android.systemui.scene.shared.model.Scenes").getField("Shade").get(null)
         val getProgress = transitionClass.getMethod("getProgress")
-        val gridAlpha = lambda(function1, "QsGridAlpha") { args ->
-            val scope = sceneScope
-            var alpha = 1f
-            if (scope != null) {
-                runCatching {
-                    val layoutState = getLayoutState.invoke(scope)
-                    val key = getContentKey.invoke(scope)
-                    val state = getTransitionState.invoke(layoutState)
-                    if (transitionClass.isInstance(state)) {
-                        val from = getFromContent.invoke(state)
-                        val to = getToContent.invoke(state)
-                        val progress = (getProgress.invoke(state) as Float).coerceIn(0f, 1f)
-                        alpha = when {
-                            from != key && to != key -> 0f
-                            from == shadeScene || to == shadeScene -> 1f
-                            from == key -> 1f - progress
-                            else -> progress
-                        }
-                    }
-                }.onFailure {
-                    if (!alphaFailureLogged) ctx.logError("QS grid alpha failed", it)
-                    alphaFailureLogged = true
+        fun qsAlpha(): Float {
+            val scope = sceneScope ?: return 1f
+            return runCatching {
+                val layoutState = getLayoutState.invoke(scope)
+                val key = getContentKey.invoke(scope)
+                val state = getTransitionState.invoke(layoutState)
+                if (!transitionClass.isInstance(state)) {
+                    // Idle: shown only while the QS scene is the current one.
+                    val current = state.javaClass.getMethod("getCurrentScene").invoke(state)
+                    return@runCatching if (current == key) 1f else 0f
                 }
+                val from = getFromContent.invoke(state)
+                val to = getToContent.invoke(state)
+                val progress = (getProgress.invoke(state) as Float).coerceIn(0f, 1f)
+                when {
+                    from != key && to != key -> 0f
+                    from == shadeScene || to == shadeScene -> 1f
+                    from == key -> 1f - progress
+                    else -> progress
+                }
+            }.getOrElse {
+                if (!alphaFailureLogged) ctx.logError("QS grid alpha failed", it)
+                alphaFailureLogged = true
+                1f
             }
-            setAlpha.invoke(args!![0], alpha)
+        }
+        val gridAlpha = lambda(function1, "QsGridAlpha") { args ->
+            setAlpha.invoke(args!![0], qsAlpha())
             unit
         }
+        // The paginated grid returns to its first page whenever this turns true. Reads snapshot
+        // state (the transition), so it updates as the shade opens and closes.
+        val qsListening = lambda(function0, "QsListening") { qsAlpha() > 0f }
         val startEditing = lambda(function0, "QsStartEditing") {
             editModeViewModel?.let { vm ->
                 ctx.log("QS edit button: start editing")
@@ -326,7 +333,15 @@ object AospQuickSettingsHook : Hook {
                 null, verticalScroll.invoke(null, bounded, scrollState, true, null, false),
                 SIDE_PADDING_DP, GRID_TOP_PADDING_DP, SIDE_PADDING_DP, 0f,
             )
-            tileGrid.invoke(null, scope, vm, gridModifier, null, false, composerArg, 0, 0b1100)
+            val paged = paging?.layoutFor(vm.javaClass.getMethod("getGridLayout").invoke(vm))
+            if (paged != null) {
+                // Pages of quick_settings_paginated_grid_num_rows rows side by side, as on Pixel.
+                val pagedModifier = padding4.invoke(null, bounded, SIDE_PADDING_DP, GRID_TOP_PADDING_DP, SIDE_PADDING_DP, 0f)
+                val tiles = vm.javaClass.getMethod("getTileViewModels").invoke(vm)
+                paging.tileGrid.invoke(paged, scope, tiles, pagedModifier, qsListening, false, composerArg, 0)
+            } else {
+                tileGrid.invoke(null, scope, vm, gridModifier, null, false, composerArg, 0, 0b1100)
+            }
             null
         }
 
@@ -556,6 +571,123 @@ object AospQuickSettingsHook : Hook {
         }
     }
 
+    private class Paging(
+        val tileGrid: java.lang.reflect.Method,
+        private val build: (Any) -> Any?,
+    ) {
+        private val layouts = WeakHashMap<Any, Any?>()
+        fun layoutFor(grid: Any?): Any? = grid?.let { synchronized(layouts) { layouts.getOrPut(it) { build(it) } } }
+    }
+
+    /**
+     * Nothing's dagger graph maps the paginated grid type to its own NTPagedGridLayout and never
+     * builds AOSP's PaginatedGridLayout, so it is built here around AOSP's InfiniteGridLayout. Its
+     * view model's dependencies are taken from SystemUI as they are constructed; its footer (build
+     * number + an edit button we already place under the brightness slider) becomes just the dots.
+     */
+    private fun installPaging(ctx: HookContext): Paging? {
+        val cl = ctx.classLoader
+        val pkg = "com.android.systemui.qs.panels.ui"
+        val layoutClass = ctx.findClassOrNull("$pkg.compose.PaginatedGridLayout")
+        val viewModelClass = ctx.findClassOrNull("$pkg.viewmodel.PaginatedGridViewModel")
+        val factoryClass = ctx.findClassOrNull("$pkg.viewmodel.PaginatedGridViewModel\$Factory")
+        val infiniteClass = ctx.findClassOrNull("$INFINITE_GRID.InfiniteGridLayout")
+        val falsingClass = ctx.findClassOrNull("com.android.systemui.classifier.domain.interactor.FalsingInteractor")
+        val pointerClass = ctx.findClassOrNull("com.android.systemui.inputdevice.domain.interactor.PointerDeviceInteractor")
+        val inFirstPageClass = ctx.findClassOrNull("$pkg.viewmodel.InFirstPageViewModel")
+        val footer = ctx.findClassOrNull("$pkg.compose.PaginatedGridLayoutKt")
+            ?.declaredMethods?.singleOrNull { it.name == "FooterBar" }
+        val dots = ctx.findClassOrNull("com.android.systemui.common.ui.compose.PagerDotsKt")
+            ?.declaredMethods?.singleOrNull { it.name.startsWith("PagerDots-") && it.parameterCount == 11 }
+        if (layoutClass == null || viewModelClass == null || factoryClass == null || infiniteClass == null ||
+            falsingClass == null || pointerClass == null || inFirstPageClass == null || footer == null || dots == null
+        ) {
+            ctx.logError("AOSP paginated grid classes not found; QS grid scrolls vertically")
+            return null
+        }
+        var falsing: Any? = null
+        var pointer: Any? = null
+        var inFirstPage: Any? = null
+        fun capture(c: Class<*>, set: (Any) -> Unit) = c.declaredConstructors.forEach { ctor ->
+            ctx.module.hook(ctor).intercept { chain -> chain.proceed().also { set(chain.thisObject!!) } }
+        }
+        capture(falsingClass) { falsing = it }
+        capture(pointerClass) { pointer = it }
+        capture(inFirstPageClass) { inFirstPage = it }
+
+        val viewModelCtor = viewModelClass.declaredConstructors.single { it.parameterCount == 6 }
+        val ctorTypes = viewModelCtor.parameterTypes
+        val iconTilesField = infiniteClass.getDeclaredField("iconTilesViewModel").apply { isAccessible = true }
+        val layoutCtor = layoutClass.declaredConstructors.single { it.parameterCount == 2 }
+        fun proxy(iface: Class<*>, body: (java.lang.reflect.Method) -> Any?): Any =
+            Proxy.newProxyInstance(cl, arrayOf(iface)) { p, m, args ->
+                when (m.name) {
+                    "equals" -> p === args?.get(0)
+                    "hashCode" -> System.identityHashCode(p)
+                    "toString" -> "NothingKit.${iface.simpleName}"
+                    else -> body(m)
+                }
+            }
+        // The footer's factories are only used by FooterBar, which is replaced below.
+        val unusedFactory = { c: Class<*> -> proxy(c) { error("${c.name} is not available") } }
+
+        fun build(grid: Any): Any? {
+            if (!infiniteClass.isInstance(grid)) return null
+            val firstPage = inFirstPage ?: runCatching {
+                val interactor = ctx.findClass("com.android.systemui.qs.panels.domain.interactor.InFirstPageInteractor")
+                val repo = ctx.findClass("com.android.systemui.qs.panels.data.repository.InFirstPageRepository")
+                inFirstPageClass.declaredConstructors.single().newInstance(
+                    interactor.declaredConstructors.single().newInstance(repo.getDeclaredConstructor().newInstance()),
+                )
+            }.getOrNull()
+            val f = falsing
+            val pd = pointer
+            if (firstPage == null || f == null || pd == null) {
+                ctx.logError("Paginated QS: missing ${listOf("inFirstPage" to firstPage, "falsing" to f, "pointer" to pd).filter { it.second == null }.map { it.first }}")
+                return null
+            }
+            val iconTiles = iconTilesField.get(grid)
+            val factory = proxy(factoryClass) {
+                viewModelCtor.newInstance(
+                    iconTiles, firstPage, unusedFactory(ctorTypes[2]), unusedFactory(ctorTypes[3]), f, pd,
+                )
+            }
+            return runCatching { layoutCtor.newInstance(factory, grid) }
+                .onFailure { ctx.logError("Paginated QS: could not build the layout", it) }
+                .getOrNull()
+                ?.also { ctx.log("Paginated QS grid built") }
+        }
+
+        // FooterBar(buildNumberFactory, pagerState, showArrows, editButtonFactory, isVisible, composer, changed, default)
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val modifierCompanion = modifierClass.getField("Companion").get(null)
+        val float = Float::class.javaPrimitiveType
+        val sizeKt = ctx.findClass("androidx.compose.foundation.layout.SizeKt")
+        val fillMaxWidth = sizeKt.getMethod("fillMaxWidth", modifierClass, float)
+        val horizontal = ctx.findClass("androidx.compose.ui.Alignment\$Horizontal")
+        val wrapContentWidth = sizeKt.getMethod("wrapContentWidth", modifierClass, horizontal, Boolean::class.javaPrimitiveType)
+        val alignment = ctx.findClass("androidx.compose.ui.Alignment").getField("Companion").get(null)
+        val center = alignment.javaClass.getMethod("getCenterHorizontally").invoke(alignment)
+        val padding4 = ctx.findClass("androidx.compose.foundation.layout.PaddingKt")
+            .getMethod("padding-qDBjuR0", modifierClass, float, float, float, float)
+        val dotsModifier = padding4.invoke(
+            null,
+            wrapContentWidth.invoke(null, fillMaxWidth.invoke(null, modifierCompanion, 1f), center, false),
+            0f, PAGER_DOTS_PADDING_DP, 0f, PAGER_DOTS_PADDING_DP,
+        )
+        ctx.module.hook(footer).intercept { chain ->
+            val active = iconColor()
+            // Same color at ~30% alpha: Compose packs sRGB colors as ARGB in the high 32 bits.
+            val inactive = (active and 0x00FFFFFF_00000000L) or (0x4DL shl 56)
+            // PagerDots(pagerState, activeColor, nonActiveColor, modifier, dotSize, spaceSize, …, composer, changed, default)
+            dots.invoke(null, chain.getArg(1), active, inactive, dotsModifier, 0f, 0f, false, false, chain.getArg(5), 0, 0xF0)
+            null
+        }
+
+        val tileGrid = layoutClass.declaredMethods.single { it.name == "TileGrid" && it.parameterCount == 7 }
+        return Paging(tileGrid, ::build)
+    }
+
     private val inTileLabels = ThreadLocal<Boolean>()
 
     private fun installTileLayout(ctx: HookContext) {
@@ -565,7 +697,6 @@ object AospQuickSettingsHook : Hook {
             return
         }
         val dims = mapOf(
-            "getStartPadding" to TILE_START_PADDING_DP,
             "getTileArrangementPadding-D9Ej5fM" to TILE_LABEL_GAP_DP,
         )
         for ((name, value) in dims) {
@@ -625,16 +756,14 @@ object AospQuickSettingsHook : Hook {
         val tileRadius by lazy {
             HostResources.dimenDp("qs_large_corner_radius", Packages.SYSTEM_UI) ?: FALLBACK_TILE_RADIUS_DP
         }
-        // AOSP morphs a pill (off) into a rounder-cornered rectangle (on): 50dp clamps to half the
-        // 72dp tile, so on is 24/36 of off. Keep that ratio around Nothing's smaller radius.
-        val activeRadius by lazy { tileRadius * ACTIVE_RADIUS_RATIO }
-        // Concentric with the tile: the icon background is inset ICON_INSET_DP inside it.
-        fun icon(radius: Float) = (radius - ICON_INSET_DP).coerceAtLeast(0f)
+        // AOSP morphs a pill (off) into a rounded rectangle (on). Keep the pill and use Nothing's
+        // own tile radius for the rectangle; the icon background follows concentrically.
+        val iconRadius by lazy { (tileRadius - ICON_INSET_DP).coerceAtLeast(0f) }
         val overrides = mapOf<String, () -> Float>(
-            "getActiveTileCornerRadius" to { activeRadius },
-            "getInactiveTileCornerRadius" to { tileRadius },
-            "getActiveIconCornerRadius" to { icon(activeRadius) },
-            "getInactiveIconCornerRadius" to { icon(tileRadius) },
+            "getActiveTileCornerRadius" to { tileRadius },
+            "getInactiveTileCornerRadius" to { PILL_RADIUS_DP },
+            "getActiveIconCornerRadius" to { iconRadius },
+            "getInactiveIconCornerRadius" to { PILL_RADIUS_DP },
         )
         for ((name, value) in overrides) {
             val method = defaults.declaredMethods.singleOrNull { it.name == name && it.parameterCount == 2 }
