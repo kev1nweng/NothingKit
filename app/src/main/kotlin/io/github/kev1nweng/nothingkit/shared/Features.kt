@@ -89,7 +89,7 @@ object Features {
         key = "unlock_zoom_animation",
         category = Category.LOCKSCREEN,
         title = "解锁放大动画",
-        summary = "解锁时应用或桌面从屏幕中心 90% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果",
+        summary = "解锁时应用或桌面从屏幕中心 80% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果",
         targets = setOf(Packages.SYSTEM_UI),
     )
 

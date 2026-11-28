@@ -32,7 +32,7 @@ object UnlockZoomHook : Hook {
     private const val APPLIER = "com.android.systemui.keyguard.ui.binder.KeyguardSurfaceBehindParamsApplier"
     private const val DURATION_MS = 500f
     private const val MAX_FRAME_MS = 20f
-    private const val START_SCALE = 0.9f
+    private const val START_SCALE = 0.8f
 
     private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
