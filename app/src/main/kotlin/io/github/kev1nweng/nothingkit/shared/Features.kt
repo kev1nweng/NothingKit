@@ -35,7 +35,7 @@ object Features {
         key = "lockscreen_media_style",
         category = Category.LOCKSCREEN,
         title = "锁屏媒体播放器样式优化",
-        summary = "加大媒体播放器与上方小组件之间的间距，与小组件网格的行距保持一致",
+        summary = "加大媒体播放器与上方小组件、下方通知之间的间距，与小组件网格的行距保持一致",
         targets = setOf(Packages.SYSTEM_UI),
     )
 
