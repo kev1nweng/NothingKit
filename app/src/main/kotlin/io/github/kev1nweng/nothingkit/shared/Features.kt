@@ -153,7 +153,7 @@ object Features {
         key = "back_gesture_aosp_style",
         category = Category.NAVIGATION,
         title = "返回手势 AOSP 样式",
-        summary = "边缘返回时显示原生 Android 的箭头：带随手势伸缩变形的圆角背景，颜色跟随系统主题色，取代 Nothing 的透明点阵箭头",
+        summary = "边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头",
         targets = setOf(Packages.SYSTEM_UI),
     )
 
