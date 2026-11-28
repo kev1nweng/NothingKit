@@ -27,7 +27,7 @@
 - 小白条恢复 AOSP 宽度：把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上 108dp）。作用域需要勾选 Nothing Launcher
 - 应用动画 easeOutExpo：打开应用、上滑回桌面、多任务（松手归位、从多任务打开应用、划掉卡片后其余卡片补位）统一改为 500ms easeOutExpo。作用域需要勾选 Nothing Launcher
 
-- 返回手势 AOSP 样式：边缘返回时显示原生 Android 的箭头，带随手势伸缩变形的圆角背景，颜色跟随系统主题色，取代 Nothing 的透明点阵箭头
+- 返回手势 AOSP 样式：边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头
 
 **声音**
 - “使用 AOSP 音效”开关：在系统设置“声音与振动 → 系统提示音和振动”顶部加一个开关，把锁屏 / 解锁、充电、低电量、底座和截屏提示音换成原生 Android 音效（按键音由 system_server 加载，不在其中）。需要作用域勾选“设置”和 SystemUI，安装 [`ksu-aosp-sounds`](ksu-aosp-sounds/) 模块，并在 KernelSU 里为 SystemUI 关闭“卸载模块”

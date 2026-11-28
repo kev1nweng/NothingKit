@@ -19,14 +19,20 @@ import kotlin.math.min
  * color, and never draws or colors the background.
  *
  * This replaces `onDraw` with AOSP's: the morphing rounded background in Material You's
- * secondary container color and a 2.5dp stroked chevron on it. The background dimensions in
- * Nothing's resources are still AOSP's, so the shape and motion match stock Android.
+ * secondary container color, keeping Nothing's dotted arrow on it. The background dimensions in
+ * Nothing's resources are still AOSP's (48dp disc), but Nothing almost doubled the arrow
+ * (12 × 13.5dp instead of 6.4 × 7.2dp) to fit its dots, so the background is drawn
+ * [BACKGROUND_SCALE] larger and the arrow [ARROW_SCALE] smaller to keep Pixel's proportions.
  */
 object BackGestureAospStyleHook : Hook {
     override val feature = Features.BACK_GESTURE_AOSP_STYLE
 
     private const val BACK_PANEL = "com.android.systemui.navigationbar.gestural.BackPanel"
-    private const val ARROW_THICKNESS_DP = 2.5f
+    private const val BACKGROUND_SCALE = 1.25f
+    private const val ARROW_SCALE = 0.8f
+
+    /** Dots per arm besides the tip, as in Nothing's `BackPanelEx.calculateArrowPath`. */
+    private const val DOTS = 3
 
     override fun install(ctx: HookContext) {
         val panel = ctx.findClass(BACK_PANEL)
@@ -86,14 +92,14 @@ object BackGestureAospStyleHook : Hook {
             val arrowPaint = arrowPaintField.get(self) as Paint
             val backgroundPaint = backgroundPaintField.get(self) as Paint
             applyColors(self, arrowPaint, backgroundPaint)
-            arrowPaint.style = Paint.Style.STROKE
-            arrowPaint.strokeCap = Paint.Cap.SQUARE
-            arrowPaint.strokeWidth = ARROW_THICKNESS_DP * self.resources.displayMetrics.density
+            // Nothing's arrow thickness (1.5dp) is the dot radius.
+            arrowPaint.style = Paint.Style.FILL
+            val dotRadius = arrowPaint.strokeWidth
 
-            val halfHeight = pos(self, backgroundHeight) / 2f
-            val width = pos(self, backgroundWidth)
-            val edge = pos(self, edgeCorner)
-            val far = pos(self, farCorner)
+            val halfHeight = pos(self, backgroundHeight) * BACKGROUND_SCALE / 2f
+            val width = pos(self, backgroundWidth) * BACKGROUND_SCALE
+            val edge = pos(self, edgeCorner) * BACKGROUND_SCALE
+            val far = pos(self, farCorner) * BACKGROUND_SCALE
             val left = isLeftPanel.getBoolean(self)
 
             canvas.save()
@@ -110,8 +116,8 @@ object BackGestureAospStyleHook : Hook {
             backgroundPaint.alpha = (255 * bgAlpha).toInt().coerceIn(0, 255)
             canvas.drawPath(backgroundPath, backgroundPaint)
 
-            val dx = pos(self, arrowLength)
-            val dy = pos(self, arrowHeight)
+            var dx = pos(self, arrowLength) * ARROW_SCALE
+            val dy = pos(self, arrowHeight) * ARROW_SCALE
             // Centre the arrow in the background, measured from its tip or back.
             canvas.translate((width - dx) / 2f, 0f)
             if (!(arrowsPointLeft.getBoolean(self) xor left)) {
@@ -120,10 +126,14 @@ object BackGestureAospStyleHook : Hook {
             }
             val arrowPath = arrowPathField.get(self) as Path
             arrowPath.reset()
-            arrowPath.moveTo(dx, -dy)
-            arrowPath.lineTo(0f, 0f)
-            arrowPath.lineTo(dx, dy)
-            arrowPath.moveTo(dx, -dy)
+            if (dx < dotRadius) dx = 0f
+            arrowPath.addCircle(0f, 0f, dotRadius, Path.Direction.CW)
+            for (i in 1..DOTS) {
+                val x = dx * i / DOTS
+                val y = dy * i / DOTS
+                arrowPath.addCircle(x, y, dotRadius, Path.Direction.CW)
+                arrowPath.addCircle(x, -y, dotRadius, Path.Direction.CW)
+            }
             arrowPaint.alpha = (255 * min(pos(self, arrowAlpha), bgAlpha)).toInt().coerceIn(0, 255)
             canvas.drawPath(arrowPath, arrowPaint)
             canvas.restore()
