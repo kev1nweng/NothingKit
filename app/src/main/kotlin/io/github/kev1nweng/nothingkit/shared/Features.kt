@@ -166,6 +166,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val SHADE_QS_EXPO = Feature(
+        key = "shade_qs_expo",
+        category = Category.SHADE,
+        title = "快捷设置展开收起 easeOutExpo",
+        summary = "下拉通知栏后在快捷设置（QQS）和完整快捷设置（QS）之间切换时，松手或点击后的动画改为 500ms easeOutExpo",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val AOSP_UI_SOUNDS = Feature(
         key = "aosp_ui_sounds",
         category = Category.SOUND,
@@ -207,6 +215,7 @@ object Features {
         LAUNCHER_ANIM_EXPO,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,
+        SHADE_QS_EXPO,
         AOSP_UI_SOUNDS,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,

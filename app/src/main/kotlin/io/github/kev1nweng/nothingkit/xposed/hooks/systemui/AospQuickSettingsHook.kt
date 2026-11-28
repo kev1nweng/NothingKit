@@ -45,6 +45,8 @@ object AospQuickSettingsHook : Hook {
     private const val GRID_TOP_PADDING_DP = 8f
     private const val BRIGHTNESS_VERTICAL_PADDING_DP = 4f
     // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
+    private const val NT_GRID_COLUMNS = 4
+    private const val NT_GRID_ROWS = 4
     private const val TILE_LABEL_GAP_DP = 12f
     private const val PAGER_DOTS_PADDING_DP = 8f
     /** (56dp toggle target - 28dp large-tile icon) / 2. */
@@ -94,6 +96,8 @@ object AospQuickSettingsHook : Hook {
         }
 
         installLargeTiles(ctx)
+        runCatching { installTileOrderPersistence(ctx) }
+            .onFailure { ctx.logError("Tile order persistence not installed", it) }
         installEditTiles(ctx)
         installTileLayout(ctx)
         val paging = installPaging(ctx)
@@ -428,6 +432,48 @@ object AospQuickSettingsHook : Hook {
                 args[1] = if (getContentKey.invoke(chain.thisObject) == shadeScene) shadeMediaModifier else mediaModifier
                 chain.proceed(args)
             }
+        }
+    }
+
+    /**
+     * Nothing saves the tile list (`UserTileSpecRepository.storeTiles`) as `nt_sysui_qs_tiles`, a
+     * JSON map of spec -> Nothing grid cell taken from each `TileSpec.itemInfo`, after sorting the
+     * list by those cells; loading sorts by them again. AOSP's editor only changes the list order
+     * and creates added tiles without a cell, so after a restart reordered tiles went back to
+     * their old cells and added tiles were dropped. Save in list order instead and give each tile
+     * the next cell of a 4 x 4 paged grid (large tiles two cells wide), so the order survives and
+     * Nothing's own layout stays valid if the feature is turned off.
+     */
+    private fun installTileOrderPersistence(ctx: HookContext) {
+        val companion = ctx.findClass("com.nothing.systemui.qs.QSTileHostEx\$Companion")
+        val getSpec = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec").getMethod("getSpec")
+        val sorted = companion.getMethod("tileItemInfoToString", List::class.java)
+        val toJson = companion.getMethod("tileItemInfoToNTString", List::class.java)
+        ctx.module.hook(sorted).intercept { chain -> ArrayList(chain.getArg(0) as List<*>) }
+        ctx.module.hook(toJson).intercept { chain ->
+            val tiles = chain.getArg(0) as List<*>
+            val large = runCatching {
+                HostResources.application()
+                    ?.getSharedPreferences("quick_settings_prefs", 0)
+                    ?.getStringSet("large_tiles_specs", null)
+            }.getOrNull().orEmpty()
+            val json = org.json.JSONObject()
+            var screen = 1
+            var row = 0
+            var col = 0
+            for (tile in tiles) {
+                val spec = tile?.let { getSpec.invoke(it) as? String } ?: continue
+                if (spec.isEmpty()) continue
+                val span = if (spec in large) 2 else 1
+                if (col + span > NT_GRID_COLUMNS) { row++; col = 0 }
+                if (row >= NT_GRID_ROWS) { screen++; row = 0 }
+                json.put(spec, org.json.JSONObject()
+                    .put("cellX", col).put("cellY", row)
+                    .put("spanX", span).put("spanY", 1)
+                    .put("screenId", screen))
+                col += span
+            }
+            json.toString()
         }
     }
 

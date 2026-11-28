@@ -7,8 +7,7 @@ import android.view.Display
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
-import java.lang.reflect.Proxy
-import kotlin.math.pow
+import io.github.kev1nweng.nothingkit.xposed.util.ExpoSettle
 
 /**
  * Swiping up from the lockscreen opens the bouncer overlay (`ToBouncerTransitionKt`):
@@ -19,20 +18,15 @@ import kotlin.math.pow
  *   motion scheme's spring.
  *
  * Makes the content start half a screen below, so it moves 1:1 with the finger, and finishes
- * every released bouncer swipe with a [SETTLE_MS] ms easeOutExpo.
+ * every released bouncer swipe with [ExpoSettle]'s 500ms easeOutExpo.
  */
 object BouncerSwipeFollowHook : Hook {
     override val feature = Features.BOUNCER_SWIPE_FOLLOW
 
-    const val SETTLE_MS = 500
-
     private const val TRANSITIONS = "com.android.systemui.scene.ui.composable.transitions"
     private const val SWIPE_ANIMATION = "com.android.compose.animation.scene.SwipeAnimation"
-    private const val SCROLL_TARGET = "com.android.compose.gesture.ScrollOffsetTargetAnimationKt"
 
     override fun install(ctx: HookContext) {
-        val cl = ctx.classLoader
-
         // 1. Translation == swipe distance (half the screen height).
         val fromBouncer = ctx.findClass("$TRANSITIONS.FromBouncerTransitionKt")
         val getTranslation = fromBouncer.declaredMethods
@@ -45,23 +39,8 @@ object BouncerSwipeFollowHook : Hook {
             .filter { it.name.startsWith("toBouncerTransition") }
             .forEach { ctx.deoptimize(it) }
 
-        // 2. Release: tween(SETTLE_MS, easeOutExpo) instead of decay + spring.
-        val easingClass = ctx.findClass("androidx.compose.animation.core.Easing")
-        val easeOutExpo = Proxy.newProxyInstance(cl, arrayOf(easingClass)) { proxy, m, args ->
-            when (m.name) {
-                "transform" -> {
-                    val t = args!![0] as Float
-                    if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
-                }
-                "equals" -> proxy === args?.get(0)
-                "hashCode" -> System.identityHashCode(proxy)
-                "toString" -> "EaseOutExpo"
-                else -> null
-            }
-        }
-        val settleSpec = ctx.findClass("androidx.compose.animation.core.AnimationSpecKt")
-            .getMethod("tween", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, easingClass)
-            .invoke(null, SETTLE_MS, 0, easeOutExpo)
+        // 2. Release: tween(500, easeOutExpo) instead of decay + spring.
+        val settleSpec = ExpoSettle.spec(ctx)
 
         val swipe = ctx.findClass(SWIPE_ANIMATION)
         val animateOffset = swipe.declaredMethods.single { it.name == "animateOffset" && it.parameterCount == 5 }
@@ -76,25 +55,6 @@ object BouncerSwipeFollowHook : Hook {
             val args = chain.args.toTypedArray()
             args[2] = settleSpec
             chain.proceed(args)
-        }
-
-        // animateToScrollOffsetTarget would still run a decay first when the fling overshoots
-        // and ignore the tween; for our spec, animate straight to the target instead.
-        val animatable = ctx.findClass("androidx.compose.animation.core.Animatable")
-        val animateTo = animatable.getMethod(
-            "animateTo", Any::class.java, ctx.findClass("androidx.compose.animation.core.AnimationSpec"),
-            Any::class.java, ctx.findClass("kotlin.jvm.functions.Function1"),
-            ctx.findClass("kotlin.coroutines.Continuation"),
-        )
-        val toTarget = ctx.findClass(SCROLL_TARGET).declaredMethods
-            .single { it.name == "animateToScrollOffsetTarget" && it.parameterCount == 6 }
-        ctx.module.hook(toTarget).intercept { chain ->
-            // (animatable, targetOffset, initialVelocity, decaySpec, spec, continuation)
-            if (chain.getArg(4) !== settleSpec) return@intercept chain.proceed()
-            animateTo.invoke(
-                chain.getArg(0), chain.getArg(1) as Float, settleSpec, chain.getArg(2) as Float,
-                null, chain.getArg(5),
-            )
         }
     }
 
