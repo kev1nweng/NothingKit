@@ -24,7 +24,7 @@
 
 **导航**
 - 小白条恢复 AOSP 宽度：把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上 108dp）。作用域需要勾选 Nothing Launcher
-- 应用动画 easeOutExpo：打开应用、上滑回桌面、多任务（松手归位和从多任务打开应用）统一改为 500ms easeOutExpo。作用域需要勾选 Nothing Launcher
+- 应用动画 easeOutExpo：打开应用、上滑回桌面、多任务（松手归位、从多任务打开应用、划掉卡片后其余卡片补位）统一改为 500ms easeOutExpo。作用域需要勾选 Nothing Launcher
 
 **调试**
 - 注入探针：SystemUI 启动时写日志，确认模块已注入

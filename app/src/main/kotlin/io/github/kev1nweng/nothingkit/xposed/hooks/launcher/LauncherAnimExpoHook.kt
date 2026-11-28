@@ -26,6 +26,11 @@ import kotlin.math.pow
  *   interpolator passed to `animateToProgressInternal` (300ms AccelerateDecelerate); both are replaced.
  * - Launching a task from recents builds an AnimatorSet in
  *   `TaskViewUtils.composeRecentsLaunchAnimator` (336ms); its duration and interpolator are replaced.
+ * - After a card is dismissed in recents, the others close the gap with a spring chain
+ *   (`RecentsDismissUtils.buildDismissReflowSpringAnimationChain`): a driver spring, and one spring
+ *   per card that chases the one before it. Chasing compounds the curves into a soft start, so
+ *   each spring instead goes straight to the chain's final translation on its own easeOutExpo;
+ *   each card still starts a frame after its leader.
  */
 object LauncherAnimExpoHook : Hook {
     override val feature = Features.LAUNCHER_ANIM_EXPO
@@ -40,14 +45,14 @@ object LauncherAnimExpoHook : Hook {
     }
 
     /** A spring being driven by time instead of physics. */
-    private class Timed(var from: Float, var to: Float) {
+    private class Timed(var from: Float, var to: Float, val rebase: Boolean) {
         var elapsed = 0L
 
         /** Advances by [dt] ms toward [target]; returns the new value and velocity (units/s). */
         fun step(current: Float, target: Float, dt: Long): Pair<Float, Float> {
             // A real retarget (e.g. reverseToOpen) restarts the curve from where we are; small
             // moves of the target (the icon tracking the workspace) are just followed.
-            if (abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
+            if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
                 from = current
                 elapsed = 0
             }
@@ -63,8 +68,22 @@ object LauncherAnimExpoHook : Hook {
         val done get() = elapsed >= DURATION_MS
     }
 
-    /** androidx springs owned by a RectFSpringAnim, with their timing once they have stepped. */
-    private val windowSprings = Collections.synchronizedMap(WeakHashMap<Any, Timed?>())
+    /**
+     * An androidx spring we drive; [timed] is set on its first step. With [fixedTarget] the
+     * spring's own (moving) final position is ignored.
+     */
+    private class Slot(val rebase: Boolean, val fixedTarget: Float? = null) {
+        var timed: Timed? = null
+    }
+
+    /**
+     * androidx springs we drive: RectFSpringAnim's (which restart the curve on a real retarget)
+     * and recents reflow springs.
+     */
+    private val driven = Collections.synchronizedMap(WeakHashMap<Any, Slot>())
+
+    /** The chain's final translation while Nothing builds a recents reflow chain. Main thread. */
+    private var buildingReflow: Float? = null
 
     /** Async-engine spring holders (`z8.m`), all of which belong to window animations. */
     private val asyncHolders = Collections.synchronizedMap(WeakHashMap<Any, Timed>())
@@ -74,6 +93,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
+        runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
     }
 
     private fun hookRectSprings(ctx: HookContext) {
@@ -83,7 +103,7 @@ object LauncherAnimExpoHook : Hook {
         val start = rect.declaredMethods.single { it.name == "start" && it.parameterCount == 3 }
         ctx.module.hook(start).intercept { chain ->
             val result = chain.proceed()
-            for (f in springFields) f.get(chain.thisObject)?.let { windowSprings[it] = null }
+            for (f in springFields) f.get(chain.thisObject)?.let { driven[it] = Slot(rebase = true) }
             result
         }
 
@@ -104,8 +124,9 @@ object LauncherAnimExpoHook : Hook {
 
         ctx.module.hook(update).intercept { chain ->
             val anim = chain.thisObject
-            if (!windowSprings.containsKey(anim) || endRequested.getBoolean(anim)) {
-                if (windowSprings.containsKey(anim)) windowSprings.remove(anim)
+            val slot = driven[anim] ?: return@intercept chain.proceed()
+            if (endRequested.getBoolean(anim)) {
+                driven.remove(anim)
                 return@intercept chain.proceed()
             }
             val f = force.get(anim)
@@ -114,14 +135,14 @@ object LauncherAnimExpoHook : Hook {
                 setFinal.invoke(f, p)
                 pending.setFloat(anim, Float.MAX_VALUE)
             }
-            val target = getFinal.invoke(f) as Float
+            val target = slot.fixedTarget ?: getFinal.invoke(f) as Float
             val current = value.getFloat(anim)
-            val timed = windowSprings[anim] ?: Timed(current, target).also { windowSprings[anim] = it }
+            val timed = slot.timed ?: Timed(current, target, slot.rebase).also { slot.timed = it }
             val (v, vel) = timed.step(current, target, chain.getArg(0) as Long)
             value.setFloat(anim, v.coerceIn(min.getFloat(anim), max.getFloat(anim)))
             velocity.setFloat(anim, vel)
             if (timed.done) {
-                windowSprings.remove(anim)
+                driven.remove(anim)
                 true
             } else {
                 false
@@ -155,7 +176,7 @@ object LauncherAnimExpoHook : Hook {
             }
             val target = getFinal.invoke(f) as Float
             val current = value.getFloat(h)
-            val timed = asyncHolders.getOrPut(h) { Timed(current, target) }
+            val timed = asyncHolders.getOrPut(h) { Timed(current, target, rebase = true) }
             val (v, vel) = timed.step(current, target, chain.getArg(0) as Long)
             value.setFloat(h, v.coerceIn(min.getFloat(h), max.getFloat(h)))
             velocity.setFloat(h, vel)
@@ -192,6 +213,31 @@ object LauncherAnimExpoHook : Hook {
                 interpolator = EaseOutExpo
             }
             result
+        }
+    }
+
+    private fun hookRecentsReflow(ctx: HookContext) {
+        val utils = ctx.findClass("com.android.quickstep.views.RecentsDismissUtils")
+        val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
+        // buildDismissReflowSpringAnimationChain(tasks, translation, driver, springSet, sliding)
+        val chainBuilder = utils.declaredMethods.single {
+            it.name == "buildDismissReflowSpringAnimationChain" && it.parameterCount == 5
+        }
+        ctx.module.hook(chainBuilder).intercept { chain ->
+            val translation = chain.getArg(1) as Float
+            chain.getArg(2)?.let { driven[it] = Slot(rebase = false, fixedTarget = translation) }
+            buildingReflow = translation
+            try {
+                chain.proceed()
+            } finally {
+                buildingReflow = null
+            }
+        }
+        // Every spring given a SpringForce while the chain is built is a per-card reflow spring.
+        val setSpring = spring.declaredMethods.single { it.name == "setSpring" && it.parameterCount == 1 }
+        ctx.module.hook(setSpring).intercept { chain ->
+            buildingReflow?.let { driven[chain.thisObject] = Slot(rebase = false, fixedTarget = it) }
+            chain.proceed()
         }
     }
 }
