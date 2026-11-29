@@ -14,6 +14,8 @@ import kotlin.math.pow
 object ExpoSettle {
     const val DURATION_MS = 500
 
+    private val EXPO_SCALE = 1f - 2f.pow(-10f)
+
     private const val SCROLL_TARGET = "com.android.compose.gesture.ScrollOffsetTargetAnimationKt"
 
     @Volatile
@@ -28,7 +30,11 @@ object ExpoSettle {
             when (m.name) {
                 "transform" -> {
                     val t = args!![0] as Float
-                    if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
+                    // Normalized so it reaches 1 continuously: the plain 1 − 2^(−10t) jumps the
+                    // last 0.1% (≈2px) in one frame, which Compose reports as a ~1200px/s end
+                    // velocity; SwipeAnimation hands that unconsumed velocity on as a fling
+                    // (QS → Shade: the notification stack overshot after a fast swipe).
+                    if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / EXPO_SCALE
                 }
                 "equals" -> proxy === args?.get(0)
                 "hashCode" -> System.identityHashCode(proxy)
