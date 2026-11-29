@@ -20,7 +20,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *   instead of saturating in its first part. A falling depth (going home) clears the blur by
  *   [CLEAR_BY_DEPTH], like AOSP's home reveal (`ScalingWorkspaceRevealAnim`, blur gone in the first
  *   2/3 of 350ms): with Nothing's critically damped spring that is ≈160ms, so home is readable
- *   long before the spring's tail settles. The workspace and hotseat icons are blurred too.
+ *   long before the spring's tail settles. Leaving overview (a ≈180ms linear depth tween while the
+ *   cards fly out) clears over the whole fall instead. The workspace and hotseat icons are blurred too.
  */
 internal object LauncherBlurGate {
     /** Depth with full blur outside the drawer (BACKGROUND_APP and OVERVIEW are 0.7). */
@@ -41,6 +42,12 @@ internal object LauncherBlurGate {
     /** Whether a depth controller's launcher is in, entering or leaving the drawer. */
     @Volatile private var drawerCheck: ((Any) -> Boolean)? = null
     private fun inDrawer(controller: Any) = drawerCheck?.invoke(controller) ?: false
+
+    /** A depth controller's launcher's current stable state. */
+    @Volatile private var stableOf: ((Any) -> Any?)? = null
+
+    /** Whether the depth being applied leaves overview; main thread, set around each apply. */
+    private var applyingFromOverview = false
 
     /** Whether the depth being applied belongs to the drawer; main thread, set around each apply. */
     private var applyingDrawer = false
@@ -78,6 +85,7 @@ internal object LauncherBlurGate {
         val getTarget = stateManager.getMethod("getTargetState")
         val getStable = stateManager.getMethod("getCurrentStableState")
         // Stable state too: closing from the drawer, state and target are already NORMAL.
+        stableOf = { controller -> getStateManager.invoke(container.get(controller))?.let { getStable.invoke(it) } }
         drawerCheck = { controller ->
             val manager = getStateManager.invoke(container.get(controller))
             manager != null && (getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps ||
@@ -94,15 +102,19 @@ internal object LauncherBlurGate {
         val depthController = ctx.findClass("com.android.quickstep.util.BaseDepthControllerImpl")
         val launcherState = ctx.findClass("com.android.launcher3.LauncherState")
         val allApps = launcherState.getField("ALL_APPS").get(null)
+        val overview = launcherState.getField("OVERVIEW").get(null)
 
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
         ctx.module.hook(apply).intercept { chain ->
             val outer = applyingDrawer
+            val outerOverview = applyingFromOverview
             applyingDrawer = drawer && inDrawer(chain.thisObject)
+            applyingFromOverview = stableOf?.invoke(chain.thisObject) === overview
             try {
                 chain.proceed()
             } finally {
                 applyingDrawer = outer
+                applyingFromOverview = outerOverview
             }
         }
         val map = depthController.getDeclaredMethod("mapDepthToBlur", Float::class.javaPrimitiveType)
@@ -112,7 +124,8 @@ internal object LauncherBlurGate {
             val depth = chain.getArg(0) as Float
             if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
             lastDepth = depth
-            val from = if (falling) CLEAR_BY_DEPTH else 0f
+            // Overview → home is a short linear tween, not the spring's long tail: clear over all of it.
+            val from = if (falling && !applyingFromOverview) CLEAR_BY_DEPTH else 0f
             ((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f)
         }
 
