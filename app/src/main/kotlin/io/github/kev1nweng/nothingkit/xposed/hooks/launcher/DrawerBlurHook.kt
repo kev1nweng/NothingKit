@@ -13,6 +13,7 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 
 /**
  * Frosted app drawer, layered like [io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeBlurHook]:
@@ -79,19 +80,15 @@ object DrawerBlurHook : Hook {
         }
 
         // Cards.
-        val cards = ctx.findClassOrNull("ta.e")?.declaredMethods?.singleOrNull {
-            it.name == "k" && it.parameterTypes.contentEquals(arrayOf(Context::class.java)) &&
-                it.returnType == Drawable::class.java
-        } ?: error("ta.e.k(Context) not found")
+        // `ta.e.k(Context)` on this build: getDrawable(R.drawable.all_app_icon_container_panel_bg).
+        val cards = ctx.dex(DexQueries.DRAWER_CARDS).method("cards")
         ctx.module.hook(cards).intercept { chain ->
             (chain.proceed() as Drawable?)?.mutate()?.apply { alpha = (CARD_ALPHA * 255).toInt() }
         }
 
         // Search bar: drop the opaque mask strip, tint the pill.
-        val mask = ctx.findClassOrNull("kc.i")?.declaredMethods?.singleOrNull {
-            it.name == "q" && it.parameterCount == 3 && it.parameterTypes[1] == Long::class.javaPrimitiveType &&
-                it.parameterTypes[2].name == "androidx.compose.ui.graphics.drawscope.DrawScope"
-        } ?: error("DrawerSearchBar mask (kc.i.q) not found")
+        // `kc.i.q` on this build: DrawerSearchBar's onDrawBehind { drawRect(color, …) } lambda.
+        val mask = ctx.dex(DexQueries.SEARCH_MASK).method("mask")
         // The launcher's Kotlin is obfuscated (Unit is `ve.g0`): take the singleton from the return type.
         val unit = mask.returnType.declaredFields
             .single { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == mask.returnType }

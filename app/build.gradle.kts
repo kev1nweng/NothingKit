@@ -16,6 +16,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // DexKit's native library: Nothing phones are arm64 only.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -55,6 +57,8 @@ dependencies {
     compileOnly(libs.libxposed.api)
     // Lets the settings UI talk to the framework (scope, remote preferences).
     implementation(libs.libxposed.service)
+    // Finds obfuscated classes / members in the hooked apps by content (strings, calls, signatures).
+    implementation(libs.dexkit)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

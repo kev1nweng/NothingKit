@@ -66,9 +66,14 @@ private val sections: Map<Category, List<Feature>> =
     Features.all.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })
 
 @Composable
-fun HomeScreen(service: XposedService?, onOpen: (Category) -> Unit) {
+fun HomeScreen(
+    service: XposedService?,
+    analysis: Pair<Int, Int>?,
+    onAnalyze: () -> Unit,
+    onOpen: (Category) -> Unit,
+) {
     val store = rememberStore(service)
-    HomePage(service, store, sections.keys.toList(), sections, onOpen)
+    HomePage(service, store, sections.keys.toList(), sections, analysis, onAnalyze, onOpen)
 }
 
 @Composable
@@ -130,11 +135,17 @@ private fun HomePage(
     store: SettingsStore,
     categories: List<Category>,
     sections: Map<Category, List<Feature>>,
+    analysis: Pair<Int, Int>?,
+    onAnalyze: () -> Unit,
     onOpen: (Category) -> Unit,
 ) {
     SettingsScaffold(title = "NothingKit", onBack = null) {
         item { StatusCard(service) }
         item { Box(Modifier.height(8.dp)) }
+        if (analysis != null) {
+            item { AnalysisRow(analysis, onAnalyze) }
+            item { Box(Modifier.height(8.dp)) }
+        }
         segmented(categories) { category, shape ->
             CategoryRow(category, sections[category].orEmpty(), store, shape) { onOpen(category) }
         }

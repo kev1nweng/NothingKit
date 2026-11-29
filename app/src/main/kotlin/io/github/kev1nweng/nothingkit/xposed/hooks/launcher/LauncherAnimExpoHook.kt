@@ -6,6 +6,7 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
@@ -302,23 +303,19 @@ object LauncherAnimExpoHook : Hook {
     }
 
     private fun hookWorkspaceZoom(ctx: HookContext) {
-        // y8.w: a = view, b = alpha spring, c = scale spring; c(from, to, prop) fades, l(from, to, prop) scales.
-        val zoom = ctx.findClassOrNull("y8.w") ?: error("y8.w not found")
-        val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
-        val alphaSpring = zoom.getDeclaredField("b").apply { isAccessible = true }
-        val scaleSpring = zoom.getDeclaredField("c").apply { isAccessible = true }
-        check(alphaSpring.type == spring && scaleSpring.type == spring) { "y8.w fields changed" }
-        fun method(name: String) = zoom.declaredMethods.single {
-            it.name == name && it.parameterCount == 3 && it.parameterTypes[0] == Float::class.javaPrimitiveType &&
-                it.parameterTypes[2] == android.util.FloatProperty::class.java
-        }
+        // Nothing's per-view zoom (`y8.w` on this build): a fade and a scale, each with its spring.
+        val zoom = ctx.dex(DexQueries.ZOOM)
+        val alphaSpring = zoom.field("alphaSpring")
+        val scaleSpring = zoom.field("scaleSpring")
+        val fade = zoom.method("fade")
+        val scale = zoom.method("scale")
         // Each call restarts the curve from where the view is.
-        ctx.module.hook(method("c")).intercept { chain ->
+        ctx.module.hook(fade).intercept { chain ->
             val result = chain.proceed()
             alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
             result
         }
-        ctx.module.hook(method("l")).intercept { chain ->
+        ctx.module.hook(scale).intercept { chain ->
             val args = chain.args.toTypedArray()
             for (i in 0..1) if (args[i] == NOTHING_MIN_SCALE) args[i] = WORKSPACE_MIN_SCALE
             val result = chain.proceed(args)
@@ -382,21 +379,17 @@ object LauncherAnimExpoHook : Hook {
     }
 
     private fun hookAsyncSprings(ctx: HookContext) {
-        // z8.m: b = force (z8.l), c = pending final, d = value, e = velocity, g = max, h = min.
-        val holder = ctx.findClassOrNull("z8.m") ?: error("z8.m not found")
-        fun field(name: String): Field = holder.getDeclaredField(name).apply { isAccessible = true }
-        val forceField = field("b")
-        val pending = field("c")
-        val value = field("d")
-        val velocity = field("e")
-        val max = field("g")
-        val min = field("h")
-        val forceClass = forceField.type
-        val getFinal = forceClass.getDeclaredMethod("a").apply { isAccessible = true }
-        val setFinal = forceClass.getDeclaredMethod("e", Float::class.javaPrimitiveType).apply { isAccessible = true }
-        check(getFinal.returnType == Float::class.javaPrimitiveType) { "z8.l.a() changed" }
-        val step = holder.getDeclaredMethod("l", Long::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-
+        // Async-engine spring holder (`z8.m` on this build) and its force (`z8.l`).
+        val holder = ctx.dex(DexQueries.SPRING_HOLDER)
+        val step = holder.method("step")
+        val forceField = holder.field("force")
+        val setFinal = holder.method("setFinal")
+        val getFinal = holder.method("getFinal")
+        val pending = holder.field("pending")
+        val value = holder.field("value")
+        val velocity = holder.field("velocity")
+        val max = holder.field("max")
+        val min = holder.field("min")
         ctx.module.hook(step).intercept { chain ->
             val h = chain.thisObject
             val f = forceField.get(h)

@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Start-up DexKit analysis reads the hooked apps' APKs. -->
+    <queries>
+        <package android:name="com.nothing.launcher" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.systemui" />
+    </queries>
+
     <application
         android:name=".NothingKitApp"
         android:allowBackup="false"

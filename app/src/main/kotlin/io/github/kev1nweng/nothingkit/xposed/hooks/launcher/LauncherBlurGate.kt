@@ -1,6 +1,7 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 
 /**
  * Launcher3's depth blur (`BaseDepthControllerImpl`), shared by the features that use it: the
@@ -67,9 +68,8 @@ internal object LauncherBlurGate {
     }
 
     private fun installBase(ctx: HookContext) {
-        val gate = ctx.findClassOrNull("q9.a")?.getDeclaredMethod("c")
-            ?.takeIf { it.returnType == Boolean::class.javaPrimitiveType && it.parameterCount == 0 }
-            ?: error("q9.a.c() not found")
+        // Nothing's constant blur gate (`q9.a.c()` on this build), found by DexKit.
+        val gate = ctx.dex(DexQueries.BLUR_GATE).method("gate")
         ctx.module.hook(gate).intercept { false }
         val depthController = ctx.findClass("com.android.quickstep.util.BaseDepthControllerImpl")
         val launcherDepth = ctx.findClass("com.android.launcher3.statehandlers.LauncherDepthController")

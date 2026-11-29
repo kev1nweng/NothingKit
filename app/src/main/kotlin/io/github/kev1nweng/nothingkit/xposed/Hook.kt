@@ -3,6 +3,11 @@ package io.github.kev1nweng.nothingkit.xposed
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import io.github.kev1nweng.nothingkit.shared.Feature
+import io.github.kev1nweng.nothingkit.xposed.dex.DexCache
+import io.github.kev1nweng.nothingkit.xposed.dex.DexEnv
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQuery
+import io.github.kev1nweng.nothingkit.xposed.dex.DexResults
+import io.github.kev1nweng.nothingkit.xposed.util.DexKit
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
@@ -26,6 +31,51 @@ class HookContext(
 ) {
     constructor(module: XposedModule, param: PackageReadyParam) :
         this(module, param.packageName, param.classLoader, param.applicationInfo)
+
+    private var dexKitBridge: org.luckypray.dexkit.DexKitBridge? = null
+
+    /**
+     * A DexKit bridge over this package's APK (system_server: its class loader), opened on first
+     * use and closed by [closeDexKit] once every hook of this install pass has run. For members
+     * the app's obfuscation renames: find them by what they contain (strings, resource ids, calls,
+     * signatures) instead of by name.
+     */
+    val dexKit: org.luckypray.dexkit.DexKitBridge
+        get() = dexKitBridge ?: DexKit.open(applicationInfo?.sourceDir, classLoader).also {
+            dexKitBridge = it
+            log("DexKit opened")
+        }
+
+    private val dexPrefs by lazy {
+        runCatching { module.getRemotePreferences(DexCache.GROUP) }
+            .onFailure { logError("DexKit cache unavailable", it) }.getOrNull()
+    }
+
+    /**
+     * [query]'s results for this process: from the settings app's start-up analysis when it was
+     * made for this exact APK and system build ([DexCache]), else analyzed here and now.
+     */
+    fun dex(query: DexQuery): DexResults {
+        val apk = applicationInfo?.sourceDir
+        val cached = if (apk != null) dexPrefs?.let { DexCache.read(it, query, apk) } else null
+        if (cached != null) {
+            val results = DexResults(query, cached, classLoader)
+            // A stale entry (same fingerprint, different code) must not stick: check it resolves.
+            if (runCatching { query.outputs.forEach { results.resolve(it) } }.isSuccess) return results
+            logError("${query.id}: cached results do not resolve, analyzing again")
+        }
+        val env = DexEnv(dexKit) { rClass, type, name ->
+            runCatching { findClass("$rClass\$$type").getField(name).getInt(null) }.getOrDefault(0)
+        }
+        val found = query.run(env)
+        log("${query.id}: analyzed in process${if (apk != null && dexPrefs != null) " (no cache for this APK)" else ""}: $found")
+        return DexResults(query, found, classLoader)
+    }
+
+    fun closeDexKit() {
+        dexKitBridge?.close()
+        dexKitBridge = null
+    }
 
     fun findClass(name: String): Class<*> = Class.forName(name, false, classLoader)
 

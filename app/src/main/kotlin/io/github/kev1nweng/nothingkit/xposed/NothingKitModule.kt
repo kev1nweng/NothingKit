@@ -68,6 +68,7 @@ class NothingKitModule : XposedModule() {
                 .onSuccess { ctx.log("Installed ${feature.key}") }
                 .onFailure { ctx.logError("Failed to install ${feature.key}", it) }
         }
+        ctx.closeDexKit()
     }
 
     private fun remotePrefsOrNull(): SharedPreferences? =

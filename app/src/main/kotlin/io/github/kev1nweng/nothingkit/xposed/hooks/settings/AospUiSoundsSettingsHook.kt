@@ -8,6 +8,7 @@ import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.shared.UiSounds
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
@@ -40,16 +41,17 @@ object AospUiSoundsSettingsHook : Hook {
         val twoState = ctx.findClass("androidx.preference.TwoStatePreference")
         val switchClass = ctx.findClassOrNull("com.android.settingslib.ntuisupport.preference.NtCustSwitchPreferenceCompat")
             ?: ctx.findClass("androidx.preference.SwitchPreferenceCompat")
-        // androidx.preference is obfuscated in Nothing Settings.
-        val addPreference = group.getDeclaredMethod("J1", preference)
+        // androidx.preference is obfuscated in Nothing Settings (`PreferenceGroup.J1` = addPreference, …).
+        val api = ctx.dex(DexQueries.PREFERENCE_API)
+        val addPreference = api.method("addPreference")
         val getKey = preference.getMethod("getKey")
-        val getContext = preference.getMethod("S")
-        val setTitle = preference.getMethod("z1", CharSequence::class.java)
-        val setSummary = preference.getMethod("w1", CharSequence::class.java)
-        val setOrder = preference.getMethod("p1", Int::class.javaPrimitiveType)
-        val setKey = preference.getMethod("k1", String::class.java)
-        val setPersistent = preference.getMethod("q1", Boolean::class.javaPrimitiveType)
-        val setChecked = twoState.getMethod("J1", Boolean::class.javaPrimitiveType)
+        val getContext = api.method("getContext")
+        val setTitle = api.method("setTitle")
+        val setSummary = api.method("setSummary")
+        val setOrder = api.method("setOrder")
+        val setKey = api.method("setKey")
+        val setPersistent = api.method("setPersistent")
+        val setChecked = api.method("setChecked")
         val isChecked = twoState.getMethod("isChecked")
         val newSwitch = switchClass.getConstructor(Context::class.java)
 

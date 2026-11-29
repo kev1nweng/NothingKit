@@ -1,0 +1,194 @@
+package io.github.kev1nweng.nothingkit.xposed.dex
+
+import io.github.kev1nweng.nothingkit.shared.Packages
+import io.github.kev1nweng.nothingkit.xposed.util.singleOrFail
+import io.github.kev1nweng.nothingkit.xposed.util.usingExactStrings
+import java.lang.reflect.Modifier
+import org.luckypray.dexkit.query.enums.StringMatchType
+import org.luckypray.dexkit.query.enums.UsingType
+import org.luckypray.dexkit.result.FieldData
+import org.luckypray.dexkit.result.FieldUsingType
+import org.luckypray.dexkit.result.MethodData
+
+/**
+ * Every DexKit analysis, in the order the start-up grid shows them. Names in comments are this
+ * build's (Nothing OS 5.0, Nothing Launcher / Settings); the queries do not depend on them.
+ */
+object DexQueries {
+    private const val DEPTH = "com.android.quickstep.util.BaseDepthControllerImpl"
+    private const val QUICKSTEP_LAUNCHER = "com.android.launcher3.uioverrides.QuickstepLauncher"
+    private const val SPRING_ANIMATION = "androidx.dynamicanimation.animation.SpringAnimation"
+    private const val PREFERENCE = "androidx.preference.Preference"
+    private const val PREFERENCE_GROUP = "androidx.preference.PreferenceGroup"
+    private const val TWO_STATE = "androidx.preference.TwoStatePreference"
+
+    /** Nothing's constant blur gate (`q9.a.c()`): a static boolean() of Nothing's own code called by both BaseDepthControllerImpl's blur update and QuickstepLauncher. */
+    val BLUR_GATE = DexQuery("launcher.blur_gate", Packages.NOTHING_LAUNCHER, "壁纸模糊开关", listOf("gate")) {
+        val update = bridge.findMethod {
+            matcher { declaredClass(DEPTH); usingExactStrings("mSurface is null and mCurrentBlur is: ") }
+        }.singleOrFail("BaseDepthControllerImpl blur update")
+        val launcherCalls = bridge.findMethod { matcher { declaredClass(QUICKSTEP_LAUNCHER) } }
+            .flatMap { it.invokes }.map { it.descriptor }.toSet()
+        val gate = update.invokes.filter {
+            it.isMethod && it.paramCount == 0 && it.returnTypeName == "boolean" && Modifier.isStatic(it.modifiers) &&
+                !it.className.startsWith("android.") && !it.className.startsWith("com.android.") &&
+                it.descriptor in launcherCalls
+        }.distinctBy { it.descriptor }.singleOrFail("blur gate")
+        mapOf("gate" to gate.descriptor)
+    }
+
+    /** Drawer category cards (`ta.e.k(Context)`): getDrawable(R.drawable.all_app_icon_container_panel_bg). */
+    val DRAWER_CARDS = DexQuery("launcher.drawer_cards", Packages.NOTHING_LAUNCHER, "抽屉卡片背景", listOf("cards")) {
+        val id = resourceId("com.android.launcher3.R", "drawable", "all_app_icon_container_panel_bg")
+        val byNumber = bridge.findMethod {
+            matcher { paramTypes("android.content.Context"); returnType("android.graphics.drawable.Drawable"); usingNumbers(id) }
+        }
+        val byField = bridge.findMethod {
+            matcher {
+                paramTypes("android.content.Context"); returnType("android.graphics.drawable.Drawable")
+                addUsingField("Lcom/android/launcher3/R\$drawable;->all_app_icon_container_panel_bg:I", UsingType.Read)
+            }
+        }
+        val cards = (byNumber + byField).distinctBy { it.descriptor }.singleOrFail("drawer card background")
+        mapOf("cards" to cards.descriptor)
+    }
+
+    /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
+    val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, "搜索栏遮罩", listOf("mask")) {
+        val mask = bridge.findMethod {
+            matcher {
+                usingExactStrings("\$this\$onDrawBehind")
+                paramTypes(null, "long", "androidx.compose.ui.graphics.drawscope.DrawScope")
+            }
+        }.singleOrFail("DrawerSearchBar mask")
+        mapOf("mask" to mask.descriptor)
+    }
+
+    /** Workspace / hotseat zoom (`y8.w`, Nothing's SpringAnimationImpl): a fade (sets View.alpha) and a scale, each keeping a spring. */
+    val ZOOM = DexQuery(
+        "launcher.zoom", Packages.NOTHING_LAUNCHER, "桌面缩放弹簧",
+        listOf("fade", "scale", "alphaSpring", "scaleSpring"),
+    ) {
+        val zoom = bridge.findClass {
+            matcher {
+                usingStrings(
+                    listOf("null cannot be cast to non-null type android.util.FloatProperty<T of com.nothing.launcher.anim.SpringAnimationImpl>"),
+                    StringMatchType.Equals, false,
+                )
+            }
+        }.singleOrFail("launcher zoom springs")
+        val animators = zoom.methods.filter { it.paramTypeNames == listOf("float", "float", "android.util.FloatProperty") }
+        fun isFade(m: MethodData) = m.invokes.any { it.className == "android.view.View" && it.name == "setAlpha" }
+        val fade = animators.filter(::isFade).singleOrFail("zoom fade")
+        val scale = animators.filterNot(::isFade).singleOrFail("zoom scale")
+        fun springOf(m: MethodData) = m.writes().filter { it.typeName == SPRING_ANIMATION }.singleOrFail("${m.name} spring")
+        mapOf(
+            "fade" to fade.descriptor, "scale" to scale.descriptor,
+            "alphaSpring" to springOf(fade).descriptor, "scaleSpring" to springOf(scale).descriptor,
+        )
+    }
+
+    /**
+     * Async-engine spring holder (`z8.m`, "SpringHolder(key=…)"): its step(long, boolean), its
+     * force (a SpringForce copy) with get/set final position, and six floats R8 named in
+     * declaration order: pending final, value, velocity, (min visible change), max, min.
+     */
+    val SPRING_HOLDER = DexQuery(
+        "launcher.spring_holder", Packages.NOTHING_LAUNCHER, "异步弹簧引擎",
+        listOf("step", "force", "setFinal", "getFinal", "pending", "value", "velocity", "max", "min"),
+    ) {
+        val holder = bridge.findClass {
+            matcher { usingStrings(listOf("SpringHolder(key="), StringMatchType.Equals, false) }
+        }.singleOrFail("async spring holder")
+        val step = holder.methods.filter { it.paramTypeNames == listOf("long", "boolean") && it.returnTypeName == "boolean" }
+            .singleOrFail("spring holder step")
+        val fields = holder.fields.filterNot { Modifier.isStatic(it.modifiers) }
+        val floats = fields.filter { it.typeName == "float" }.sortedBy { it.name }
+        check(floats.size == 6) { "spring holder floats: ${floats.map { it.name }}" }
+        val force = fields.filter { it.typeName != "float" && it.typeName != "java.lang.String" }.singleOrFail("spring holder force")
+        // The step hands the pending final position to the force: its only (float) call there.
+        val setFinal = step.invokes.filter { it.className == force.typeName && it.paramTypeNames == listOf("float") }
+            .distinctBy { it.descriptor }.singleOrFail("spring force setFinalPosition")
+        val getFinal = bridge.findMethod {
+            matcher { declaredClass(force.typeName); paramCount(0); returnType("float") }
+        }.singleOrFail("spring force getFinalPosition")
+        mapOf(
+            "step" to step.descriptor, "force" to force.descriptor,
+            "setFinal" to setFinal.descriptor, "getFinal" to getFinal.descriptor,
+            "pending" to floats[0].descriptor, "value" to floats[1].descriptor, "velocity" to floats[2].descriptor,
+            "max" to floats[4].descriptor, "min" to floats[5].descriptor,
+        )
+    }
+
+    /**
+     * androidx.preference in Nothing Settings (renamed: `PreferenceGroup.J1` = addPreference, …).
+     * Setters are found by the fields that unrenamed methods read: getKey() (key),
+     * compareTo() (order, title), isChecked() (checked), and the persist chain setChecked →
+     * persistBoolean → shouldPersist → isPersistent.
+     */
+    val PREFERENCE_API = DexQuery(
+        "settings.preference", Packages.SETTINGS, "设置项 API",
+        listOf("addPreference", "getContext", "setTitle", "setSummary", "setOrder", "setKey", "setPersistent", "setChecked"),
+    ) {
+        fun methods(cls: String) = bridge.findMethod { matcher { declaredClass(cls) } }
+        val pref = methods(PREFERENCE)
+        val twoState = methods(TWO_STATE)
+        fun MethodData.sig(vararg params: String, ret: String = "void") =
+            paramTypeNames == params.toList() && returnTypeName == ret
+        fun named(list: List<MethodData>, name: String) = list.filter { it.name == name }.singleOrFail(name)
+        fun writerOf(list: List<MethodData>, field: FieldData, vararg params: String) =
+            list.filter { it.sig(*params) && field.descriptor in it.writes().map { f -> f.descriptor } }
+                .singleOrFail("writer of ${field.name}")
+
+        val addPreference = bridge.findMethod {
+            matcher { declaredClass(PREFERENCE_GROUP); usingStrings(listOf("Found duplicated key: \""), StringMatchType.Contains, false) }
+        }.singleOrFail("addPreference")
+        val getContext = pref.filter { it.sig(ret = "android.content.Context") }.singleOrFail("getContext")
+        val keyField = named(pref, "getKey").reads().singleOrFail("key field")
+        // compareTo: R8 keeps only the Comparable bridge, compareTo(Object), which calls the real
+        // (renamed) compareTo(Preference) — or is it, if R8 merged them.
+        val bridgeCompare = pref.filter { it.name == "compareTo" && it.paramCount == 1 && it.returnTypeName == "int" }
+            .singleOrFail("compareTo")
+        val compare = bridgeCompare.invokes
+            .mapNotNull { m -> pref.firstOrNull { it.descriptor == m.descriptor && it.sig(PREFERENCE, ret = "int") } }
+            .singleOrNull() ?: bridgeCompare
+        val compareFields = compare.reads().filter { it.declaredClassName == PREFERENCE }
+        val orderField = compareFields.filter { it.typeName == "int" }.singleOrFail("order field")
+        val titleField = compareFields.filter { it.typeName == "java.lang.CharSequence" }.singleOrFail("title field")
+        val setSummary = bridge.findMethod {
+            matcher { declaredClass(PREFERENCE); usingExactStrings("Preference already has a SummaryProvider set.") }
+        }.singleOrFail("setSummary")
+        val checkedField = named(twoState, "isChecked").reads().singleOrFail("checked field")
+        val setChecked = writerOf(twoState, checkedField, "boolean")
+
+        // Calls on `this` may reference TwoStatePreference or Preference; resolve to Preference's own.
+        fun MethodData.prefCalls(vararg params: String, ret: String) =
+            invokes.filter { it.className == PREFERENCE || it.className == TWO_STATE }
+                .filter { it.sig(*params, ret = ret) }
+                .mapNotNull { m -> pref.firstOrNull { it.name == m.name && it.paramTypeNames == m.paramTypeNames } }
+                .distinctBy { it.descriptor }
+        val persistBoolean = setChecked.prefCalls("boolean", ret = "boolean").singleOrFail("persistBoolean")
+        val hasKey = { m: MethodData -> keyField.descriptor in m.reads().map { it.descriptor } }
+        val shouldPersist = persistBoolean.prefCalls(ret = "boolean")
+            .filter { m -> m.prefCalls(ret = "boolean").any(hasKey) }
+            .singleOrFail("shouldPersist")
+        val isPersistent = shouldPersist.prefCalls(ret = "boolean").filterNot(hasKey).singleOrFail("isPersistent")
+        val persistentField = isPersistent.reads().filter { it.typeName == "boolean" }.singleOrFail("persistent field")
+
+        mapOf(
+            "addPreference" to addPreference.descriptor,
+            "getContext" to getContext.descriptor,
+            "setTitle" to writerOf(pref, titleField, "java.lang.CharSequence").descriptor,
+            "setSummary" to setSummary.descriptor,
+            "setOrder" to writerOf(pref, orderField, "int").descriptor,
+            "setKey" to writerOf(pref, keyField, "java.lang.String").descriptor,
+            "setPersistent" to writerOf(pref, persistentField, "boolean").descriptor,
+            "setChecked" to setChecked.descriptor,
+        )
+    }
+
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, PREFERENCE_API)
+
+    private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
+    private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }
+}
