@@ -23,7 +23,8 @@ internal object BlurBench {
     private const val TIME_ELAPSED = 0x88BF
     private const val GPU_DISJOINT = 0x8FBB
 
-    fun run(src: Bitmap, boost: Float): String {
+    fun run(context: android.content.Context, src: Bitmap, boost: Float): String {
+        assets = context.assets
         val egl = Egl()
         try {
             val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
@@ -32,20 +33,104 @@ internal object BlurBench {
             val sources = List(SOURCES) { Target.fromBitmap(src) }
             return buildString {
                 appendLine("$renderer，${src.width}×${src.height}，GPU 计时中位数")
-                for (radius in listOf(40f, 90f)) {
-                    appendLine("R=${radius.toInt()}  圆盘 " + disc(sources, radius, boost))
-                    appendLine("      Dual Kawase " + kawase(sources, if (radius > 60f) 4 else 3))
+                for (sfRadius in listOf(102, 51)) {
+                    appendLine("SF 半径 $sfRadius  原版 V2 " + sf(sources, sfRadius, patched = false))
+                    appendLine("      RackDefocus " + sf(sources, sfRadius, patched = true))
                 }
-                appendLine("R=40 通用 fp32 " + disc(sources, 40f, boost, half = false))
-                appendLine("R=40 通用 fp16 " + disc(sources, 40f, boost))
-                appendLine("R=40 精确 fp16 " + disc(sources, 40f, boost, exact = true))
-                appendLine("R=40 色差 0.1 通用 fp32 " + disc(sources, 40f, boost, 0.1f, half = false))
-                appendLine("R=40 色差 0.1 精确 fp16 " + disc(sources, 40f, boost, 0.1f, exact = true))
+                appendLine("Lab 最优圆盘 48px " + disc(sources, 48f, boost, exact = true))
             }.trimEnd().also { sources.forEach { it.release() } }
         } finally {
             egl.release()
         }
     }
+
+    private lateinit var assets: android.content.res.AssetManager
+
+    /**
+     * An SF runtime-effect shader (SkSL asset: the stock V2 ones from ksu-rackdefocus/stock or the
+     * patched sf_*.sksl) as GLSL: `child.eval(p)` reads the input at p × `toUv` (SF's local
+     * matrix, input / dest scale, folded with the texel → uv scale, as Skia's generated code
+     * multiplies by a matrix), SkSL types become GLSL ones.
+     */
+    private fun sfProgram(name: String): Program {
+        var src = assets.open(name).use { String(it.readBytes()) }
+        src = src.replace("uniform shader child;", "")
+            .replace("child.eval(", "child_eval(")
+            .replace(Regex("\\b(?:half|float)([234])\\b"), "vec$1")
+            .replace(Regex("\\bhalf\\("), "float(")
+            .replace("vec4 main(vec2 xy)", "vec4 sk_main(vec2 xy)")
+        return Program(
+            """#version 300 es
+            precision highp float;
+            out vec4 fragColor;
+            uniform sampler2D child;
+            uniform vec2 childSize;
+            uniform vec2 toUv;
+            vec4 child_eval(vec2 p) { return texture(child, p * toUv); }
+            """ + src + "\nvoid main() { fragColor = sk_main(gl_FragCoord.xy); }\n",
+        )
+    }
+
+    /**
+     * KawaseBlurDualFilterV2::generateTemporaryImage for SF blur radius [sfRadius] over the whole
+     * screen, stock or as ksu-rackdefocus patches it (all surfaces 1/4, depth ≤ 1), with SF's
+     * uniforms; then BlurFilter::drawBlurRegion's bilinear ×4 to full resolution ("合成", the same
+     * for both).
+     */
+    private fun sf(sources: List<Target>, sfRadius: Int, patched: Boolean): String {
+        val w = sources[0].w
+        val h = sources[0].h
+        val radius = sfRadius * 0.57735f
+        val depth = kotlin.math.min(if (patched) 1f else 3f, radius * 0.25f / 2.5f)
+        val passes = kotlin.math.min(3, ceil(depth).toInt())
+        val scales = if (patched) intArrayOf(4, 4, 4, 4) else intArrayOf(4, 8, 16, 32)
+        var sumR = 0f
+        var sumStep = 0f
+        for (i in 0 until passes) {
+            val a = kotlin.math.min(1f, depth - i)
+            sumR += (Math.pow(2.0, i - 1.0).toFloat() * a * kotlin.math.sqrt(2f)).let { it * it }
+            sumStep += (Math.pow(2.0, i.toDouble()).toFloat() * a).let { it * it }
+        }
+        val step = kotlin.math.sqrt(kotlin.math.max(0f, (radius * 0.25f) * (radius * 0.25f) - sumR) / (if (sumStep == 0f) 1f else sumStep))
+        val surfaces = (0..passes).map { Target(kotlin.math.max(1, (w / scales[it].toFloat()).toInt()), kotlin.math.max(1, (h / scales[it].toFloat()).toInt())) }
+        val out = Target(w, h)
+        val quarter = sfProgram(if (patched) "sf_quarter.sksl" else "quarter.sksl")
+        val half = sfProgram(if (patched) "sf_half.sksl" else "half.sksl")
+        val up = sfProgram(if (patched) "sf_gather.sksl" else "upsample.sksl")
+        // drawBlurRegion: one bilinear read of the 1/4 result per screen pixel.
+        val copy = Program(
+            """#version 300 es
+            precision highp float;
+            out vec4 fragColor;
+            uniform sampler2D src;
+            uniform vec2 srcSize;
+            void main() { fragColor = texture(src, gl_FragCoord.xy * 0.25 / srcSize); }
+            """,
+        )
+        try {
+            val result = measure { t, i ->
+                t.pass("1/4") { quarter.draw(surfaces[0], "child" to sources[i % SOURCES]) { uv(scales[0].toFloat(), sources[0]) } }
+                for (k in 0 until passes) t.pass("下${k + 1}") {
+                    half.draw(surfaces[k + 1], "child" to surfaces[k]) { uv(surfaces[k].w / surfaces[k + 1].w.toFloat(), surfaces[k]) }
+                }
+                for (k in passes - 1 downTo 0) t.pass("上$k") {
+                    val a = kotlin.math.min(1f, depth - k)
+                    up.draw(surfaces[k], "child" to surfaces[k + 1]) {
+                        uv(surfaces[k + 1].w / surfaces[k].w.toFloat(), surfaces[k + 1])
+                        u1("in_blurOffset", step); u1("in_crossFade", a); u1("in_weightedCrossFade", a * 0.125f)
+                    }
+                }
+                t.pass("合成") { copy.draw(out, "src" to surfaces[0]) {} }
+            }
+            return format(result, "${passes + 1} 张 ${scales.take(passes + 1).joinToString("/") { "1/$it" }}")
+        } finally {
+            (surfaces + out).forEach { it.release() }
+            listOf(quarter, half, up, copy).forEach { it.release() }
+        }
+    }
+
+    /** `toUv` for reading [input] at [inputPerDest] input texels per destination texel. */
+    private fun Program.uv(inputPerDest: Float, input: Target) = u2("toUv", inputPerDest / input.w, inputPerDest / input.h)
 
     /** Runs [pipeline] (which calls [Timer.pass] per pass) and returns each pass's median ms. */
     private fun measure(pipeline: (Timer, Int) -> Unit): List<Pair<String, Float>> {

@@ -92,7 +92,7 @@ class BlurLabActivity : ComponentActivity() {
                 bench = "测试中…"
                 scope.launch {
                     bench = withContext(Dispatchers.Default) {
-                        runCatching { BlurBench.run(src, params.boost) }.getOrElse { android.util.Log.e("BlurLab", "bench", it); "失败：$it" }
+                        runCatching { BlurBench.run(this@BlurLabActivity, src, params.boost) }.getOrElse { android.util.Log.e("BlurLab", "bench", it); "失败：$it" }
                     }
                     android.util.Log.i("BlurLab", "bench\n$bench")
                 }

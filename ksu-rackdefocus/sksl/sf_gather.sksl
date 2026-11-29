@@ -1,15 +1,1 @@
-uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;
-half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}
-half4 main(float2 xy){
-float a=in_crossFade;
-float R=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),16.);
-float n=floor(R*.5+1.);
-half3 s=half3(0.);float t=0.;
-for(int j=-9;j<=9;j++){if(abs(float(j))>n)continue;
-for(int i=-9;i<=9;i++){if(abs(float(i))>n)continue;
-float2 o=float2(i,j)*2.;
-float w=clamp((R+1.-length(o))*.5,0.,1.);
-if(w>0.){s+=half(w)*e(xy+o);t+=w;}}}
-s/=half(t);
-s=sqrt(s/(1.+.6*max(max(s.r,s.g),s.b)));
-return half4(s*half(a),half(a));}
+uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}float2 x;float H;half4 g(float u,float v,float k){float w=clamp(H-k,0.,1.);if(w<=0.)return half4(0.);float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);float n=4.;if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}return half4(s*half(w),half(n*w));}half4 main(float2 xy){x=xy;float a=in_crossFade;H=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.)*.5+.5;half4 S=g(0.,0.,0.)*.25;S+=g(0.,1.,1.);S+=g(1.,1.,1.4);S+=g(0.,2.,2.);S+=g(1.,2.,2.2);S+=g(2.,2.,2.8);S+=g(0.,3.,3.);S+=g(1.,3.,3.2);S+=g(2.,3.,3.6);S+=g(0.,4.,4.);S+=g(1.,4.,4.1);S+=g(3.,3.,4.2);S+=g(2.,4.,4.5);S+=g(0.,5.,5.);S+=g(3.,4.,5.);S+=g(1.,5.,5.1);S+=g(2.,5.,5.4);S+=g(4.,4.,5.7);S+=g(3.,5.,5.8);S+=g(0.,6.,6.);S+=g(1.,6.,6.1);S+=g(2.,6.,6.3);S+=g(4.,5.,6.4);half3 c=S.rgb/S.a;c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));return half4(c*half(a),half(a));}

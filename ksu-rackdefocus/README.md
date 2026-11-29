@@ -11,6 +11,10 @@ copy of the phone's own `/system/bin/surfaceflinger` and bind-mounting it. No co
   shade's 102 is a 48 px disc; capped at 16 texels). Each must not be longer than the stock shader
   in `stock/` (copied from AOSP android17-release), which it replaces in place.
 
+Blur Lab's benchmark runs both pipelines with SF's uniforms (Adreno 825, whole screen, same run):
+SF radius 102: stock V2 ≈ 0.75 ms, RackDefocus ≈ 1.22 ms (gather ≈ 0.81 ms; a loop over the disc
+cost ≈ 1.35 ms); radius 51: ≈ 0.45 vs ≈ 0.66 ms.
+
 Every site is found by content (stock shader text, the kScales floats, the clamp's instruction
 pattern inside the function named by the binary's MiniDebugInfo) and must match exactly once, or
 nothing is written. Blur Lab's "SF" mode runs the same `.sksl` files the same way.
