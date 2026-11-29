@@ -230,6 +230,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val HEADS_UP_FLY = Feature(
+        key = "heads_up_fly",
+        category = Category.SHADE,
+        title = R.string.feature_heads_up_fly_title,
+        summary = R.string.feature_heads_up_fly_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val NOTIFICATION_POPUP_EXPO = Feature(
         key = "notification_popup_expo",
         category = Category.SHADE,
@@ -299,6 +307,7 @@ object Features {
         SHADE_QS_EXPO,
         SHADE_BLUR,
         NOTIFICATION_CARD_BLUR,
+        HEADS_UP_FLY,
         NOTIFICATION_POPUP_EXPO,
         DRAWER_BLUR,
         DRAWER_BACK,

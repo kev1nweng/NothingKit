@@ -53,6 +53,8 @@
     <string name="feature_shade_qs_expo_summary">Switching between Quick Quick Settings and full Quick Settings in the shade settles over 500ms easeOutExpo after a release or tap</string>
     <string name="feature_notification_card_blur_title">Blurred notification cards</string>
     <string name="feature_notification_card_blur_summary">Heads-up banners and lockscreen notifications are translucent over a blur of what is behind them (AOSP\'s lockscreen notification blur). Needs the shade blur feature for the translucent card color</string>
+    <string name="feature_heads_up_fly_title">Heads-up fly-in</string>
+    <string name="feature_heads_up_fly_summary">Heads-up banners fly in from above the screen (500ms easeOutExpo) and fly back up when they leave (easeInExpo), without the clip-reveal effect</string>
     <string name="feature_notification_popup_expo_title">Smooth notification → pop-up window</string>
     <string name="feature_notification_popup_expo_summary">Dragging a notification down into a pop-up window resizes it straight to the window\'s size along one path, finishing with 500ms easeOutExpo after release, instead of shrinking, overshooting and shrinking again</string>
     <string name="feature_aosp_ui_sounds_title">\"Use AOSP sounds\" switch</string>

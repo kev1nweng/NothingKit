@@ -97,8 +97,9 @@ object NotificationCardBlurHook : Hook {
      * `ExpandableNotificationRow.usesTransparentBackground` is false while the row
      * `mustStayOnScreen()` (heads-up), so AOSP keeps banners opaque (`mOpaqueColor`, and no blur
      * drawable when blur support arrives while it is showing). Here that condition is dropped; the
-     * rest (blur supported, group parent transparent, not in the heads-up disappear animation) is
-     * AOSP's.
+     * rest (blur supported, group parent transparent) is AOSP's. AOSP also turns banners opaque
+     * for their disappear animation (`mHeadsupDisappearRunning`); here they stay translucent while
+     * they fly out.
      */
     private fun hookHeadsUpTransparency(ctx: HookContext) {
         val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
@@ -106,7 +107,6 @@ object NotificationCardBlurHook : Hook {
         fun field(c: Class<*>, name: String) = c.getDeclaredField(name).apply { isAccessible = true }
         val blurSupported = field(anv, "mIsBlurSupported")
         val parent = field(row, "mNotificationParent")
-        val disappearing = field(row, "mHeadsupDisappearRunning")
         val isChildInGroup = row.getMethod("isChildInGroup")
         val method = row.getDeclaredMethod("usesTransparentBackground")
         ctx.module.hook(method).intercept { chain ->
@@ -114,8 +114,7 @@ object NotificationCardBlurHook : Hook {
             val self = chain.thisObject
             // AOSP's super check with lockscreen blur on: just blur support.
             blurSupported.getBoolean(self) &&
-                (isChildInGroup.invoke(self) != true || parent.get(self)?.let { method.invoke(it) } == true) &&
-                !disappearing.getBoolean(self)
+                (isChildInGroup.invoke(self) != true || parent.get(self)?.let { method.invoke(it) } == true)
         }
     }
 }
