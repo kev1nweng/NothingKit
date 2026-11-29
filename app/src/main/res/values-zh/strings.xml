@@ -78,6 +78,10 @@
     <string name="init_tap_hint">点格子查看找到的目标</string>
     <string name="init_waiting">等待分析</string>
     <string name="init_analyzing">分析中…</string>
+    <string name="init_reboot">重启</string>
+    <string name="init_reboot_hint">被 Hook 的应用在启动时读取这些结果：重启手机，让它们全部生效</string>
+    <string name="init_reboot_failed">无法重启（没有 root 权限），请手动重启手机</string>
+    <string name="init_reboot_later">暂不重启，继续</string>
     <string name="pkg_launcher">Nothing 启动器</string>
     <string name="pkg_settings">设置</string>
     <string name="pkg_systemui">系统界面</string>

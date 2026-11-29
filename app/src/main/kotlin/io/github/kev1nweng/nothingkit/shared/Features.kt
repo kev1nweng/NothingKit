@@ -15,7 +15,8 @@ data class Feature(
     @param:StringRes val summary: Int,
     /** Packages whose process this feature hooks. Must also be in META-INF/xposed/scope.list. */
     val targets: Set<String>,
-    val defaultEnabled: Boolean = false,
+    /** A fresh install turns every feature on except the debug ones. */
+    val defaultEnabled: Boolean = category != Category.DEBUG,
 )
 
 enum class Category(@param:StringRes val title: Int) {

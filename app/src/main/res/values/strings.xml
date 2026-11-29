@@ -79,6 +79,10 @@
     <string name="init_tap_hint">Tap a cell to see what was found</string>
     <string name="init_waiting">Waiting</string>
     <string name="init_analyzing">Analyzing…</string>
+    <string name="init_reboot">Reboot</string>
+    <string name="init_reboot_hint">Hooked apps load these results when they start: reboot the phone so all of them use them</string>
+    <string name="init_reboot_failed">Could not reboot (no root access). Reboot the phone yourself</string>
+    <string name="init_reboot_later">Continue without rebooting</string>
     <string name="pkg_launcher">Nothing Launcher</string>
     <string name="pkg_settings">Settings</string>
     <string name="pkg_systemui">System UI</string>

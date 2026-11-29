@@ -78,6 +78,7 @@ import io.github.kev1nweng.nothingkit.ui.DexInit.State
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQuery
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val packageTitles = mapOf(
     Packages.NOTHING_LAUNCHER to R.string.pkg_launcher,
@@ -98,6 +99,11 @@ private fun packageTitle(pkg: String) = packageTitles[pkg]?.let { stringResource
 fun InitScreen(prefs: SharedPreferences, @StringRes reason: Int, onDone: () -> Unit) {
     val reason = remember { reason } // stays during the exit transition, when the caller clears it
     val context = LocalContext.current
+    // On first run, hooked processes started before the results existed: only a reboot gives
+    // every one of them the analyzed targets.
+    val requireReboot = reason == R.string.init_reason_first
+    var rebootFailed by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val states = remember { mutableStateMapOf<String, State>() }
     val results = remember { mutableStateMapOf<String, Map<String, String>>() }
     val errors = remember { mutableStateMapOf<String, String>() }
@@ -205,19 +211,36 @@ fun InitScreen(prefs: SharedPreferences, @StringRes reason: Int, onDone: () -> U
         Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
             // Always there; loading until the analysis ends, so it is read rather than skipped.
             Button(
-                onClick = onDone,
+                onClick = {
+                    if (!requireReboot) onDone()
+                    else scope.launch { if (!RootShell.run("reboot")) rebootFailed = true }
+                },
                 enabled = finished,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) {
                 AnimatedContent(finished, label = "enter") { ready ->
                     if (ready) {
-                        Text(stringResource(R.string.init_enter))
+                        Text(stringResource(if (requireReboot) R.string.init_reboot else R.string.init_enter))
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                             Spacer(Modifier.width(12.dp))
                             Text(stringResource(R.string.init_analyzing))
                         }
+                    }
+                }
+            }
+            AnimatedVisibility(finished && requireReboot) {
+                Column {
+                    Text(
+                        stringResource(if (rebootFailed) R.string.init_reboot_failed else R.string.init_reboot_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rebootFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    // Without root there is no reboot from here; don't lock the user out.
+                    AnimatedVisibility(rebootFailed) {
+                        TextButton(onClick = onDone) { Text(stringResource(R.string.init_reboot_later)) }
                     }
                 }
             }
