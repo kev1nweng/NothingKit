@@ -146,11 +146,19 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val DRAWER_BLUR = Feature(
+        key = "drawer_blur",
+        category = Category.NAVIGATION,
+        title = "毛玻璃应用抽屉",
+        summary = "应用抽屉背景改为半透明并模糊壁纸，分类卡片和搜索结果略微半透明，与毛玻璃通知栏的层级一致",
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val LAUNCHER_ANIM_EXPO = Feature(
         key = "launcher_anim_expo",
         category = Category.NAVIGATION,
         title = "应用动画 easeOutExpo",
-        summary = "打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo",
+        summary = "打开应用、上滑回桌面、多任务（含划掉卡片后的补位）、应用抽屉展开收起的动画统一改为 500ms easeOutExpo",
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
@@ -237,6 +245,7 @@ object Features {
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,
         SHADE_BLUR,
+        DRAWER_BLUR,
         AOSP_UI_SOUNDS,
         SARASA_FONT,
         DEBUG_PROBE,

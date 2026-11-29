@@ -34,6 +34,12 @@ import kotlin.math.pow
  *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
  *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
  *   cards mid-animation.
+ * - App drawer open/close. A released swipe animates the controller's play fraction with
+ *   `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based duration);
+ *   the per-property "manual" interpolators map that fraction, so only its duration and curve are
+ *   replaced. Atomic transitions (home button, back, tapping) get their interpolators from
+ *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
+ *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time.
  */
 object LauncherAnimExpoHook : Hook {
     override val feature = Features.LAUNCHER_ANIM_EXPO
@@ -97,6 +103,57 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
+        runCatching { hookDrawer(ctx) }.onFailure { ctx.logError("App drawer hook failed", it) }
+    }
+
+    private fun hookDrawer(ctx: HookContext) {
+        val state = ctx.findClass("com.android.launcher3.LauncherState")
+        val normal = state.getField("NORMAL").get(null)
+        val allApps = state.getField("ALL_APPS").get(null)
+        fun isDrawer(a: Any?, b: Any?) = (a === normal && b === allApps) || (a === allApps && b === normal)
+
+        val controller = ctx.findClass("com.android.launcher3.touch.AbstractStateChangeTouchController")
+        val from = controller.getDeclaredField("mFromState").apply { isAccessible = true }
+        val to = controller.getDeclaredField("mToState").apply { isAccessible = true }
+        val complete = controller.declaredMethods.single { it.name == "updateSwipeCompleteAnimation" }
+        ctx.module.hook(complete).intercept { chain ->
+            val result = chain.proceed()
+            if (isDrawer(from.get(chain.thisObject), to.get(chain.thisObject))) {
+                (chain.getArg(0) as android.animation.ValueAnimator).apply {
+                    duration = DURATION_MS
+                    interpolator = EaseOutExpo
+                }
+            }
+            result
+        }
+
+        val config = ctx.findClass("com.android.launcher3.states.StateAnimationConfig")
+        val userControlled = config.getMethod("isUserControlled")
+        val durationField = config.getField("duration")
+        val interpolators = config.getDeclaredField("mInterpolators").apply { isAccessible = true }
+        val swipe = ctx.findClass("com.android.launcher3.touch.AllAppsSwipeController")
+        swipe.declaredMethods.filter {
+            it.name == "applyNormalToAllAppsAnimConfig" || it.name == "applyAllAppsToNormalConfig"
+        }.forEach { method ->
+            ctx.module.hook(method).intercept { chain ->
+                val result = chain.proceed()
+                val cfg = chain.getArg(1)
+                if (!(userControlled.invoke(cfg) as Boolean)) {
+                    durationField.setLong(cfg, DURATION_MS)
+                    @Suppress("UNCHECKED_CAST")
+                    val array = interpolators.get(cfg) as Array<Interpolator?>
+                    for (i in array.indices) {
+                        val orig = array[i] ?: continue
+                        array[i] = if (i == 0) EaseOutExpo else Interpolator { orig.getInterpolation(easeOutExpo(it)) }
+                    }
+                }
+                result
+            }
+        }
+        listOf(swipe, ctx.findClass("com.android.launcher3.uioverrides.touchcontrollers.PortraitStatesTouchController"),
+            ctx.findClass("com.android.quickstep.util.RecentsAtomicAnimationFactory"))
+            .flatMap { it.declaredMethods.asList() }
+            .forEach { runCatching { ctx.deoptimize(it) } }
     }
 
     private fun hookRectSprings(ctx: HookContext) {
