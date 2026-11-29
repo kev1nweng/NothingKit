@@ -213,8 +213,23 @@ def main():
     insn = insns[sites[0]]
     struct.pack_into("<I", elf, at, (insn & ~(0xFF << 13)) | (IMM_1_0 << 13))
 
+    # 4. BlurFilter::drawBlurRegion samples the blurred image (and, below the cross-fade radius,
+    #    the original input) with SkTileMode::kMirror. With a zoom scale < 1 (the shade zooms the
+    #    content behind it out) the image no longer covers the region, and its left / right edges
+    #    are filled with a mirrored copy. Both calls set the modes as `movz w1, #2; movz w2, #2`
+    #    (kMirror) → #0 (kClamp): the blur's edge pixels are stretched instead.
+    dva, dsize = symbol(bytes(elf), b"_ZN7android12renderengine4skia10BlurFilter14drawBlurRegionE")
+    dbase = vaddr_to_offset(elf, dva)
+    mirror = struct.pack("<II", 0x52800041, 0x52800042)
+    tiles = [dbase + 4 * i for i in range(dsize // 4 - 1) if elf[dbase + 4 * i:dbase + 4 * i + 8] == mirror]
+    if len(tiles) != 2:
+        fail(f"drawBlurRegion mirror tile modes: {len(tiles)} candidates")
+    for at in tiles:
+        elf[at:at + 8] = struct.pack("<II", 0x52800001, 0x52800002)
+
     Path(sys.argv[2]).write_bytes(elf)
-    print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}")
+    print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}, "
+          f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}")
 
 
 main()

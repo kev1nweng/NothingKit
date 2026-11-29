@@ -9,6 +9,9 @@ the first read-only LOAD segment, which it grows to cover it, repointing the sta
 
 - `kScales` {4, 8, 16, 32} → all 4: every intermediate surface stays at 1/4.
 - `filterDepth = min(3, …)` → `min(1, …)` in `generateTemporaryImage`: one down and one up pass.
+- `BlurFilter::drawBlurRegion`: the two `SkTileMode::kMirror` (`movz w1/w2, #2`) → `kClamp`. With a
+  zoom scale < 1 (the shade zooms the content behind it out) the blurred image no longer covers the
+  region, and its left / right edges showed a mirrored copy; clamp stretches the edge pixels.
 - `sksl/sf_quarter.sksl` (full → 1/4, HDR 4×4 box, shifted half a texel), `sf_half.sksl` (2×2 quad
   average), `sf_gather.sksl` (disc gather over quads; disc radius = SF blur radius × 48 / 102, so the
   shade's 102 is a 48 px disc; capped at 16 texels). Each must not be longer than the stock shader
