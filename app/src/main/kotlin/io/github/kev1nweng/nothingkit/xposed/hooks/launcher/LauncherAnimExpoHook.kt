@@ -34,6 +34,11 @@ import kotlin.math.pow
  *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
  *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
  *   cards mid-animation.
+ * - With app launches and going home, Nothing's `LauncherContentAnimManager` (`y8.l`) zooms the
+ *   workspace and hotseat 1 ↔ 0.95 and fades them 1 ↔ 0.5, each with a `y8.w` pair of androidx
+ *   springs (scale stiffness 600, alpha 285: done in ≈250ms, out of step with the window). The
+ *   zoom goes to [WORKSPACE_MIN_SCALE] (AOSP's `ScalingWorkspaceRevealAnim.MIN_SIZE`), and both
+ *   springs are driven like the window's, on the same [DURATION_MS] easeOutExpo.
  * - App drawer open/close. While dragging, `updateProgress` is rate-limited ([MAX_DRAG_SPEED]) so a
  *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
  *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
@@ -51,6 +56,10 @@ object LauncherAnimExpoHook : Hook {
     override val targets = setOf(Packages.NOTHING_LAUNCHER)
 
     const val DURATION_MS = 500L
+
+    /** Workspace / hotseat scale behind an open app (Nothing: 0.95). */
+    private const val WORKSPACE_MIN_SCALE = 0.9f
+    private const val NOTHING_MIN_SCALE = 0.95f
 
     private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
@@ -105,6 +114,7 @@ object LauncherAnimExpoHook : Hook {
     override fun install(ctx: HookContext) {
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
+        runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
@@ -289,6 +299,32 @@ object LauncherAnimExpoHook : Hook {
             ctx.findClass("com.android.quickstep.util.RecentsAtomicAnimationFactory"))
             .flatMap { it.declaredMethods.asList() }
             .forEach { runCatching { ctx.deoptimize(it) } }
+    }
+
+    private fun hookWorkspaceZoom(ctx: HookContext) {
+        // y8.w: a = view, b = alpha spring, c = scale spring; c(from, to, prop) fades, l(from, to, prop) scales.
+        val zoom = ctx.findClassOrNull("y8.w") ?: error("y8.w not found")
+        val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
+        val alphaSpring = zoom.getDeclaredField("b").apply { isAccessible = true }
+        val scaleSpring = zoom.getDeclaredField("c").apply { isAccessible = true }
+        check(alphaSpring.type == spring && scaleSpring.type == spring) { "y8.w fields changed" }
+        fun method(name: String) = zoom.declaredMethods.single {
+            it.name == name && it.parameterCount == 3 && it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                it.parameterTypes[2] == android.util.FloatProperty::class.java
+        }
+        // Each call restarts the curve from where the view is.
+        ctx.module.hook(method("c")).intercept { chain ->
+            val result = chain.proceed()
+            alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
+            result
+        }
+        ctx.module.hook(method("l")).intercept { chain ->
+            val args = chain.args.toTypedArray()
+            for (i in 0..1) if (args[i] == NOTHING_MIN_SCALE) args[i] = WORKSPACE_MIN_SCALE
+            val result = chain.proceed(args)
+            scaleSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
+            result
+        }
     }
 
     private fun hookRectSprings(ctx: HookContext) {

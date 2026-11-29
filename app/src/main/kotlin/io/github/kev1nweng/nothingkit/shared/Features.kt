@@ -166,7 +166,7 @@ object Features {
         key = "launcher_anim_expo",
         category = Category.NAVIGATION,
         title = "应用动画 easeOutExpo",
-        summary = "打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo；应用抽屉展开改为跟随松手速度的 easeOutExpo",
+        summary = "打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo，桌面图标随之缩放（90%）；应用抽屉展开改为跟随松手速度的 easeOutExpo",
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
