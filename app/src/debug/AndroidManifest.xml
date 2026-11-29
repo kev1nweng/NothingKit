@@ -8,6 +8,7 @@
             android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="io.github.kev1nweng.nothingkit.SET_FEATURE" />
+                <action android:name="io.github.kev1nweng.nothingkit.CLEAR_DEX_CACHE" />
             </intent-filter>
         </receiver>
 
