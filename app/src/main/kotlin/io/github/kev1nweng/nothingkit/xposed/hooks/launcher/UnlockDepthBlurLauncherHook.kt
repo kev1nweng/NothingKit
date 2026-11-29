@@ -48,7 +48,7 @@ object UnlockDepthBlurLauncherHook : Hook {
             override fun doFrame(frameTimeNanos: Long) {
                 val view = dragLayer()
                 val t = (SystemClock.uptimeMillis() - start) / UnlockZoomHook.DEPTH_DURATION_MS
-                val radius = UnlockZoomHook.MAX_BLUR_PX * (1f - UnlockZoomHook.easeOutExpo(t.coerceIn(0f, 1f)))
+                val radius = UnlockZoomHook.depthBlurRadius(UnlockZoomHook.easeOutExpo(t.coerceIn(0f, 1f)))
                 if (view == null || t >= 1f || radius < 0.5f) {
                     view?.setRenderEffect(null)
                     running = false

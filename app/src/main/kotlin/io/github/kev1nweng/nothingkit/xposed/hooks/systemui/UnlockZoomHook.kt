@@ -47,6 +47,9 @@ object UnlockZoomHook : Hook {
     /** Set by [UnlockDepthBlurHook]. */
     @Volatile var depthBlur = false
 
+    /** Depth blur radius for eased zoom progress [e]. */
+    fun depthBlurRadius(e: Float): Float = MAX_BLUR_PX * (1f - e.coerceIn(0f, 1f))
+
     fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
     private class Anim(val fromScale: Float, val fromTranslationY: Float) {
@@ -76,6 +79,14 @@ object UnlockZoomHook : Hook {
     /** Uptime (ms) of the last "wake directly to gone"; 0 when consumed. */
     @Volatile private var wakeToGoneAt = 0L
     private const val WAKE_WINDOW_MS = 1500L
+    private const val DISPLAY_ON_WAIT_MS = 1000L
+    private const val WAKE_GIVE_UP_MS = 2500L
+    /**
+     * Frame cap for the wake path: right after waking the display still runs at a low refresh
+     * rate (30Hz frames), which [MAX_FRAME_MS] would turn into a slower zoom.
+     */
+    private const val WAKE_MAX_FRAME_MS = 50f
+    private var currentAppRef: (() -> Any?)? = null
     private const val TRANSIT_WAKE = 11
     private const val TRANSIT_OPEN = 1
     private const val TRANSIT_TO_FRONT = 3
@@ -129,7 +140,7 @@ object UnlockZoomHook : Hook {
                     (mode == TRANSIT_OPEN || mode == TRANSIT_TO_FRONT)
             } ?: return@intercept chain.proceed()
             val startT = chain.getArg(2) as SurfaceControl.Transaction
-            val finishCallback = chain.getArg(4)!!
+            val realFinish = chain.getArg(4)!!
             val leash = getLeash.invoke(change) as SurfaceControl
             val b = getEndAbsBounds.invoke(change) as android.graphics.Rect
             val bounds = android.graphics.RectF(0f, 0f, b.width().toFloat(), b.height().toFloat())
@@ -154,24 +165,77 @@ object UnlockZoomHook : Hook {
                 }
             }
 
-            try {
-                frame(startT, 0f)
-                startT.apply()
-            } catch (e: Exception) {
-                ctx.logError("Unlock zoom: wake transition start failed", e)
+            // The stock handler still plays the transition (it hides what goes away, restores
+            // layers…); only its finish is held until the zoom is done. Skipping it left a closed
+            // app's full-screen input sink above home, eating every touch.
+            var stockDone = false
+            var zoomDone = false
+            var finishWct: Any? = null
+            var finishedReal = false
+            fun maybeFinish() {
+                if (!stockDone || !zoomDone || finishedReal) return
+                finishedReal = true
+                runCatching { finished.invoke(realFinish, finishWct) }
+                    .onFailure { ctx.logError("Unlock zoom: wake transition finish failed", it) }
+            }
+            val finishProxy = java.lang.reflect.Proxy.newProxyInstance(
+                start.parameterTypes[4].classLoader, arrayOf(start.parameterTypes[4]),
+            ) { proxy, method, args ->
+                when (method.name) {
+                    "onTransitionFinished" -> {
+                        stockDone = true
+                        finishWct = args?.getOrNull(0)
+                        maybeFinish()
+                        null
+                    }
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.getOrNull(0)
+                    "toString" -> "NothingKit wake zoom finish"
+                    else -> null
+                }
+            }
+            runCatching { frame(startT, 0f) }.onFailure {
+                ctx.logError("Unlock zoom: wake transition start failed", it)
                 return@intercept chain.proceed()
             }
+            val args = chain.args.toTypedArray()
+            args[4] = finishProxy
+            val handled = chain.proceed(args) as Boolean
+            if (!handled) {
+                // Another handler takes it: leave the surface as the stock path expects.
+                runCatching { SurfaceControl.Transaction().also { frame(it, 1f) }.apply() }
+                ctx.logError("Unlock zoom: stock handler declined the wake transition")
+                return@intercept false
+            }
+            // The display is still powering on when this transition starts: hold the zoom at its
+            // start until it is on, or the first part of it plays to a dark screen.
+            val display = runCatching {
+                (currentAppRef?.invoke() as? android.content.Context)
+                    ?.getSystemService(android.hardware.display.DisplayManager::class.java)
+                    ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            }.getOrNull()
             val begin = android.os.SystemClock.uptimeMillis()
-            if (home) tellLauncherRef?.invoke(begin)
+            var started = false
+            var frames = 0
             val choreographer = Choreographer.getInstance()
             var elapsed = 0f
             var last = 0L
             choreographer.postFrameCallback(object : Choreographer.FrameCallback {
                 override fun doFrame(frameTimeNanos: Long) {
                     val now = frameTimeNanos / 1_000_000
+                    if (!started) {
+                        val on = display == null || display.state == android.view.Display.STATE_ON ||
+                            android.os.SystemClock.uptimeMillis() - begin > DISPLAY_ON_WAIT_MS
+                        if (!on) {
+                            choreographer.postFrameCallback(this)
+                            return
+                        }
+                        started = true
+                        if (home) tellLauncherRef?.invoke(android.os.SystemClock.uptimeMillis())
+                    }
                     if (last != 0L) {
                         val scale = ValueAnimator.getDurationScale().takeIf { it > 0f } ?: 1f
-                        elapsed += min((now - last).toFloat(), MAX_FRAME_MS) / scale
+                        elapsed += min((now - last).toFloat(), WAKE_MAX_FRAME_MS) / scale
                     }
                     last = now
                     val p = min(1f, elapsed / DURATION_MS)
@@ -183,10 +247,13 @@ object UnlockZoomHook : Hook {
                             t.apply()
                         }
                     }.onFailure { ctx.logError("Unlock zoom: wake frame failed", it) }
-                    if (done) {
+                    frames++
+                    if (done || android.os.SystemClock.uptimeMillis() - begin > WAKE_GIVE_UP_MS) {
+                        if (!done) runCatching { SurfaceControl.Transaction().also { frame(it, 1f) }.apply() }
+                        ctx.log("Unlock zoom: wake zoom took ${android.os.SystemClock.uptimeMillis() - begin}ms, $frames frames")
                         removeBlur()
-                        runCatching { finished.invoke(finishCallback, null) }
-                            .onFailure { ctx.logError("Unlock zoom: wake transition finish failed", it) }
+                        zoomDone = true
+                        maybeFinish()
                     } else {
                         choreographer.postFrameCallback(this)
                     }
@@ -296,7 +363,7 @@ object UnlockZoomHook : Hook {
         /** Adds the depth blur for zoom progress [e] (eased) to [t]. */
         fun applyBlur(t: SurfaceControl.Transaction, leash: SurfaceControl, bounds: android.graphics.RectF, corner: Float, e: Float) {
             if (!depthBlur || blurFailed) return
-            val radius = (MAX_BLUR_PX * (1f - e)).toInt()
+            val radius = depthBlurRadius(e).toInt()
             synchronized(blurLock) blur@{
                 var layer = blurLayer
                 if (radius <= 0) {
@@ -392,7 +459,10 @@ object UnlockZoomHook : Hook {
         val defaultHandler = ctx.findClassOrNull("com.android.wm.shell.transition.DefaultTransitionHandler")
         if (visibility != null && defaultHandler != null) runCatching {
             installWakeZoom(ctx, visibility, defaultHandler, setMatrix, setCornerRadius, ::applyBlur) { screenCorner }
-                .let { tellLauncherRef = ::tellLauncher }
+                .let {
+                    tellLauncherRef = ::tellLauncher
+                    currentAppRef = { currentApp.invoke(null) }
+                }
         }.onFailure { ctx.logError("Unlock zoom: wake-to-gone path not hooked", it) }
 
         ctx.module.hook(updateIsAnimating).intercept { chain ->
