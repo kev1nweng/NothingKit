@@ -154,6 +154,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val APP_TRANSITION_BLUR = Feature(
+        key = "app_transition_blur",
+        category = Category.NAVIGATION,
+        title = "应用开闭与多任务模糊",
+        summary = "打开、关闭应用和进入多任务时，桌面壁纸和图标随过渡逐渐模糊（AOSP 的景深模糊），多任务背景为模糊的壁纸",
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val LAUNCHER_ANIM_EXPO = Feature(
         key = "launcher_anim_expo",
         category = Category.NAVIGATION,
@@ -246,6 +254,7 @@ object Features {
         SHADE_QS_EXPO,
         SHADE_BLUR,
         DRAWER_BLUR,
+        APP_TRANSITION_BLUR,
         AOSP_UI_SOUNDS,
         SARASA_FONT,
         DEBUG_PROBE,

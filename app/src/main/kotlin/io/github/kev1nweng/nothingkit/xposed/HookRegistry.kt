@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed
 
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.AppTransitionBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
@@ -50,6 +51,7 @@ object HookRegistry {
         ShadeQsExpoHook,
         ShadeBlurHook,
         DrawerBlurHook,
+        AppTransitionBlurHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         SarasaFontSettingsHook,

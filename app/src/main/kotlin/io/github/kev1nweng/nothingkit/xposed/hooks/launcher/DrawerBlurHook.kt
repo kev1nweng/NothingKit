@@ -24,8 +24,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * - Launcher3's `BaseDepthControllerImpl` blurs the wallpaper behind the launcher window by state
  *   depth, but Nothing gates it off with a constant (`q9.a.c()`, also read by
  *   `QuickstepLauncher.setupBlurState`), and `reduce_workspace_blur_usage` gives ALL_APPS depth 0.
- *   The gate is opened, ALL_APPS gets AOSP's depth 0.6 (full blur), and `shouldBlur` is limited to
- *   ALL_APPS (current or target) so overview, app launches and edit mode keep Nothing's look.
+ *   The gate is opened ([LauncherBlurGate]), ALL_APPS gets AOSP's depth 0.6 (full blur), and
+ *   `shouldBlur` is limited to ALL_APPS unless [AppTransitionBlurHook] is on too.
  * - The backdrop is the `ScrimView`, colored by `AllAppsState.getWorkspaceScrimColor` with
  *   Nothing's opaque neutral; a fully opaque scrim also disables the blur.
  * - ALL_APPS lists the hotseat (with its search box) as a visible element; it is removed so the
@@ -50,18 +50,9 @@ object DrawerBlurHook : Hook {
     private const val FADE_DP = 48
 
     override fun install(ctx: HookContext) {
-        // Nothing's "launcher blur off" constant.
-        val gate = ctx.findClassOrNull("q9.a")?.getDeclaredMethod("c")
-            ?.takeIf { it.returnType == Boolean::class.javaPrimitiveType && it.parameterCount == 0 }
-            ?: error("q9.a.c() not found")
-        ctx.module.hook(gate).intercept { false }
-        val depthController = ctx.findClass("com.android.quickstep.util.BaseDepthControllerImpl")
-        listOf(depthController, ctx.findClass("com.android.launcher3.uioverrides.QuickstepLauncher"))
-            .flatMap { it.declaredMethods.asList() }
-            .forEach { runCatching { ctx.deoptimize(it) } }
+        // Nothing's "launcher blur off" constant, and blur only for the drawer.
+        LauncherBlurGate.install(ctx, forDrawer = true)
 
-        val launcherState = ctx.findClass("com.android.launcher3.LauncherState")
-        val allApps = launcherState.getField("ALL_APPS").get(null)
         val allAppsState = ctx.findClass("com.android.launcher3.uioverrides.states.AllAppsState")
         val activityContext = ctx.findClass("com.android.launcher3.views.ActivityContext")
         ctx.module.hook(allAppsState.getDeclaredMethod("getDepthUnchecked", activityContext))
@@ -73,24 +64,6 @@ object DrawerBlurHook : Hook {
         val uiState = ctx.findClass("com.android.launcher3.LauncherUiState")
         ctx.module.hook(allAppsState.getDeclaredMethod("getVisibleElements", uiState)).intercept { chain ->
             (chain.proceed() as Int) and 1.inv()
-        }
-
-        // Blur only for the drawer.
-        val container = depthController.superclass.declaredFields.plus(depthController.declaredFields)
-            .first { it.name == "mContainer" }.apply { isAccessible = true }
-        val statefulContainer = ctx.findClass("com.android.launcher3.statemanager.StatefulContainer")
-        val getStateManager = statefulContainer.getMethod("getStateManager")
-        val stateManager = ctx.findClass("com.android.launcher3.statemanager.StateManager")
-        val getState = stateManager.getMethod("getState")
-        val getTarget = stateManager.getMethod("getTargetState")
-        val getStable = stateManager.getMethod("getCurrentStableState")
-        ctx.module.hook(depthController.getDeclaredMethod("shouldBlur")).intercept { chain ->
-            val blur = chain.proceed() as Boolean
-            if (!blur) return@intercept false
-            val manager = getStateManager.invoke(container.get(chain.thisObject)) ?: return@intercept false
-            // Stable state too: closing from the drawer, state and target are already NORMAL.
-            getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps ||
-                getStable.invoke(manager) === allApps
         }
 
         // Backdrop: Nothing's scrim color at the back-layer alpha.
