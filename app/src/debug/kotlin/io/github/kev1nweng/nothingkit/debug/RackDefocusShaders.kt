@@ -5,19 +5,20 @@ package io.github.kev1nweng.nothingkit.debug
  * Dual Kawase's cost. AGSL, which is SkSL, so the same code can later run in RenderEngine.
  *
  * Two passes, like Kawase's downsample + blur:
- * 1. [DOWNSAMPLE] box-averages a `factor`×`factor` block in "HDR": sRGB is decoded
- *    (γ 2.2) and inverse-tonemapped (`x = y / (1 − boost·max(y))`), so a bright pixel keeps its
- *    energy instead of being averaged away. The result is tonemapped back for the 8-bit layer.
- *    The level is about as coarse as the spiral's tap spacing (≈ R·√(π/N)): a sparse gather over
- *    a finer level only hits a small highlight with a few taps and draws it as a dot pattern.
- *    That spacing is also how soft the disc's edge is.
- * 2. [BOKEH] gathers `count` taps on a golden-angle spiral that fills the disc evenly (one pass,
- *    not iterated: iterated small kernels converge to a Gaussian, which is what makes Kawase look
- *    milky). Each pixel rotates the spiral by interleaved gradient noise, turning the sparse
- *    sampling's aliasing into fine grain. Optional axial chromatic aberration gives each channel
- *    its own disc radius (3 evals per tap).
- * The gather runs at its own (finer) level over the prefiltered one upscaled bilinearly, and its
- * result is drawn upscaled over the original, cross-faded at small radii.
+ * 1. [DOWNSAMPLE] box-averages a `span`-px block per texel of a 1/`factor` level in "HDR": sRGB is
+ *    decoded (γ 2.2) and inverse-tonemapped (`x = y / (1 − boost·max(y))`), so a bright pixel keeps
+ *    its energy instead of being averaged away; the result is tonemapped back for the 8-bit layer.
+ * 2. [DISC] (the main mode) reads every texel of the disc at that level, 2×2 quads at a time:
+ *    the prefilter's `span` is 2×`factor`, so each of its texels already holds its quad's HDR
+ *    average and the gather reads texel centers only. A bilinear 2×2 tap would average the 8-bit
+ *    encoded values before expansion: darker, and striped where texture alternates per texel.
+ *    No sparse sampling, so no noise; one pass, so the kernel stays a flat disc (iterated small
+ *    kernels converge to a Gaussian, which is what makes Kawase look milky).
+ *    [BOKEH] is the first attempt, kept for comparison: a sparse golden-angle spiral, which has to
+ *    gather from a level as coarse as its tap spacing (≈ R·√(π/N)) and still aliases or, jittered,
+ *    turns grainy.
+ * Optional axial chromatic aberration gives each channel its own disc radius (3 reads per tap).
+ * The result is drawn upscaled over the original, cross-faded at small radii.
  */
 internal object RackDefocusShaders {
     private const val COMMON = """
@@ -31,11 +32,12 @@ internal object RackDefocusShaders {
     val DOWNSAMPLE = COMMON + """
         uniform shader image;
         uniform float factor;
+        uniform float span;
         uniform int taps;
         uniform float2 imageMax;
         half4 main(float2 xy) {
-            float2 base = xy * factor;
-            float step = factor / float(taps);
+            float2 base = xy * factor + 0.5 * (span - factor);
+            float step = span / float(taps);
             float center = (float(taps) - 1.0) * 0.5;
             float3 sum = float3(0.0);
             for (int j = 0; j < 16; j++) {
@@ -52,12 +54,13 @@ internal object RackDefocusShaders {
 
     val BOKEH = COMMON + """
         uniform shader child;
+        uniform float toInput;
         uniform float radius;
         uniform int count;
         uniform float jitter;
         uniform float ca;
         uniform float2 maxXY;
-        float3 tap(float2 p) { return expand(decode(child.eval(clamp(p, float2(0.5), maxXY)).rgb)); }
+        float3 tap(float2 p) { return expand(decode(child.eval(clamp(p * toInput, float2(0.5), maxXY)).rgb)); }
         half4 main(float2 xy) {
             float rot = jitter * 6.2831853 * fract(52.9829189 * fract(dot(xy, float2(0.06711056, 0.00583715))));
             float n = float(count);
@@ -79,4 +82,64 @@ internal object RackDefocusShaders {
             return half4(half3(encode(compress(sum / n))), 1.0);
         }
     """
+
+    /** Most disc taps [DISC] takes; the level gets coarser until the disc fits. */
+    const val MAX_DISC_TAPS = 160
+
+    /**
+     * Dense disc gather: every texel of the disc at the gather level, read as 2×2 quads from a
+     * prefilter whose texels already average their quad (in HDR), so each tap is one texel-center
+     * read with the quad's coverage weight (offsets and weights from [discTaps]). No sparse
+     * sampling, so no aliasing or noise; the edge is antialiased by texel coverage.
+     */
+    val DISC = COMMON + """
+        uniform shader child;
+        uniform int count;
+        uniform float4 taps[$MAX_DISC_TAPS];
+        uniform float ca;
+        uniform float2 maxXY;
+        float3 tap(float2 p) { return expand(decode(child.eval(clamp(p, float2(0.5), maxXY)).rgb)); }
+        half4 main(float2 xy) {
+            float3 sum = float3(0.0);
+            for (int i = 0; i < $MAX_DISC_TAPS; i++) {
+                if (i >= count) break;
+                float4 t = taps[i];
+                if (ca > 0.0) {
+                    sum.r += t.z * tap(xy + t.xy * (1.0 + ca)).r;
+                    sum.g += t.z * tap(xy + t.xy).g;
+                    sum.b += t.z * tap(xy + t.xy * (1.0 - ca)).b;
+                } else {
+                    sum += t.z * tap(xy + t.xy);
+                }
+            }
+            return half4(half3(encode(compress(sum))), 1.0);
+        }
+    """
+
+    /**
+     * Taps for [DISC] for a disc of [radius] gather-level texels, as (x, y, weight, 0), weights
+     * summing to 1: one per 2×2 quad (inside the disc all four texels weigh 1, so grouping is
+     * exact; at the edge the quad takes their summed coverage). Offsets are the quads' first
+     * texels, read at texel centers. The disc is centered at (0.5, 0.5) so the quads tile it; the
+     * caller shifts the result back by half a texel.
+     */
+    fun discTaps(radius: Float): FloatArray? {
+        val n = kotlin.math.ceil((radius + 1f) / 2f).toInt() + 1
+        val out = ArrayList<Float>()
+        var total = 0f
+        for (j in -n..n) for (i in -n..n) {
+            var sum = 0f
+            for (t in 0..3) {
+                val dx = 2 * i + (t and 1) - 0.5f
+                val dy = 2 * j + (t shr 1) - 0.5f
+                sum += (radius + 0.5f - kotlin.math.sqrt(dx * dx + dy * dy)).coerceIn(0f, 1f)
+            }
+            if (sum <= 0f) continue
+            out += listOf(2f * i, 2f * j, sum, 0f)
+            total += sum
+        }
+        if (out.size / 4 > MAX_DISC_TAPS) return null
+        for (k in 2 until out.size step 4) out[k] = out[k] / total
+        return out.toFloatArray()
+    }
 }

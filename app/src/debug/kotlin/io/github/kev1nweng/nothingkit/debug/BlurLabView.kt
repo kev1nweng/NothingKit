@@ -4,12 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.HardwareRenderer
+import android.graphics.PixelFormat
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.hardware.HardwareBuffer
+import android.media.Image
+import android.media.ImageReader
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.PI
@@ -18,14 +25,14 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sqrt
 
-enum class LabMode { DEFOCUS, GAUSSIAN, ORIGINAL }
+enum class LabMode { DISC, SPIRAL, GAUSSIAN, ORIGINAL }
 
 data class LabParams(
-    val mode: LabMode = LabMode.DEFOCUS,
+    val mode: LabMode = LabMode.DISC,
     /** Disc radius (Gaussian: blur radius) in full-resolution px; SystemUI/launcher use up to 90. */
     val radius: Float = 90f,
     val count: Int = 48,
-    val factor: Int = 4,
+    val factor: Int = 8,
     val boost: Float = 0.6f,
     val jitter: Boolean = false,
     val ca: Float = 0f,
@@ -51,9 +58,17 @@ class BlurLabView(context: Context) : View(context) {
     private var scaled: Bitmap? = null
     private val downShader = RuntimeShader(RackDefocusShaders.DOWNSAMPLE)
     private val bokehShader = RuntimeShader(RackDefocusShaders.BOKEH)
+    private val discShader = RuntimeShader(RackDefocusShaders.DISC)
+    private val discTapBuffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4)
     private val downPaint = Paint().apply { shader = downShader }
-    private val prefilterNode = RenderNode("rackPrefilter")
-    private val gatherNode = RenderNode("rackGather")
+    private val prefilterCache = HashMap<Int, BitmapShader>()
+    private var cacheBoost = Float.NaN
+    private val gatherPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var offscreen: Offscreen? = null
+
+    /** Smoothed wall time of the gather pass, submission to GPU completion (ms). */
+    var gatherMs = 0f
+        private set
     private val gaussNode = RenderNode("gauss")
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val rackStart = SystemClock.uptimeMillis()
@@ -71,6 +86,7 @@ class BlurLabView(context: Context) : View(context) {
         }
         Canvas(out).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG))
         scaled = out
+        prefilterCache.clear()
         downShader.setInputShader(
             "image",
             BitmapShader(out, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
@@ -89,7 +105,8 @@ class BlurLabView(context: Context) : View(context) {
         when (p.mode) {
             LabMode.ORIGINAL -> canvas.drawBitmap(img, 0f, 0f, null)
             LabMode.GAUSSIAN -> drawGaussian(canvas, img, radius)
-            LabMode.DEFOCUS -> drawDefocus(canvas, img, p, radius)
+            LabMode.SPIRAL -> drawDefocus(canvas, img, p, radius)
+            LabMode.DISC -> drawDisc(canvas, img, p, radius)
         }
         if (p.rack) postInvalidateOnAnimation()
     }
@@ -103,49 +120,136 @@ class BlurLabView(context: Context) : View(context) {
         canvas.drawRenderNode(gaussNode)
     }
 
-    private fun drawDefocus(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
-        val f = p.factor
-        // Small discs are below the low-res layers' resolution: cross-fade from the original.
+    /**
+     * The HDR-weighted box prefilter of [scaled] at 1/[level], each texel averaging a [span]-px box
+     * (the disc gather uses 2×level: its 2×2 quads, averaged here in HDR, since bilinear taps would
+     * average the 8-bit encoded values before expansion, darkening and striping the result).
+     * Rendered once on the GPU into a hardware bitmap; it depends only on the source, boost and
+     * level, so it is cached across radii (its per-frame cost is not in the times shown).
+     */
+    private fun prefiltered(level: Int, span: Int, boost: Float): BitmapShader {
+        if (boost != cacheBoost) {
+            prefilterCache.clear()
+            cacheBoost = boost
+        }
+        return prefilterCache.getOrPut(level * 1000 + span) {
+            val w = ceil(width / level.toFloat()).toInt()
+            val h = ceil(height / level.toFloat()).toInt()
+            downShader.setFloatUniform("boost", boost)
+            downShader.setFloatUniform("factor", level.toFloat())
+            downShader.setFloatUniform("span", span.toFloat())
+            downShader.setIntUniform("taps", (span / 2).coerceIn(4, 16))
+            downShader.setFloatUniform("imageMax", width - 0.5f, height - 0.5f)
+            val picture = Picture()
+            picture.beginRecording(w, h).drawRect(0f, 0f, w.toFloat(), h.toFloat(), downPaint)
+            picture.endRecording()
+            BitmapShader(Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                .apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+        }
+    }
+
+    /**
+     * Runs [shader] over an explicit 1/[f] buffer and draws it upscaled, cross-faded over the
+     * original. A RenderNode compositing layer is not guaranteed to rasterize at the node's size:
+     * the shader ran per screen pixel, at arbitrary sub-texel phases, which broke the bilinear 2×2
+     * taps into stripes and cost 64× the taps. The pass is timed synchronously (GPU included).
+     */
+    private fun drawGather(canvas: Canvas, img: Bitmap, shader: RuntimeShader, f: Int, radius: Float, shift: Float) {
         val fade = (radius / (f * 1.5f)).coerceIn(0f, 1f)
         if (fade < 1f) canvas.drawBitmap(img, 0f, 0f, null)
         if (fade <= 0f) return
-
-        // Prefilter level ≈ the spiral's tap spacing, a power of two (layers resize only at steps).
-        val spacing = radius * sqrt(PI.toFloat() / p.count)
-        val pf = max(f, Integer.highestOneBit(max(1, spacing.toInt()))).coerceAtMost(32)
-        val pw = ceil(width / pf.toFloat()).toInt()
-        val ph = ceil(height / pf.toFloat()).toInt()
         val gw = ceil(width / f.toFloat()).toInt()
         val gh = ceil(height / f.toFloat()).toInt()
+        val target = offscreen?.takeIf { it.w == gw && it.h == gh } ?: run {
+            offscreen?.destroy()
+            Offscreen(gw, gh).also { offscreen = it }
+        }
+        gatherPaint.shader = shader
+        val t0 = System.nanoTime()
+        val result = target.render { it.drawRect(0f, 0f, gw.toFloat(), gh.toFloat(), gatherPaint) }
+        gatherMs = gatherMs * 0.9f + (System.nanoTime() - t0) / 1e6f * 0.1f
+        bitmapPaint.alpha = (fade * 255).toInt()
+        canvas.save()
+        canvas.scale(f.toFloat(), f.toFloat())
+        canvas.translate(shift, shift)
+        canvas.drawBitmap(result, 0f, 0f, bitmapPaint)
+        canvas.restore()
+    }
 
-        downShader.setFloatUniform("boost", p.boost)
-        downShader.setFloatUniform("factor", pf.toFloat())
-        downShader.setIntUniform("taps", (pf / 2).coerceIn(4, 16))
-        downShader.setFloatUniform("imageMax", width - 0.5f, height - 0.5f)
+    private fun drawDefocus(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
+        val f = p.factor
+        // Prefilter level ≈ the spiral's tap spacing, a power of two.
+        val spacing = radius * sqrt(PI.toFloat() / p.count)
+        val pf = max(f, Integer.highestOneBit(max(1, spacing.toInt()))).coerceAtMost(32)
+        bokehShader.setInputShader("child", prefiltered(pf, pf, p.boost))
         bokehShader.setFloatUniform("boost", p.boost)
+        bokehShader.setFloatUniform("toInput", f / pf.toFloat())
         bokehShader.setFloatUniform("radius", radius / f)
         bokehShader.setIntUniform("count", p.count)
         bokehShader.setFloatUniform("jitter", if (p.jitter) 1f else 0f)
         bokehShader.setFloatUniform("ca", p.ca)
-        bokehShader.setFloatUniform("maxXY", gw - 0.5f, gh - 0.5f)
+        bokehShader.setFloatUniform("maxXY", ceil(width / pf.toFloat()) - 0.5f, ceil(height / pf.toFloat()) - 0.5f)
+        drawGather(canvas, img, bokehShader, f, radius, 0f)
+    }
 
-        prefilterNode.setPosition(0, 0, pw, ph)
-        prefilterNode.setUseCompositingLayer(true, null)
-        prefilterNode.beginRecording().drawRect(0f, 0f, pw.toFloat(), ph.toFloat(), downPaint)
-        prefilterNode.endRecording()
-
-        gatherNode.setPosition(0, 0, gw, gh)
-        gatherNode.beginRecording().apply {
-            scale(pf / f.toFloat(), pf / f.toFloat())
-            drawRenderNode(prefilterNode)
+    private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
+        // Coarsen the level until the disc fits the tap budget.
+        var f = p.factor
+        var taps = RackDefocusShaders.discTaps(radius / f)
+        while (taps == null) {
+            f *= 2
+            taps = RackDefocusShaders.discTaps(radius / f)
         }
-        gatherNode.endRecording()
-        gatherNode.setRenderEffect(RenderEffect.createRuntimeShaderEffect(bokehShader, "child"))
-        gatherNode.alpha = fade
-        canvas.save()
-        canvas.scale(f.toFloat(), f.toFloat())
-        canvas.drawRenderNode(gatherNode)
-        canvas.restore()
+        discTapBuffer.fill(0f)
+        taps.copyInto(discTapBuffer)
+        discShader.setInputShader("child", prefiltered(f, 2 * f, p.boost))
+        discShader.setFloatUniform("boost", p.boost)
+        discShader.setIntUniform("count", taps.size / 4)
+        discShader.setFloatUniform("taps", discTapBuffer)
+        discShader.setFloatUniform("ca", p.ca)
+        discShader.setFloatUniform("maxXY", ceil(width / f.toFloat()) - 0.5f, ceil(height / f.toFloat()) - 0.5f)
+        // The taps' disc is centered half a texel off.
+        drawGather(canvas, img, discShader, f, radius, -0.5f)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        offscreen?.destroy()
+        offscreen = null
+    }
+
+    /** A GPU render target of exactly [w]×[h], rendered synchronously, read back as a bitmap. */
+    private class Offscreen(val w: Int, val h: Int) {
+        private val reader = ImageReader.newInstance(
+            w, h, PixelFormat.RGBA_8888, 4,
+            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+        )
+        private val node = RenderNode("offscreen").apply { setPosition(0, 0, w, h) }
+        private val renderer = HardwareRenderer().apply {
+            setSurface(reader.surface)
+            setContentRoot(node)
+        }
+
+        /** Images still drawn by recent frames; closed two frames later. */
+        private val held = ArrayDeque<Image>()
+
+        fun render(draw: (Canvas) -> Unit): Bitmap {
+            val c = node.beginRecording()
+            draw(c)
+            node.endRecording()
+            renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            val image = reader.acquireNextImage()
+            held.addLast(image)
+            while (held.size > 2) held.removeFirst().close()
+            return Bitmap.wrapHardwareBuffer(image.hardwareBuffer!!, ColorSpace.get(ColorSpace.Named.SRGB))!!
+        }
+
+        fun destroy() {
+            held.forEach { it.close() }
+            held.clear()
+            renderer.destroy()
+            reader.close()
+        }
     }
 
     companion object {

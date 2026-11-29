@@ -116,7 +116,7 @@ class BlurLabActivity : ComponentActivity() {
                     var gpuText by remember { mutableStateOf("") }
                     LaunchedEffect(Unit) {
                         while (true) {
-                            gpuText = "GPU %.2f ms/帧".format(gpuMs.floatValue)
+                            gpuText = "帧 GPU %.1f · 取样 %.2f ms".format(gpuMs.floatValue, view?.gatherMs ?: 0f)
                             delay(250)
                         }
                     }
@@ -125,7 +125,7 @@ class BlurLabActivity : ComponentActivity() {
                             FilterChip(
                                 selected = params.mode == m,
                                 onClick = { params = params.copy(mode = m) },
-                                label = { Text(when (m) { LabMode.DEFOCUS -> "离焦"; LabMode.GAUSSIAN -> "高斯"; LabMode.ORIGINAL -> "原图" }) },
+                                label = { Text(when (m) { LabMode.DISC -> "圆盘"; LabMode.SPIRAL -> "螺旋"; LabMode.GAUSSIAN -> "高斯"; LabMode.ORIGINAL -> "原图" }) },
                             )
                         }
                         Text(gpuText, style = MaterialTheme.typography.labelMedium)
