@@ -195,17 +195,16 @@ fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
 
             Detail(selected, current, results, errors)
             Spacer(Modifier.height(20.dp))
-            AnimatedVisibility(finished, enter = fadeIn() + scaleIn(initialScale = 0.9f)) {
+            // All passed: it moves on by itself. With failures it stays, so they can be read.
+            AnimatedVisibility(finished && failed > 0, enter = fadeIn() + scaleIn(initialScale = 0.9f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = onDone) { Text("进入") }
-                    if (failed > 0) {
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "失败的目标会在对应进程启动时再分析一次",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "失败的目标会在对应进程启动时再分析一次",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             Spacer(Modifier.height(32.dp))
