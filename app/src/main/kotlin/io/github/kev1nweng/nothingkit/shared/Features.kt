@@ -221,6 +221,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val NOTIFICATION_CARD_BLUR = Feature(
+        key = "notification_card_blur",
+        category = Category.SHADE,
+        title = R.string.feature_notification_card_blur_title,
+        summary = R.string.feature_notification_card_blur_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val NOTIFICATION_POPUP_EXPO = Feature(
         key = "notification_popup_expo",
         category = Category.SHADE,
@@ -289,6 +297,7 @@ object Features {
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,
         SHADE_BLUR,
+        NOTIFICATION_CARD_BLUR,
         NOTIFICATION_POPUP_EXPO,
         DRAWER_BLUR,
         DRAWER_BACK,

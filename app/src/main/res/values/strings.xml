@@ -51,10 +51,12 @@
     <string name="feature_shade_blur_summary">Turns on AOSP\'s translucent notification shade and Quick Settings over the system window blur. Restart System UI to apply</string>
     <string name="feature_shade_qs_expo_title">easeOutExpo Quick Settings expand / collapse</string>
     <string name="feature_shade_qs_expo_summary">Switching between Quick Quick Settings and full Quick Settings in the shade settles over 500ms easeOutExpo after a release or tap</string>
+    <string name="feature_notification_card_blur_title">Blurred notification cards</string>
+    <string name="feature_notification_card_blur_summary">Heads-up banners and lockscreen notifications are translucent over a blur of what is behind them (AOSP\'s lockscreen notification blur). Needs the shade blur feature for the translucent card color</string>
     <string name="feature_notification_popup_expo_title">Smooth notification → pop-up window</string>
     <string name="feature_notification_popup_expo_summary">Dragging a notification down into a pop-up window resizes it straight to the window\'s size along one path, finishing with 500ms easeOutExpo after release, instead of shrinking, overshooting and shrinking again</string>
     <string name="feature_aosp_ui_sounds_title">\"Use AOSP sounds\" switch</string>
-    <string name="feature_aosp_ui_sounds_summary">Adds a switch under Settings → Sound &amp; vibration → System sounds &amp; vibration that swaps the lock, charging, low battery, dock and screenshot sounds for stock Android ones. Needs the ksu-aosp-sounds module, with \"Umount modules\" off for System UI</string>
+    <string name="feature_aosp_ui_sounds_summary">Adds a switch under Settings → Sound &amp; vibration → System sounds &amp; vibration that swaps the lock, charging, low battery, dock and screenshot sounds for stock Android ones, plus a row to choose which of them. Needs the ksu-aosp-sounds module, with \"Umount modules\" off for System UI</string>
     <string name="feature_haptic_no_throttle_title">No lost haptics on fast taps</string>
     <string name="feature_haptic_no_throttle_summary">Removes Nothing\'s 65ms throttle on key haptics, so every key press vibrates when typing or tapping fast instead of some being silently dropped. Restart the phone to apply</string>
     <string name="feature_sarasa_font_title">Sarasa Gothic system font</string>

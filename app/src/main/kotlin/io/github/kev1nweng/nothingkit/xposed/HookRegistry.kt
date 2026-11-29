@@ -27,6 +27,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenWakeAnimat
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeQsExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.NotificationPopUpExpoHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.NotificationCardBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 
@@ -55,6 +56,7 @@ object HookRegistry {
         AospQuickSettingsHook,
         ShadeQsExpoHook,
         NotificationPopUpExpoHook,
+        NotificationCardBlurHook,
         ShadeBlurHook,
         DrawerBlurHook,
         DrawerBackHook,
