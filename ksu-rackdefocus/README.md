@@ -24,18 +24,22 @@ Every site is found by content (stock shader text, the kScales floats, the clamp
 pattern inside the function named by the binary's MiniDebugInfo) and must match exactly once, or
 nothing is written. Blur Lab's "SF" mode runs the same `.sksl` files the same way.
 
-## Test (one boot only)
+## Install
 
 ```sh
 ./build.sh [stock surfaceflinger]   # → ../rackdefocus.zip, valid for that exact SF build
+adb push ../rackdefocus.zip /data/local/tmp/
 adb shell su -c 'ksud module install /data/local/tmp/rackdefocus.zip'
-adb shell su -c 'mkdir -p /data/adb/nk_rackdefocus && touch /data/adb/nk_rackdefocus/arm_once'
 adb reboot
 ```
 
-`post-fs-data.sh` mounts only when `arm_once` exists and deletes it first, and only over the
-SurfaceFlinger whose SHA-256 it was built from; the next boot is stock whatever happens. The log is
-`/data/adb/nk_rackdefocus/log`.
+`post-fs-data.sh` mounts every boot, only over the SurfaceFlinger whose SHA-256 it was built from
+(after an OTA it logs the mismatch and the boot is stock; rebuild). Before mounting it creates
+`/data/adb/nk_rackdefocus/pending`; `service.sh` removes it once boot has completed and the same SF
+process has been up for 60 s. A boot that finds `pending` still there (the last patched boot never
+got that far, or SF restarted) creates `disable` and stays stock. Turn it off with
+`touch /data/adb/nk_rackdefocus/disable`, back on with `rm` (next boot). The log is
+`/data/adb/nk_rackdefocus/log`. Rebooting within a minute of boot completing also disables it.
 
 Notes:
 - `/data` is nosuid, which blocks init's SELinux transition into the surfaceflinger domain

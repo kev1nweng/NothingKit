@@ -1,7 +1,9 @@
 #!/system/bin/sh
-# One-shot: mounts the patched SurfaceFlinger only when armed, and disarms first, so whatever
-# happens in this boot the next one is stock. Never mounts over a SurfaceFlinger other than the
-# exact build it was patched from.
+# Mounts the patched SurfaceFlinger every boot, guarded: `pending` is created before mounting and
+# removed by service.sh once the boot has completed with SF stable. If a boot finds it still there,
+# the last patched boot never got that far, so the module disables itself (`disable`) and this boot
+# is stock. Never mounts over a SurfaceFlinger other than the exact build it was patched from, so an
+# OTA just falls back to stock.
 MODDIR=${0%/*}
 STATE=/data/adb/nk_rackdefocus
 LOG=$STATE/log
@@ -9,9 +11,17 @@ TARGET=/system/bin/surfaceflinger
 mkdir -p $STATE
 log() { echo "$(date '+%F %T') $*" >> $LOG; }
 
-[ -f $STATE/arm_once ] || exit 0
-rm -f $STATE/arm_once
-sync
+if [ -f $STATE/disable ]; then
+    log "skip: disabled (rm $STATE/disable to re-enable)"
+    exit 0
+fi
+if [ -f $STATE/pending ]; then
+    rm -f $STATE/pending
+    touch $STATE/disable
+    sync
+    log "skip: last patched boot did not complete, disabled"
+    exit 0
+fi
 
 expected=$(cat $MODDIR/stock.sha256)
 actual=$(sha256sum $TARGET | cut -d' ' -f1)
@@ -24,16 +34,18 @@ if [ "$patched" != "$(cat $MODDIR/patched.sha256)" ]; then
     log "skip: patched binary is damaged"
     exit 0
 fi
+touch $STATE/pending
+sync
 chown root:shell $MODDIR/surfaceflinger
 chmod 755 $MODDIR/surfaceflinger
 chcon u:object_r:surfaceflinger_exec:s0 $MODDIR/surfaceflinger
 # /data is nosuid, which blocks init's SELinux transition into the surfaceflinger domain.
-log "ns $(readlink /proc/self/ns/mnt) init $(readlink /proc/1/ns/mnt)"
 # toybox mount: busybox's remount looks the target up in /proc/mounts, which fails this early.
 MOUNT=/system/bin/mount
 if $MOUNT --bind $MODDIR/surfaceflinger $TARGET 2>>$LOG && $MOUNT -o remount,bind,suid $TARGET 2>>$LOG; then
-    log "mounted for this boot"
+    log "mounted"
 else
     /system/bin/umount $TARGET 2>/dev/null
+    rm -f $STATE/pending
     log "mount failed, stock"
 fi
