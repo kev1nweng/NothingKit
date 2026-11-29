@@ -101,6 +101,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val UNLOCK_KEEP_WALLPAPER = Feature(
+        key = "unlock_keep_wallpaper",
+        category = Category.LOCKSCREEN,
+        title = R.string.feature_unlock_keep_wallpaper_title,
+        summary = R.string.feature_unlock_keep_wallpaper_summary,
+        targets = setOf(Packages.SYSTEM),
+    )
+
     val BOUNCER_MESSAGE_SIZE = Feature(
         key = "bouncer_message_size",
         category = Category.BOUNCER,
@@ -261,6 +269,7 @@ object Features {
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
         UNLOCK_ZOOM_ANIMATION,
+        UNLOCK_KEEP_WALLPAPER,
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,
         BOUNCER_EMERGENCY_ALIGN,

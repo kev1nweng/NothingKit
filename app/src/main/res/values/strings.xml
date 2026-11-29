@@ -21,6 +21,8 @@
     <string name="feature_lockscreen_widget_aod_crossfade_summary">Widgets crossfade between their normal and AOD styles over 500ms easeOutExpo when entering or leaving the always-on display, instead of switching instantly</string>
     <string name="feature_unlock_zoom_animation_title">Unlock zoom animation</string>
     <string name="feature_unlock_zoom_animation_summary">On unlock, the app or home screen zooms from 80% at the center to full screen over 500ms easeOutExpo, replacing the slide-up</string>
+    <string name="feature_unlock_keep_wallpaper_title">No black flash on unlock</string>
+    <string name="feature_unlock_keep_wallpaper_summary">Keeps the wallpaper behind the lockscreen while it goes away when the home screen is being relaunched (after a theme or system component update), instead of flashing black. Restart the phone to apply</string>
     <string name="feature_bouncer_message_size_title">Larger bouncer prompt</string>
     <string name="feature_bouncer_message_size_summary">Enlarges prompts such as \"Enter PIN\" from 14sp to 20sp</string>
     <string name="feature_bouncer_pin_pad_style_title">Better PIN pad</string>
