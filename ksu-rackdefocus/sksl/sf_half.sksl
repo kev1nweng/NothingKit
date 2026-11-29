@@ -1,0 +1,3 @@
+uniform shader child;
+half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}
+half4 main(float2 xy){half3 c=(e(xy)+e(xy+1.)+e(xy+float2(1.,0.))+e(xy+float2(0.,1.)))*.25;return half4(sqrt(c/(1.+.6*max(max(c.r,c.g),c.b))),1.);}

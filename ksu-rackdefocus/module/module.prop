@@ -1,0 +1,6 @@
+id=nothingkit_rackdefocus
+name=RackDefocus for SurfaceFlinger
+version=0.1
+versionCode=1
+author=kev1nweng
+description=Lens-defocus window blur (NothingKit Blur Lab). Test mode: mounts the patched SurfaceFlinger for ONE boot only, after `touch /data/adb/nk_rackdefocus/arm_once`.

@@ -45,3 +45,6 @@ keystore.properties
 
 # Downloaded by ksu-sarasa-font/build.sh
 ksu-sarasa-font/fonts/
+
+# Built by ksu-rackdefocus/build.sh (contains a patched copy of the phone's SurfaceFlinger)
+ksu-rackdefocus/out/

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""
+Patches a SurfaceFlinger binary so KawaseBlurDualFilterV2 draws RackDefocus (see README.md).
+
+Every patch site is found by content, never by a fixed offset, and must match exactly once;
+anything unexpected aborts without writing, so an OS update can only lead to "no patch".
+
+    patch.py <stock surfaceflinger> <output>
+"""
+import lzma
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SHADERS = [("quarter.sksl", "sf_quarter.sksl"), ("half.sksl", "sf_half.sksl"), ("upsample.sksl", "sf_gather.sksl")]
+
+
+def fail(msg):
+    sys.exit(f"patch.py: {msg}; nothing written")
+
+
+def unique(data, needle, what):
+    first = data.find(needle)
+    if first < 0:
+        fail(f"{what} not found")
+    if data.find(needle, first + 1) >= 0:
+        fail(f"{what} found more than once")
+    return first
+
+
+def sections(elf):
+    shoff, = struct.unpack_from("<Q", elf, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x3A)
+    raw = [struct.unpack_from("<IIQQQQIIQQ", elf, shoff + i * shentsize) for i in range(shnum)]
+    names = raw[shstrndx][4]
+    out = {}
+    for s in raw:
+        name = elf[names + s[0]:elf.index(b"\0", names + s[0])].decode()
+        out[name] = s
+    return out
+
+
+def symbol(elf, wanted):
+    """(address, size) of the function whose mangled name starts with [wanted], from .gnu_debugdata."""
+    secs = sections(elf)
+    if ".gnu_debugdata" not in secs:
+        fail("no .gnu_debugdata (MiniDebugInfo)")
+    s = secs[".gnu_debugdata"]
+    mini = lzma.decompress(elf[s[4]:s[4] + s[5]])
+    ms = sections(mini)
+    symtab, strtab = ms[".symtab"], ms[".strtab"]
+    hits = []
+    for off in range(symtab[4], symtab[4] + symtab[5], 24):
+        name_off, info, _, _, value, size = struct.unpack_from("<IBBHQQ", mini, off)
+        name = mini[strtab[4] + name_off:mini.index(b"\0", strtab[4] + name_off)]
+        if name.startswith(wanted) and info & 0xF == 2:  # STT_FUNC
+            hits.append((value, size))
+    if len(hits) != 1:
+        fail(f"{wanted.decode()}: {len(hits)} symbols")
+    return hits[0]
+
+
+def vaddr_to_offset(elf, vaddr):
+    phoff, = struct.unpack_from("<Q", elf, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", elf, 0x36)
+    for i in range(phnum):
+        p_type, _, off, va, _, filesz, _, _ = struct.unpack_from("<IIQQQQQQ", elf, phoff + i * phentsize)
+        if p_type == 1 and va <= vaddr < va + filesz:
+            return vaddr - va + off
+    fail(f"vaddr {vaddr:#x} not in a LOAD segment")
+
+
+def fmov_imm(insn):
+    """imm8 and Rd if [insn] is `fmov Sd, #imm`, else None."""
+    if insn & 0xFFE01FE0 == 0x1E201000:
+        return (insn >> 13) & 0xFF, insn & 0x1F
+    return None
+
+
+IMM_1_0, IMM_2_5, IMM_3_0 = 0x70, 0x04, 0x08
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    elf = bytearray(Path(sys.argv[1]).read_bytes())
+    if elf[:4] != b"\x7fELF" or elf[4] != 2 or struct.unpack_from("<H", elf, 0x12)[0] != 183:
+        fail("not an aarch64 ELF")
+
+    # 1. The three V2 shaders, replaced in place (padded with spaces to the same length).
+    for stock_name, new_name in SHADERS:
+        stock = (HERE / "stock" / stock_name).read_bytes()
+        new = (HERE / "sksl" / new_name).read_bytes()
+        at = unique(elf, b"\0" + stock + b"\0", f"stock {stock_name}") + 1
+        if len(new) > len(stock):
+            fail(f"{new_name} is {len(new)} bytes, longer than the stock {len(stock)}")
+        elf[at:at + len(stock)] = new + b" " * (len(stock) - len(new))
+
+    # 2. kScales {4, 8, 16, 32} → all 4: every intermediate surface stays at 1/4.
+    at = unique(elf, struct.pack("<4f", 4, 8, 16, 32), "kScales")
+    elf[at:at + 16] = struct.pack("<4f", 4, 4, 4, 4)
+
+    # 3. generateTemporaryImage: filterDepth = min(3, radius·kInputScale / 2.5) → min(1, …), so one
+    #    down and one up pass. Found as fmov #2.5 … fdiv … fmov #3.0 … fminnm inside the function.
+    va, size = symbol(bytes(elf), b"_ZNK7android12renderengine4skia22KawaseBlurDualFilterV222generateTemporaryImageE")
+    base = vaddr_to_offset(elf, va)
+    insns = [struct.unpack_from("<I", elf, base + 4 * i)[0] for i in range(size // 4)]
+    sites = []
+    for i, insn in enumerate(insns):
+        f = fmov_imm(insn)
+        if not f or f[0] != IMM_2_5:
+            continue
+        window = insns[i + 1:i + 8]
+        fdiv = any(w & 0xFFE0FC00 == 0x1E201800 for w in window)  # fdiv Sd, Sn, Sm
+        for k, w in enumerate(window):
+            g = fmov_imm(w)
+            if fdiv and g and g[0] == IMM_3_0:
+                after = insns[i + 1 + k + 1:i + 1 + k + 3]
+                if any(a & 0xFFE0FC00 == 0x1E207800 for a in after):  # fminnm Sd, Sn, Sm
+                    sites.append(i + 1 + k)
+    if len(sites) != 1:
+        fail(f"filter depth clamp: {len(sites)} candidates")
+    at = base + 4 * sites[0]
+    insn = insns[sites[0]]
+    struct.pack_into("<I", elf, at, (insn & ~(0xFF << 13)) | (IMM_1_0 << 13))
+
+    Path(sys.argv[2]).write_bytes(elf)
+    print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}")
+
+
+main()

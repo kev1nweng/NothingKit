@@ -1,0 +1,16 @@
+
+    uniform shader child;
+
+    const float2 STEP_0 = float2( 0.25, 0.25);
+    const float2 STEP_1 = float2( 0.25, -0.25);
+    const float2 STEP_2 = float2(-0.25, -0.25);
+    const float2 STEP_3 = float2(-0.25, 0.25);
+
+    half4 main(float2 xy) {
+        half3 c = child.eval(xy + STEP_0).rgb;
+        c += child.eval(xy + STEP_1).rgb;
+        c += child.eval(xy + STEP_2).rgb;
+        c += child.eval(xy + STEP_3).rgb;
+
+        return half4(c * 0.25, 1.0);
+    }

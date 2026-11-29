@@ -25,7 +25,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sqrt
 
-enum class LabMode { DISC, SPIRAL, GAUSSIAN, ORIGINAL }
+enum class LabMode { DISC, SF, SPIRAL, GAUSSIAN, ORIGINAL }
 
 data class LabParams(
     val mode: LabMode = LabMode.DISC,
@@ -115,6 +115,7 @@ class BlurLabView(context: Context) : View(context) {
             LabMode.GAUSSIAN -> drawGaussian(canvas, img, radius)
             LabMode.SPIRAL -> drawDefocus(canvas, img, p, radius)
             LabMode.DISC -> drawDisc(canvas, img, p, radius)
+            LabMode.SF -> drawSf(canvas, img, radius)
         }
         if (p.rack) postInvalidateOnAnimation()
     }
@@ -277,6 +278,63 @@ class BlurLabView(context: Context) : View(context) {
         // The taps' disc is centered half a texel to the bottom right: output texel u shows the
         // content around u + 0.5, so it is drawn half a texel further along.
         drawGather(canvas, img, shader, f, radius, 0.5f)
+    }
+
+    private fun sksl(name: String) = context.assets.open(name).use { String(it.readBytes()) }
+    private val sfQuarter by lazy { RuntimeShader(sksl("sf_quarter.sksl")) }
+    private val sfHalf by lazy { RuntimeShader(sksl("sf_half.sksl")) }
+    private val sfGather by lazy { RuntimeShader(sksl("sf_gather.sksl")) }
+
+    private fun linear(b: Bitmap, m: Matrix? = null) = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
+        if (m != null) setLocalMatrix(m)
+    }
+
+    private fun picture(w: Int, h: Int, draw: (Canvas) -> Unit): Bitmap {
+        val picture = Picture()
+        draw(picture.beginRecording(w, h))
+        picture.endRecording()
+        return Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE)
+    }
+
+    /**
+     * SurfaceFlinger's KawaseBlurDualFilterV2 as ksu-rackdefocus patches it: every surface at 1/4
+     * (kScales all 4), one pass (filter depth capped at 1), and the three shaders replaced by the
+     * sf_*.sksl assets. [radius] is the disc radius; SF's blur radius is radius × 102 / 48 (the
+     * shade's 102 draws a 48 px disc). Uniforms are computed exactly as SF does.
+     */
+    private fun drawSf(canvas: Canvas, img: Bitmap, radius: Float) {
+        val sfRadius = radius * 102f / 48f
+        val r = sfRadius * 0.57735f
+        val depth = kotlin.math.min(1f, r * 0.25f / 2.5f)
+        if (depth <= 0f) return canvas.drawBitmap(img, 0f, 0f, null)
+        val a = depth
+        val sumR = (0.5f * a * sqrt(2f)).let { it * it }
+        val step = sqrt(max(0f, (r * 0.25f) * (r * 0.25f) - sumR) / (a * a))
+        val w = width / 4
+        val h = height / 4
+        sfQuarter.setInputShader("child", linear(img, Matrix().apply { setScale(0.25f, 0.25f) }))
+        val s0 = picture(w, h) { it.drawPaint(Paint().apply { shader = sfQuarter }) }
+        sfHalf.setInputShader("child", linear(s0))
+        val s1 = picture(w, h) { it.drawPaint(Paint().apply { shader = sfHalf }) }
+        val out = picture(w, h) { c ->
+            c.drawBitmap(s0, 0f, 0f, null)
+            val paint = Paint()
+            if (step == 0f) {
+                paint.shader = linear(s1)
+                paint.alpha = (a * 255).toInt()
+            } else {
+                sfGather.setInputShader("child", linear(s1))
+                sfGather.setFloatUniform("in_blurOffset", step)
+                sfGather.setFloatUniform("in_crossFade", a)
+                sfGather.setFloatUniform("in_weightedCrossFade", a * 0.125f)
+                paint.shader = sfGather
+            }
+            if (a == 1f) paint.blendMode = android.graphics.BlendMode.SRC
+            c.drawPaint(paint)
+        }
+        // BlurFilter::drawBlurRegion: bilinear ×4.
+        canvas.drawBitmap(out, Matrix().apply { setScale(4f, 4f) }, Paint(Paint.FILTER_BITMAP_FLAG))
     }
 
     override fun onDetachedFromWindow() {

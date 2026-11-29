@@ -140,7 +140,7 @@ class BlurLabActivity : ComponentActivity() {
                             FilterChip(
                                 selected = params.mode == m,
                                 onClick = { params = params.copy(mode = m) },
-                                label = { Text(when (m) { LabMode.DISC -> "圆盘"; LabMode.SPIRAL -> "螺旋"; LabMode.GAUSSIAN -> "高斯"; LabMode.ORIGINAL -> "原图" }) },
+                                label = { Text(when (m) { LabMode.DISC -> "圆盘"; LabMode.SF -> "SF"; LabMode.SPIRAL -> "螺旋"; LabMode.GAUSSIAN -> "高斯"; LabMode.ORIGINAL -> "原图" }) },
                             )
                         }
                         Text(gpuText, style = MaterialTheme.typography.labelMedium)
