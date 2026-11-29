@@ -19,8 +19,9 @@ import java.io.File
  * `KeyguardViewMediator.setupLocked` loads the lock, unlock and trusted sounds from
  * Settings.Global into its SoundPool once, so this watches those keys and reloads them when the
  * switch repoints them. Nothing's screenshot sound comes from its own file
- * (`ScreenshotControllerEx.getScreenshotSound`); while AOSP sounds are selected it returns the
- * AOSP camera shutter, as stock Android plays. The other sounds (charging, low battery, dock)
+ * (`ScreenshotControllerEx.getScreenshotSound`); while AOSP sounds are on and the screenshot sound
+ * is among the chosen ones ([UiSounds.SELECTION]) it returns the AOSP camera shutter, as stock
+ * Android plays. The other sounds (charging, low battery, dock)
  * are read from Settings.Global each time they play and need nothing here.
  *
  * SystemUI is an app process, so KernelSU unmounts module files there by default; the user has to
@@ -84,6 +85,9 @@ object AospUiSoundsHook : Hook {
                 val context = chain.getArg(0) as? Context
                 val aosp = File(UiSounds.AOSP_SCREENSHOT)
                 if (context != null && Settings.Global.getInt(context.contentResolver, UiSounds.FLAG, 0) == 1 &&
+                    UiSounds.SCREENSHOT in UiSounds.parseSelection(
+                        Settings.Global.getString(context.contentResolver, UiSounds.SELECTION),
+                    ) &&
                     aosp.exists()
                 ) {
                     aosp
