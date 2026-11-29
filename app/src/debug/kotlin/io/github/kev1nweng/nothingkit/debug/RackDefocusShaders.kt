@@ -83,6 +83,34 @@ internal object RackDefocusShaders {
         }
     """
 
+    /**
+     * Upscales a gather level to the screen with a cubic B-spline in 4 bilinear taps (GPU Gems 2,
+     * ch. 20): smooth where bilinear shows the low-res grid. `scale` is the level factor, `shift`
+     * where the level's content sits, in its texels.
+     */
+    const val UPSAMPLE = """
+        uniform shader src;
+        uniform float scale;
+        uniform float shift;
+        half4 main(float2 xy) {
+            float2 t = xy / scale - shift - 0.5;
+            float2 i = floor(t);
+            float2 f = t - i;
+            float2 f2 = f * f;
+            float2 f3 = f2 * f;
+            float2 w0 = (-f3 + 3.0 * f2 - 3.0 * f + 1.0) / 6.0;
+            float2 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+            float2 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+            float2 w3 = f3 / 6.0;
+            float2 g0 = w0 + w1;
+            float2 g1 = w2 + w3;
+            float2 h0 = i - 0.5 + w1 / g0;
+            float2 h1 = i + 1.5 + w3 / g1;
+            return g0.y * (g0.x * src.eval(float2(h0.x, h0.y)) + g1.x * src.eval(float2(h1.x, h0.y)))
+                 + g1.y * (g0.x * src.eval(float2(h0.x, h1.y)) + g1.x * src.eval(float2(h1.x, h1.y)));
+        }
+    """
+
     /** Most disc taps [DISC] takes; the level gets coarser until the disc fits. */
     const val MAX_DISC_TAPS = 160
 

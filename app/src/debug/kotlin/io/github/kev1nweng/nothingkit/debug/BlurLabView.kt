@@ -65,6 +65,8 @@ class BlurLabView(context: Context) : View(context) {
     private var cacheBoost = Float.NaN
     private val gatherPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var offscreen: Offscreen? = null
+    private val upShader = RuntimeShader(RackDefocusShaders.UPSAMPLE)
+    private val upPaint = Paint().apply { shader = upShader }
 
     /** Smoothed wall time of the gather pass, submission to GPU completion (ms). */
     var gatherMs = 0f
@@ -168,12 +170,15 @@ class BlurLabView(context: Context) : View(context) {
         val t0 = System.nanoTime()
         val result = target.render { it.drawRect(0f, 0f, gw.toFloat(), gh.toFloat(), gatherPaint) }
         gatherMs = gatherMs * 0.9f + (System.nanoTime() - t0) / 1e6f * 0.1f
-        bitmapPaint.alpha = (fade * 255).toInt()
-        canvas.save()
-        canvas.scale(f.toFloat(), f.toFloat())
-        canvas.translate(shift, shift)
-        canvas.drawBitmap(result, 0f, 0f, bitmapPaint)
-        canvas.restore()
+        // B-spline bicubic upscale: bilinear from 1/8 shows the texel grid as blocks and diamonds.
+        upShader.setInputShader(
+            "src",
+            BitmapShader(result, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR },
+        )
+        upShader.setFloatUniform("scale", f.toFloat())
+        upShader.setFloatUniform("shift", shift)
+        upPaint.alpha = (fade * 255).toInt()
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), upPaint)
     }
 
     private fun drawDefocus(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
@@ -193,8 +198,10 @@ class BlurLabView(context: Context) : View(context) {
     }
 
     private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
-        // Coarsen the level until the disc fits the tap budget.
-        var f = p.factor
+        // The finest level that gives the disc ≥ MIN_DISC_TEXELS of radius (a coarser one draws it
+        // as a blocky polygon), but no finer than 1/4 (cost grows as R²/f⁴), coarsened until the
+        // disc fits the tap budget.
+        var f = Integer.highestOneBit(max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)
         var taps = RackDefocusShaders.discTaps(radius / f)
         while (taps == null) {
             f *= 2
@@ -255,5 +262,8 @@ class BlurLabView(context: Context) : View(context) {
 
     companion object {
         private const val RACK_PERIOD_MS = 1600L
+
+        /** Smallest disc radius, in gather-level texels, that still reads as round. */
+        private const val MIN_DISC_TEXELS = 8f
     }
 }
