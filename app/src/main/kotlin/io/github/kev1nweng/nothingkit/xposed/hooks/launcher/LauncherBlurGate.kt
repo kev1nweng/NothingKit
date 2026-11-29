@@ -14,13 +14,24 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *   launches and going home (Nothing's `LauncherContentAnimManager` (`y8.l`) depth spring,
  *   BACKGROUND_APP = 0.7; AOSP's own launch depth animation is gone, `mIsAppLaunchBlurEnabled`
  *   is never read) and in overview (0.7). Shortcut launches skip Nothing's spring, so the depth
- *   only jumps to 0.7 when the launcher is hidden. Outside the drawer, depth maps to blur over its whole range (0–[FULL_BLUR_DEPTH])
- *   instead of AOSP's 0–0.3, so the blur follows the transition instead of saturating in its first
- *   part; the workspace and hotseat icons are blurred too.
+ *   only jumps to 0.7 when the launcher is hidden.
+ *   Outside the drawer, a rising depth (launch, entering overview) maps to blur over its whole
+ *   range (0–[FULL_BLUR_DEPTH]) instead of AOSP's 0–0.3, so the blur follows the transition
+ *   instead of saturating in its first part. A falling depth (going home) clears the blur by
+ *   [CLEAR_BY_DEPTH], like AOSP's home reveal (`ScalingWorkspaceRevealAnim`, blur gone in the first
+ *   2/3 of 350ms): with Nothing's critically damped spring that is ≈160ms, so home is readable
+ *   long before the spring's tail settles. The workspace and hotseat icons are blurred too.
  */
 internal object LauncherBlurGate {
     /** Depth with full blur outside the drawer (BACKGROUND_APP and OVERVIEW are 0.7). */
     private const val FULL_BLUR_DEPTH = 0.7f
+
+    /** While depth falls, blur reaches 0 at this depth (half of [FULL_BLUR_DEPTH]). */
+    private const val CLEAR_BY_DEPTH = 0.35f
+
+    /** Last depth mapped outside the drawer and whether it was falling; main thread. */
+    private var lastDepth = 0f
+    private var falling = false
 
     @Volatile private var drawer = false
     @Volatile private var transitions = false
@@ -97,7 +108,12 @@ internal object LauncherBlurGate {
         val map = depthController.getDeclaredMethod("mapDepthToBlur", Float::class.javaPrimitiveType)
         ctx.deoptimize(map)
         ctx.module.hook(map).intercept { chain ->
-            if (applyingDrawer) chain.proceed() else ((chain.getArg(0) as Float) / FULL_BLUR_DEPTH).coerceIn(0f, 1f)
+            if (applyingDrawer) return@intercept chain.proceed()
+            val depth = chain.getArg(0) as Float
+            if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
+            lastDepth = depth
+            val from = if (falling) CLEAR_BY_DEPTH else 0f
+            ((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f)
         }
 
         // Icons: the base implementation serves every stable state but ALL_APPS (which keeps its own).
