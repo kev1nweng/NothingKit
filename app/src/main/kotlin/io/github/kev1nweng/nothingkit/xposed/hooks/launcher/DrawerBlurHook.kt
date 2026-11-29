@@ -35,7 +35,7 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *   opaque scrim-colored rect (`kc.i.q`, its `drawWithCache` body). That rect would hide the blur,
  *   so it is skipped; instead the drawer container (`ActivityAllAppsContainerView.dispatchDraw`,
  *   outside the list's stretch overscroll) erases the list from [MASK_GAP_DP] above the bar, with a
- *   [FADE_DP] fade above that which fades away as the list reaches its end; the pill is
+ *   [FADE_DP] fade above that which fades away as the list's last item reaches it; the pill is
  *   `NTAppsSearchContainerLayout.searchRelativeLayout`'s background, set in `updateSearchBg`.
  */
 object DrawerBlurHook : Hook {
@@ -135,9 +135,9 @@ object DrawerBlurHook : Hook {
         searchLayout.declaredMethods.forEach { runCatching { ctx.deoptimize(it) } }
 
         val recycler = ctx.findClass(recyclerView)
-        scrollRange = recycler.getMethod("computeVerticalScrollRange")
-        scrollOffset = recycler.getMethod("computeVerticalScrollOffset")
-        scrollExtent = recycler.getMethod("computeVerticalScrollExtent")
+        childPosition = recycler.getMethod("getChildAdapterPosition", View::class.java)
+        getAdapter = recycler.getMethod("getAdapter")
+        itemCount = getAdapter.returnType.getMethod("getItemCount")
         // The list's bottom edge: faded out [MASK_GAP_DP] above the search bar. Drawn by the drawer
         // container, so the list's stretch overscroll (which scales the list's own drawing) leaves
         // it in place; it fades away as the list reaches its end.
@@ -165,9 +165,12 @@ object DrawerBlurHook : Hook {
             val edge = barPos[1] - hostPos[1] - MASK_GAP_DP * density
             if (edge <= listPos[1] - hostPos[1] || edge >= listBottom) return@intercept chain.proceed()
             val fade = FADE_DP * density
-            val remaining = (scrollRange.invoke(list) as Int) - (scrollOffset.invoke(list) as Int) -
-                (scrollExtent.invoke(list) as Int)
-            val strength = (remaining / fade).coerceIn(0f, 1f)
+            // Fade strength from how far the last item still reaches past the edge (measured: the list
+            // runs on under the search bar, and RecyclerView's scroll range is only an estimate).
+            // Nothing's own bottom padding already ends the list just above the edge.
+            val strength = lastItemBottom(list)?.let { bottom ->
+                ((bottom + listPos[1] - hostPos[1] - edge) / fade).coerceIn(0f, 1f)
+            } ?: 1f
             val save = canvas.saveLayer(null, null)
             try {
                 chain.proceed()
@@ -190,9 +193,21 @@ object DrawerBlurHook : Hook {
 
     private val erasePaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
     private val recyclerView = "androidx.recyclerview.widget.RecyclerView"
-    private lateinit var scrollRange: java.lang.reflect.Method
-    private lateinit var scrollOffset: java.lang.reflect.Method
-    private lateinit var scrollExtent: java.lang.reflect.Method
+    private lateinit var childPosition: java.lang.reflect.Method
+    private lateinit var getAdapter: java.lang.reflect.Method
+    private lateinit var itemCount: java.lang.reflect.Method
+
+    /** Bottom of the list's last adapter item in list coordinates, or null when it isn't laid out. */
+    private fun lastItemBottom(list: View): Float? {
+        val group = list as android.view.ViewGroup
+        val adapter = getAdapter.invoke(list) ?: return null
+        val last = (itemCount.invoke(adapter) as Int) - 1
+        for (i in group.childCount - 1 downTo 0) {
+            val child = group.getChildAt(i)
+            if (childPosition.invoke(list, child) as Int == last) return child.bottom + child.translationY
+        }
+        return null
+    }
 
     private fun withAlpha(color: Int, alpha: Float): Int =
         (color and 0x00FFFFFF) or ((alpha * 255).toInt() shl 24)
