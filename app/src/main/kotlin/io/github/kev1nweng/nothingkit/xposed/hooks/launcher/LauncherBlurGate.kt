@@ -47,11 +47,27 @@ internal object LauncherBlurGate {
     /** A depth controller's launcher's current stable state. */
     @Volatile private var stableOf: ((Any) -> Any?)? = null
 
+    /** A depth controller's launcher's current, target and stable states. */
+    @Volatile private var statesOf: ((Any) -> List<Any?>)? = null
+
     /** Whether the depth being applied leaves overview; main thread, set around each apply. */
     private var applyingFromOverview = false
 
     /** Whether the depth being applied belongs to the drawer; main thread, set around each apply. */
     private var applyingDrawer = false
+
+    /** Whether the depth being applied belongs to arranging the home screen; main thread. */
+    private var applyingArrange = false
+
+    /**
+     * Home-screen arranging states: dragging an icon (spring-loaded, depth 0.15), edit mode (0.15),
+     * folders, and the swipe-up hint (0.05). AOSP doesn't blur them; with the transition mapping
+     * they got ≈20% blur on the wallpaper and the workspace icons around a lifted icon.
+     */
+    private val ARRANGE_STATES = listOf(
+        "SPRING_LOADED", "EDIT_MODE", "FOLDER_SPRING_LOADED", "FOLDER_STATE", "DESKTOP_DRAG_MODE",
+        "HINT_STATE", "HINT_STATE_TWO_BUTTON",
+    )
 
     /** Installs the gate for one user: the drawer ([forDrawer]) or app transitions. */
     fun install(ctx: HookContext, forDrawer: Boolean) {
@@ -86,6 +102,11 @@ internal object LauncherBlurGate {
         val getStable = stateManager.getMethod("getCurrentStableState")
         // Stable state too: closing from the drawer, state and target are already NORMAL.
         stableOf = { controller -> getStateManager.invoke(container.get(controller))?.let { getStable.invoke(it) } }
+        statesOf = { controller ->
+            getStateManager.invoke(container.get(controller))?.let {
+                listOf(getState.invoke(it), getTarget.invoke(it), getStable.invoke(it))
+            } ?: emptyList()
+        }
         drawerCheck = { controller ->
             val manager = getStateManager.invoke(container.get(controller))
             manager != null && (getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps ||
@@ -104,23 +125,31 @@ internal object LauncherBlurGate {
         val allApps = launcherState.getField("ALL_APPS").get(null)
         val overview = launcherState.getField("OVERVIEW").get(null)
 
+        val arrange = ARRANGE_STATES.mapNotNull { name ->
+            runCatching { launcherState.getField(name).get(null) }.getOrNull()
+        }.toSet()
+
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
         ctx.module.hook(apply).intercept { chain ->
             val outer = applyingDrawer
             val outerOverview = applyingFromOverview
+            val outerArrange = applyingArrange
             applyingDrawer = drawer && inDrawer(chain.thisObject)
             applyingFromOverview = stableOf?.invoke(chain.thisObject) === overview
+            applyingArrange = statesOf?.invoke(chain.thisObject)?.any { it in arrange } == true
             try {
                 chain.proceed()
             } finally {
                 applyingDrawer = outer
                 applyingFromOverview = outerOverview
+                applyingArrange = outerArrange
             }
         }
         val map = depthController.getDeclaredMethod("mapDepthToBlur", Float::class.javaPrimitiveType)
         ctx.deoptimize(map)
         ctx.module.hook(map).intercept { chain ->
             if (applyingDrawer) return@intercept chain.proceed()
+            if (applyingArrange) return@intercept 0f
             val depth = chain.getArg(0) as Float
             if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
             lastDepth = depth
@@ -132,7 +161,8 @@ internal object LauncherBlurGate {
         // Icons: the base implementation serves every stable state but ALL_APPS (which keeps its own).
         val launcher = ctx.findClass("com.android.launcher3.Launcher")
         ctx.module.hook(launcherState.getDeclaredMethod("shouldBlurWorkspace", launcher, launcherState)).intercept { chain ->
-            chain.getArg(1) !== allApps || chain.proceed() as Boolean
+            val state = chain.getArg(1)
+            if (state in arrange) false else state !== allApps || chain.proceed() as Boolean
         }
     }
 }
