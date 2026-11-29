@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -350,8 +352,9 @@ fun AnalysisRow(summary: Pair<Int, Int>, onClick: () -> Unit) {
     val (passed, total) = summary
     val scheme = MaterialTheme.colorScheme
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = scheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        // The dot sits in a square as tall as the row, so its gaps to the top, bottom and right match.
+        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, bottom = 14.dp)) {
                 Text("Hook 目标分析", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     if (passed == total) "$total 项全部定位 · 点按重新分析" else "$passed / $total 项定位成功 · 点按重新分析",
@@ -359,10 +362,12 @@ fun AnalysisRow(summary: Pair<Int, Int>, onClick: () -> Unit) {
                     color = scheme.onSurfaceVariant,
                 )
             }
-            Box(
-                Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
-                    .background(if (passed == total) doneColor() else scheme.error),
-            )
+            Box(Modifier.fillMaxHeight().aspectRatio(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
+                        .background(if (passed == total) doneColor() else scheme.error),
+                )
+            }
         }
     }
 }

@@ -32,13 +32,13 @@ object DexInit {
         return if (first) "首次运行，正在定位各个 hook 的目标" else "检测到系统或应用更新，重新定位 hook 目标"
     }
 
-    /** (passed, total) queries of the last analysis, counting packages not installed as passed. */
+    /** (passed, total) hook targets of the last analysis, counting packages not installed as passed. */
     fun summary(context: Context, prefs: SharedPreferences): Pair<Int, Int> {
-        val passed = DexQueries.all.count { q ->
-            val apk = info(context, q.packageName)?.sourceDir ?: return@count true
+        val passed = DexQueries.all.filter { q ->
+            val apk = info(context, q.packageName)?.sourceDir ?: return@filter true
             DexCache.read(prefs, q, apk) != null
-        }
-        return passed to DexQueries.all.size
+        }.sumOf { it.outputs.size }
+        return passed to DexQueries.all.sumOf { it.outputs.size }
     }
 
     /**
