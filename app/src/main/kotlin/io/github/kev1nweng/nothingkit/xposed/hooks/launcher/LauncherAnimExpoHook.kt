@@ -39,7 +39,8 @@ import kotlin.math.pow
  *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
  *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with an
  *   easeOutExpo whose initial speed matches the finger's, its duration clamped to [OPEN_MS] /
- *   [CLOSE_MS]. Atomic transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
+ *   [CLOSE_MS]. Atomic transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. Closing
+ *   (ALL_APPS → NORMAL) is a separate switch ([DrawerClose]), off by default. The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
  *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
  *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time. In both, the drawer
  *   fade, scrim and blur depth follow the whole progress and the hotseat fades over half of it,
@@ -107,14 +108,23 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
-        runCatching { hookDrawer(ctx) }.onFailure { ctx.logError("App drawer hook failed", it) }
+        runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
+    }
+
+    /**
+     * The drawer's close direction (ALL_APPS → NORMAL), a separate switch so the close can stay
+     * Nothing's own. Installs the same filters as the open direction, for closing gestures only.
+     */
+    object DrawerClose : Hook {
+        override val feature = Features.LAUNCHER_DRAWER_CLOSE_EXPO
+        override fun install(ctx: HookContext) = hookDrawer(ctx, open = false)
     }
 
     /** Max drawer progress per ms while dragging (a full open in 150ms): only extreme flicks. */
     private const val MAX_DRAG_SPEED = 1f / 150f
 
     /** Drawer release duration bounds (ms); within them it matches the finger's speed. */
-    private val OPEN_MS = 180L to 450L
+    private val OPEN_MS = 180L to 450L // also an open released back to home
     private val CLOSE_MS = 150L to 300L
     private const val ATOMIC_OPEN_MS = 400L
     private const val ATOMIC_CLOSE_MS = 300L
@@ -176,11 +186,15 @@ object LauncherAnimExpoHook : Hook {
     private const val ANIM_DEPTH = 13
     private const val ANIM_HOTSEAT_FADE = 16
 
-    private fun hookDrawer(ctx: HookContext) {
+    /**
+     * [open]: gestures and transitions from NORMAL to ALL_APPS (an open released back to home
+     * included); otherwise those from ALL_APPS to NORMAL.
+     */
+    private fun hookDrawer(ctx: HookContext, open: Boolean) {
         val state = ctx.findClass("com.android.launcher3.LauncherState")
         val normal = state.getField("NORMAL").get(null)
         val allApps = state.getField("ALL_APPS").get(null)
-        fun isDrawer(a: Any?, b: Any?) = (a === normal && b === allApps) || (a === allApps && b === normal)
+        fun isDrawer(a: Any?, b: Any?) = if (open) a === normal && b === allApps else a === allApps && b === normal
 
         val controller = ctx.findClass("com.android.launcher3.touch.AbstractStateChangeTouchController")
         val from = controller.getDeclaredField("mFromState").apply { isAccessible = true }
@@ -192,7 +206,7 @@ object LauncherAnimExpoHook : Hook {
 
         // Drag: follow the finger, but no faster than MAX_DRAG_SPEED; a fast flick is caught up on
         // the next frames instead of jumping the whole drawer in one.
-        val filters = WeakHashMap<Any, DragFilter>()
+        val filters = WeakHashMap<Any, DragFilter>() // per direction: each install has its own
         val update = controller.getDeclaredMethod("updateProgress", Float::class.javaPrimitiveType)
         ctx.module.hook(update).intercept { chain ->
             val self = chain.thisObject
@@ -240,9 +254,8 @@ object LauncherAnimExpoHook : Hook {
         val durationField = config.getField("duration")
         val interpolators = config.getDeclaredField("mInterpolators").apply { isAccessible = true }
         val swipe = ctx.findClass("com.android.launcher3.touch.AllAppsSwipeController")
-        swipe.declaredMethods.filter {
-            it.name == "applyNormalToAllAppsAnimConfig" || it.name == "applyAllAppsToNormalConfig"
-        }.forEach { method ->
+        val configMethod = if (open) "applyNormalToAllAppsAnimConfig" else "applyAllAppsToNormalConfig"
+        swipe.declaredMethods.filter { it.name == configMethod }.forEach { method ->
             ctx.module.hook(method).intercept { chain ->
                 val result = chain.proceed()
                 val cfg = chain.getArg(1)
@@ -253,7 +266,6 @@ object LauncherAnimExpoHook : Hook {
                 // start crosses them in a few frames and they pop. Spread them out, QS-style: the drawer,
                 // its scrim and the blur follow the whole progress, the hotseat/workspace leave in the
                 // first half (and come back in the second half on close).
-                val open = method.name == "applyNormalToAllAppsAnimConfig"
                 val linear = Interpolator { it }
                 slots[ANIM_DEPTH] = linear
                 slots[ANIM_ALL_APPS_FADE] = linear

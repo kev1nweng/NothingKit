@@ -45,6 +45,7 @@ object HookRegistry {
         BouncerSwipeFollowHook,
         NavHandleWidthHook,
         LauncherAnimExpoHook,
+        LauncherAnimExpoHook.DrawerClose,
         BackGestureAospStyleHook,
         AospQuickSettingsHook,
         ShadeQsExpoHook,
