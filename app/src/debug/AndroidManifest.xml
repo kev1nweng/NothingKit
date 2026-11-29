@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- POST_TEST_NOTIFICATION; grant with `pm grant io.github.kev1nweng.nothingkit android.permission.POST_NOTIFICATIONS`. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application>
         <!-- Debug builds only: toggle features from adb (usage in DebugPrefsReceiver.kt). DUMP is held by shell/root only. -->
         <receiver
@@ -9,6 +11,7 @@
             <intent-filter>
                 <action android:name="io.github.kev1nweng.nothingkit.SET_FEATURE" />
                 <action android:name="io.github.kev1nweng.nothingkit.CLEAR_DEX_CACHE" />
+                <action android:name="io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION" />
             </intent-filter>
         </receiver>
 

@@ -221,6 +221,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val NOTIFICATION_POPUP_EXPO = Feature(
+        key = "notification_popup_expo",
+        category = Category.SHADE,
+        title = R.string.feature_notification_popup_expo_title,
+        summary = R.string.feature_notification_popup_expo_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val AOSP_UI_SOUNDS = Feature(
         key = "aosp_ui_sounds",
         category = Category.SOUND,
@@ -281,6 +289,7 @@ object Features {
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,
         SHADE_BLUR,
+        NOTIFICATION_POPUP_EXPO,
         DRAWER_BLUR,
         DRAWER_BACK,
         APP_TRANSITION_BLUR,
