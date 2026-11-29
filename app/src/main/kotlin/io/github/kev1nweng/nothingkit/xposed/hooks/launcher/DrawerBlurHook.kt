@@ -86,6 +86,15 @@ object DrawerBlurHook : Hook {
             (chain.proceed() as Drawable?)?.mutate()?.apply { alpha = (CARD_ALPHA * 255).toInt() }
         }
 
+        // Opaque panels drawn from colors (Essential Search's answer card and result groups, the
+        // drawer list's panels): the cards' alpha. Optional: older builds may not have them.
+        runCatching {
+            val panels = ctx.dex(DexQueries.SEARCH_CARDS)
+            listOf("content", "item").forEach { name ->
+                ctx.module.hook(panels.method(name)).intercept { chain -> withAlpha(chain.proceed() as Int, CARD_ALPHA) }
+            }
+        }.onFailure { ctx.logError("Search card colors not found; Essential Search cards stay opaque", it) }
+
         // Search bar: drop the opaque mask strip, tint the pill.
         // `kc.i.q` on this build: DrawerSearchBar's onDrawBehind { drawRect(color, …) } lambda.
         val mask = ctx.dex(DexQueries.SEARCH_MASK).method("mask")

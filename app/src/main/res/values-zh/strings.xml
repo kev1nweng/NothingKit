@@ -82,6 +82,7 @@
     <string name="analysis_some">%1$d / %2$d 项定位成功 · 点按重新分析</string>
     <string name="query_blur_gate">壁纸模糊开关</string>
     <string name="query_drawer_cards">抽屉卡片背景</string>
+    <string name="query_search_cards">搜索卡片颜色</string>
     <string name="query_search_mask">搜索栏遮罩</string>
     <string name="query_zoom">桌面缩放弹簧</string>
     <string name="query_spring_holder">异步弹簧引擎</string>

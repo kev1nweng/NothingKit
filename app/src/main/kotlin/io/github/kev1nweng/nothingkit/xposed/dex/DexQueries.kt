@@ -54,6 +54,35 @@ object DexQueries {
         mapOf("cards" to cards.descriptor)
     }
 
+    /**
+     * Opaque panel colors (`ta.e`): `content` (`ta.e.b`, the drawer's / Essential Search's content
+     * background, `color_all_apps_content_background_color` or its icon-pack variant) and `item`
+     * (`ta.e.e`, search item groups, `all_search_item_color`). Both are `(Context) → int` methods
+     * using those color ids.
+     */
+    val SEARCH_CARDS = DexQuery("launcher.search_cards", Packages.NOTHING_LAUNCHER, R.string.query_search_cards, listOf("content", "item")) {
+        fun colorGetter(vararg names: String, what: String): String {
+            val ids = names.map { resourceId("com.android.launcher3.R", "color", it) }
+            val byNumber = bridge.findMethod {
+                matcher { paramTypes("android.content.Context"); returnType("int"); usingNumbers(*ids.toTypedArray()) }
+            }
+            val byField = bridge.findMethod {
+                matcher {
+                    paramTypes("android.content.Context"); returnType("int")
+                    names.forEach { addUsingField("Lcom/android/launcher3/R\$color;->$it:I", UsingType.Read) }
+                }
+            }
+            return (byNumber + byField).distinctBy { it.descriptor }.singleOrFail(what).descriptor
+        }
+        mapOf(
+            "content" to colorGetter(
+                "color_all_apps_content_background_color", "color_all_apps_content_background_color_in_icon_pack",
+                what = "content background color",
+            ),
+            "item" to colorGetter("all_search_item_color", "nt_all_apps_content_background_color", what = "search item color"),
+        )
+    }
+
     /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
     val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, R.string.query_search_mask, listOf("mask")) {
         val mask = bridge.findMethod {
@@ -188,7 +217,7 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, PREFERENCE_API)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, PREFERENCE_API)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

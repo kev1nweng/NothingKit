@@ -83,6 +83,7 @@
     <string name="analysis_some">%1$d / %2$d targets found · Tap to analyze again</string>
     <string name="query_blur_gate">Wallpaper blur gate</string>
     <string name="query_drawer_cards">Drawer card background</string>
+    <string name="query_search_cards">Search card colors</string>
     <string name="query_search_mask">Search bar mask</string>
     <string name="query_zoom">Home zoom springs</string>
     <string name="query_spring_holder">Async spring engine</string>
