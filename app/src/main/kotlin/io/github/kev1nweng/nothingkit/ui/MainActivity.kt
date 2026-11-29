@@ -5,9 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +47,15 @@ class MainActivity : ComponentActivity() {
                 val prefs = dexPrefs
                 AnimatedContent(
                     targetState = initReason != null && prefs != null,
-                    transitionSpec = { fadeIn(tween(400, delayMillis = 120)) togetherWith (fadeOut(tween(250)) + scaleOut(targetScale = 1.04f)) },
+                    // Material shared axis Z (forward): the init page grows past the viewer and fades, home
+                    // rises from 85% as it fades in, both on the emphasized easing.
+                    transitionSpec = {
+                        val emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                        (fadeIn(tween(250, delayMillis = 100, easing = LinearOutSlowInEasing)) +
+                            scaleIn(tween(500, easing = emphasized), initialScale = 0.85f)) togetherWith
+                            (fadeOut(tween(100, easing = FastOutLinearInEasing)) +
+                                scaleOut(tween(500, easing = emphasized), targetScale = 1.1f))
+                    },
                     label = "init",
                 ) { init ->
                     if (init && prefs != null) {
