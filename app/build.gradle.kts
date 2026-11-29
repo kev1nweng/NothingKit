@@ -44,10 +44,6 @@ android {
         buildConfig = true
     }
 
-    // The SkSL that ksu-rackdefocus patches into SurfaceFlinger and the stock shaders it replaces,
-    // for Blur Lab's "SF" mode and benchmark.
-    sourceSets.getByName("debug").assets.srcDirs("../ksu-rackdefocus/sksl", "../ksu-rackdefocus/stock")
-
     packaging {
         resources {
             // Keep META-INF/xposed/*, drop the usual noise.

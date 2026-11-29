@@ -14,16 +14,5 @@
                 <action android:name="io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION" />
             </intent-filter>
         </receiver>
-
-        <!-- Debug builds only: RackDefocus blur lab, with its own launcher entry. -->
-        <activity
-            android:name=".debug.BlurLabActivity"
-            android:exported="true"
-            android:label="Blur Lab">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
     </application>
 </manifest>
