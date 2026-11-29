@@ -127,6 +127,17 @@ object UnlockZoomHook : Hook {
         val getActivityType = windowConfigField.type.getMethod("getActivityType")
         val currentApp = Class.forName("android.app.ActivityThread").getMethod("currentApplication")
 
+        // The screen's corner radius: the surface's own (stock) radius only applies inside a crop,
+        // and an app's task leash has none, so it is cropped to its bounds and rounded like the screen.
+        val screenCorner by lazy {
+            runCatching {
+                val app = currentApp.invoke(null) as android.content.Context
+                val display = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+                    .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+                display.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+            }.getOrDefault(0f)
+        }
+
         /** Home targets: the launcher blurs itself, from the zoom's start (uptime). */
         fun isHome(a: Anim, surface: Any): Boolean = a.home ?: run {
             val home = runCatching {
@@ -290,8 +301,10 @@ object UnlockZoomHook : Hook {
                 val t = SurfaceControl.Transaction()
                 setMatrix.invoke(t, leash, matrix, tmp)
                 t.setAlpha(leash, alpha)
-                setCornerRadius.invoke(t, leash, cornerRadius.getFloat(self))
-                if (!isHome(a, surface!!)) applyBlur(t, leash, bounds, cornerRadius.getFloat(self), e)
+                val corner = maxOf(cornerRadius.getFloat(self), screenCorner)
+                t.setCrop(leash, android.graphics.Rect(0, 0, bounds.width().toInt(), bounds.height().toInt()))
+                setCornerRadius.invoke(t, leash, corner)
+                if (!isHome(a, surface!!)) applyBlur(t, leash, bounds, corner, e)
                 t.apply()
             } catch (e: Exception) {
                 surfaceReleased.setBoolean(self, true)
