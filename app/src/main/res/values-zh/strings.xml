@@ -20,6 +20,8 @@
     <string name="feature_lockscreen_widget_aod_crossfade_summary">进入或退出息屏显示时，小组件在正常样式和 AOD 样式之间以 500ms easeOutExpo 交叉渐变，而不是瞬间切换</string>
     <string name="feature_unlock_zoom_animation_title">解锁放大动画</string>
     <string name="feature_unlock_zoom_animation_summary">解锁时应用或桌面从屏幕中心 80% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果</string>
+    <string name="feature_unlock_depth_blur_title">解锁景深模糊</string>
+    <string name="feature_unlock_depth_blur_summary">解锁放大动画播放时，应用或桌面先是模糊的，随放大到全屏逐渐变清晰。需要开启解锁放大动画</string>
     <string name="feature_unlock_keep_wallpaper_title">解锁不闪黑</string>
     <string name="feature_unlock_keep_wallpaper_summary">桌面在解锁瞬间被重建时（主题或系统组件更新后），锁屏退场期间保留后面的壁纸，不再先闪一下黑屏。需要重启手机</string>
     <string name="feature_bouncer_message_size_title">放大密码界面提示文字</string>

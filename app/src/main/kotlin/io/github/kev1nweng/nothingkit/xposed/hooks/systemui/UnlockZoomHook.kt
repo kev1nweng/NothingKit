@@ -7,6 +7,7 @@ import android.view.SurfaceControl
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.UnlockDepthBlurLauncherHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import kotlin.math.min
@@ -25,6 +26,12 @@ import kotlin.math.pow
  * skip it). The stock alpha fade is kept. If a drag had already shown the surface (swipe to
  * unlock without a secure lock), it starts from where the drag left it instead. While it runs the
  * surface is reported as still animating, so the keyguard does not hand it back early.
+ *
+ * With [depthBlur] (its own feature, [UnlockDepthBlurHook]) the surface is also blurred by its
+ * zoom depth: an effect layer child of the leash, above its content and cropped to it, with a
+ * background blur from [MAX_BLUR_PX] down to 0 as the scale reaches 1, removed when the zoom ends.
+ * A background blur also blurs the wallpaper behind a home screen, so for a home target the
+ * launcher blurs its own views instead ([UnlockDepthBlurLauncherHook]), told the zoom's start time.
  */
 object UnlockZoomHook : Hook {
     override val feature = Features.UNLOCK_ZOOM_ANIMATION
@@ -32,14 +39,21 @@ object UnlockZoomHook : Hook {
     private const val APPLIER = "com.android.systemui.keyguard.ui.binder.KeyguardSurfaceBehindParamsApplier"
     private const val DURATION_MS = 500f
     private const val MAX_FRAME_MS = 20f
+    private const val ACTIVITY_TYPE_HOME = 2
     private const val START_SCALE = 0.8f
+    const val MAX_BLUR_PX = 120f
+    const val DEPTH_DURATION_MS = DURATION_MS
 
-    private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
+    /** Set by [UnlockDepthBlurHook]. */
+    @Volatile var depthBlur = false
+
+    fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
     private class Anim(val fromScale: Float, val fromTranslationY: Float) {
         var elapsed = 0f
         var lastFrameMs = 0L
         var progress = 0f
+        var home: Boolean? = null
     }
 
     // All on the applier's animation thread, except the releases.
@@ -49,6 +63,23 @@ object UnlockZoomHook : Hook {
     private var lastTranslationY = 0f
     private val matrix = Matrix()
     private val tmp = FloatArray(9)
+
+    /** The depth blur layer and the leash it belongs to; guarded by [blurLock]. */
+    private var blurLayer: SurfaceControl? = null
+    private val blurLock = Any()
+    private var blurFailed = false
+
+    // Hidden SurfaceControl.Transaction API.
+    private val txRemove by lazy { SurfaceControl.Transaction::class.java.getMethod("remove", SurfaceControl::class.java) }
+    private val txShow by lazy { SurfaceControl.Transaction::class.java.getMethod("show", SurfaceControl::class.java) }
+
+    private fun removeBlur() = synchronized(blurLock) {
+        val layer = blurLayer ?: return@synchronized
+        blurLayer = null
+        runCatching {
+            if (layer.isValid) SurfaceControl.Transaction().also { txRemove.invoke(it, layer) }.apply()
+        }
+    }
 
     override fun install(ctx: HookContext) {
         val applier = ctx.findClass(APPLIER)
@@ -87,6 +118,65 @@ object UnlockZoomHook : Hook {
         val tx = SurfaceControl.Transaction::class.java
         val setMatrix = tx.getMethod("setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java)
         val setCornerRadius = tx.getMethod("setCornerRadius", SurfaceControl::class.java, Float::class.javaPrimitiveType)
+        val setBlur = tx.getMethod("setBackgroundBlurRadius", SurfaceControl::class.java, Int::class.javaPrimitiveType)
+        val builder = SurfaceControl.Builder::class.java
+        val setEffectLayer = builder.getMethod("setEffectLayer")
+        val setCallsite = runCatching { builder.getMethod("setCallsite", String::class.java) }.getOrNull()
+
+        val windowConfigField = surfaceClass.getField("windowConfiguration")
+        val getActivityType = windowConfigField.type.getMethod("getActivityType")
+        val currentApp = Class.forName("android.app.ActivityThread").getMethod("currentApplication")
+
+        /** Home targets: the launcher blurs itself, from the zoom's start (uptime). */
+        fun isHome(a: Anim, surface: Any): Boolean = a.home ?: run {
+            val home = runCatching {
+                getActivityType.invoke(windowConfigField.get(surface)) == ACTIVITY_TYPE_HOME
+            }.getOrDefault(false)
+            a.home = home
+            if (home && depthBlur) runCatching {
+                val app = currentApp.invoke(null) as android.content.Context
+                app.sendBroadcast(
+                    android.content.Intent(UnlockDepthBlurLauncherHook.ACTION)
+                        .setPackage(io.github.kev1nweng.nothingkit.shared.Packages.NOTHING_LAUNCHER)
+                        .putExtra(UnlockDepthBlurLauncherHook.EXTRA_START,
+                            android.os.SystemClock.uptimeMillis() - a.elapsed.toLong()),
+                )
+            }.onFailure { ctx.logError("Unlock depth blur: launcher not told", it) }
+            home
+        }
+
+        fun createBlur(leash: SurfaceControl): SurfaceControl? = runCatching {
+            val b = SurfaceControl.Builder().setName("NothingKit unlock depth blur").setParent(leash)
+            setEffectLayer.invoke(b)
+            setCallsite?.invoke(b, "NothingKit.UnlockZoomHook")
+            b.build()
+        }.onFailure {
+            blurFailed = true
+            ctx.logError("Unlock depth blur layer failed", it)
+        }.getOrNull()
+
+        /** Adds the depth blur for zoom progress [e] (eased) to [t]. */
+        fun applyBlur(t: SurfaceControl.Transaction, leash: SurfaceControl, bounds: android.graphics.RectF, corner: Float, e: Float) {
+            if (!depthBlur || blurFailed) return
+            val radius = (MAX_BLUR_PX * (1f - e)).toInt()
+            synchronized(blurLock) blur@{
+                var layer = blurLayer
+                if (radius <= 0) {
+                    if (layer != null && layer.isValid) txRemove.invoke(t, layer)
+                    blurLayer = null
+                    return@blur
+                }
+                if (layer == null || !layer.isValid) {
+                    layer = createBlur(leash) ?: return@blur
+                    blurLayer = layer
+                }
+                t.setLayer(layer, Int.MAX_VALUE)
+                t.setCrop(layer, android.graphics.Rect(0, 0, bounds.width().toInt(), bounds.height().toInt()))
+                setCornerRadius.invoke(t, layer, corner)
+                setBlur.invoke(t, layer, radius)
+                txShow.invoke(t, layer)
+            }
+        }
 
         // The lambda and the small private helpers are called from synthetic lambdas and
         // listeners; keep them from being inlined there.
@@ -127,6 +217,7 @@ object UnlockZoomHook : Hook {
                         .onFailure { ctx.logError("Unlock zoom frame failed", it) }
                     if (a.progress >= 1f && !springRunning(self)) {
                         anim = null
+                        removeBlur()
                         updateIsAnimating.invoke(self)
                     } else {
                         choreographer.postFrameCallback(this)
@@ -143,6 +234,7 @@ object UnlockZoomHook : Hook {
             if (anim != null && target != 0f) {
                 // Retargeted away from fully shown (an unlock that was called off): hand back.
                 anim = null
+                removeBlur()
                 updateIsAnimating.invoke(self)
             } else if (anim == null && !wasRunning && springRunning(self) && target == 0f) {
                 val a = if (lastAlpha > 0.01f) Anim(lastScale, lastTranslationY) else Anim(START_SCALE, 0f)
@@ -162,6 +254,7 @@ object UnlockZoomHook : Hook {
         ctx.module.hook(applier.getDeclaredMethod("notifySurfaceReleased")).intercept { chain ->
             anim = null
             lastAlpha = 0f
+            removeBlur()
             chain.proceed()
         }
 
@@ -198,6 +291,7 @@ object UnlockZoomHook : Hook {
                 setMatrix.invoke(t, leash, matrix, tmp)
                 t.setAlpha(leash, alpha)
                 setCornerRadius.invoke(t, leash, cornerRadius.getFloat(self))
+                if (!isHome(a, surface!!)) applyBlur(t, leash, bounds, cornerRadius.getFloat(self), e)
                 t.apply()
             } catch (e: Exception) {
                 surfaceReleased.setBoolean(self, true)

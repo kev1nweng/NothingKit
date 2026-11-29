@@ -6,6 +6,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBackHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.UnlockDepthBlurLauncherHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.SarasaFontSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.HapticThrottleHook
@@ -31,6 +32,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.HeadsUpFlyHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.NotificationCardBlurHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockDepthBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 
@@ -47,6 +49,8 @@ object HookRegistry {
         LockscreenWakeAnimationHook,
         WidgetAodCrossfadeHook,
         UnlockZoomHook,
+        UnlockDepthBlurHook,
+        UnlockDepthBlurLauncherHook,
         UnlockKeepWallpaperHook,
         BouncerMessageSizeHook,
         BouncerPinPadStyleHook,
