@@ -61,6 +61,7 @@ class BlurLabView(context: Context) : View(context) {
     private val downShader = RuntimeShader(RackDefocusShaders.DOWNSAMPLE)
     private val bokehShader = RuntimeShader(RackDefocusShaders.BOKEH)
     private val discShader = RuntimeShader(RackDefocusShaders.DISC)
+    private val pyramidShader = RuntimeShader(RackDefocusShaders.PYRAMID)
     private val discTapBuffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4)
     private val downPaint = Paint().apply { shader = downShader }
     private val prefilterCache = HashMap<Int, BitmapShader>()
@@ -153,6 +154,41 @@ class BlurLabView(context: Context) : View(context) {
     }
 
     /**
+     * The disc's input at 1/[level]: [scaled] halved step by step in HDR ([RackDefocusShaders.PYRAMID]),
+     * then each texel averaged with its right/bottom neighbours (the gather's quads). Rendered on
+     * the GPU into hardware bitmaps; cached like [prefiltered].
+     */
+    private fun pyramid(level: Int, boost: Float): BitmapShader {
+        if (boost != cacheBoost) {
+            prefilterCache.clear()
+            cacheBoost = boost
+        }
+        return prefilterCache.getOrPut(-level) {
+            pyramidShader.setFloatUniform("boost", boost)
+            fun step(input: Bitmap, w: Int, h: Int, scale: Float, bias: Float): Bitmap {
+                pyramidShader.setInputShader("child", BitmapShader(input, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+                pyramidShader.setFloatUniform("scale", scale)
+                pyramidShader.setFloatUniform("bias", bias)
+                val picture = Picture()
+                picture.beginRecording(w, h).drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = pyramidShader })
+                picture.endRecording()
+                return Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE)
+            }
+            var input = scaled!!
+            var w = width
+            var h = height
+            var l = 1
+            while (l < level) {
+                w = (w + 1) / 2
+                h = (h + 1) / 2
+                input = step(input, w, h, 2f, -0.5f)
+                l *= 2
+            }
+            BitmapShader(step(input, w, h, 1f, 0f), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+    }
+
+    /**
      * Runs [shader] over an explicit 1/[f] buffer and draws it upscaled, cross-faded over the
      * original. A RenderNode compositing layer is not guaranteed to rasterize at the node's size:
      * the shader ran per screen pixel, at arbitrary sub-texel phases, which broke the bilinear 2×2
@@ -203,7 +239,7 @@ class BlurLabView(context: Context) : View(context) {
         val (f, taps) = RackDefocusShaders.discPlan(radius)
         discTapBuffer.fill(0f)
         taps.copyInto(discTapBuffer)
-        discShader.setInputShader("child", prefiltered(f, 2 * f, p.boost))
+        discShader.setInputShader("child", pyramid(f, p.boost))
         discShader.setFloatUniform("boost", p.boost)
         discShader.setIntUniform("count", taps.size / 4)
         discShader.setFloatUniform("taps", discTapBuffer)

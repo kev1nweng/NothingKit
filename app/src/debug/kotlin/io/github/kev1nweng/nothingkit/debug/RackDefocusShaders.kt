@@ -5,12 +5,15 @@ package io.github.kev1nweng.nothingkit.debug
  * Dual Kawase's cost. AGSL, which is SkSL, so the same code can later run in RenderEngine.
  *
  * Two passes, like Kawase's downsample + blur:
- * 1. [DOWNSAMPLE] box-averages a `span`-px block per texel of a 1/`factor` level in "HDR": sRGB is
- *    decoded (γ 2.2) and inverse-tonemapped (`x = y / (1 − boost·max(y))`), so a bright pixel keeps
- *    its energy instead of being averaged away; the result is tonemapped back for the 8-bit layer.
+ * 1. [PYRAMID] halves the image down to the 1/`f` level, averaging 2×2 texels in "HDR": sRGB
+ *    is decoded (γ 2 as x², cheaper than pow 2.2) and inverse-tonemapped
+ *    (`x = y / (1 − boost·max(y))`), so a bright pixel keeps its energy instead of being averaged
+ *    away; each level is tonemapped back for its 8-bit layer. A last step at that level averages
+ *    each texel with its right/bottom neighbours (the disc's quads). Every source pixel is read once
+ *    (a single 16×16-box pass read each 4 times and cost ≈2.2ms at 1/8 on Adreno 825).
  * 2. [DISC] (the main mode) reads every texel of the disc at that level, 2×2 quads at a time:
- *    the prefilter's `span` is 2×`factor`, so each of its texels already holds its quad's HDR
- *    average and the gather reads texel centers only. A bilinear 2×2 tap would average the 8-bit
+ *    each quad-average texel already holds its quad's HDR average, so the gather reads texel
+ *    centers only. A bilinear 2×2 tap would average the 8-bit
  *    encoded values before expansion: darker, and striped where texture alternates per texel.
  *    No sparse sampling, so no noise; one pass, so the kernel stays a flat disc (iterated small
  *    kernels converge to a Gaussian, which is what makes Kawase look milky).
@@ -23,8 +26,8 @@ package io.github.kev1nweng.nothingkit.debug
 internal object RackDefocusShaders {
     private const val COMMON = """
         uniform float boost;
-        float3 decode(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
-        float3 encode(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
+        float3 decode(float3 c) { return c * c; }
+        float3 encode(float3 c) { return sqrt(max(c, float3(0.0))); }
         float3 expand(float3 y) { return y / (1.0 - boost * max(max(y.r, y.g), y.b)); }
         float3 compress(float3 x) { return x / (1.0 + boost * max(max(x.r, x.g), x.b)); }
     """
@@ -49,6 +52,25 @@ internal object RackDefocusShaders {
                 }
             }
             return half4(half3(encode(compress(sum / float(taps * taps)))), 1.0);
+        }
+    """
+
+    /**
+     * One prefilter pyramid step: averages a 2×2 block of `child` texels in HDR (each read at its
+     * texel center, expanded, then averaged: a bilinear tap would average the encoded values).
+     * Halving: `scale` 2, `bias` −0.5. The disc's quad average at the last level: `scale` 1,
+     * `bias` 0 (texels u and u + 1). The full-resolution image (plain sRGB) and the stored levels
+     * (tonemapped, encoded) expand the same way.
+     */
+    val PYRAMID = COMMON + """
+        uniform shader child;
+        uniform float scale;
+        uniform float bias;
+        float3 tap(float2 p) { return expand(decode(child.eval(p).rgb)); }
+        half4 main(float2 xy) {
+            float2 b = xy * scale + bias;
+            float3 s = tap(b) + tap(b + float2(1.0, 0.0)) + tap(b + float2(0.0, 1.0)) + tap(b + float2(1.0, 1.0));
+            return half4(half3(encode(compress(s * 0.25))), 1.0);
         }
     """
 
@@ -116,8 +138,9 @@ internal object RackDefocusShaders {
 
     /**
      * Level (1/f) and taps for a disc of [radius] full-resolution px: the finest level that gives
-     * the disc ≥ [MIN_DISC_TEXELS] of radius (coarser draws it as a blocky polygon), no finer than
-     * 1/4 (cost grows as R²/f⁴), coarsened until the disc fits [MAX_DISC_TAPS].
+     * the disc ≥ [MIN_DISC_TEXELS] of radius (coarser draws it as a blocky polygon, and 5 at 1/8 for
+     * R = 40 had visibly soft edges even with the bicubic upscale), no finer than 1/4 (cost grows as R²/f⁴), coarsened until the disc
+     * fits [MAX_DISC_TAPS].
      */
     fun discPlan(radius: Float): Pair<Int, FloatArray> {
         var f = Integer.highestOneBit(kotlin.math.max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)

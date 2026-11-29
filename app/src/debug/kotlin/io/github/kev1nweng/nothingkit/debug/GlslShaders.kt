@@ -17,10 +17,23 @@ internal object GlslShaders {
         precision highp float;
         out vec4 fragColor;
         uniform float boost;
-        vec3 decode(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
-        vec3 encode(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
+        vec3 decode(vec3 c) { return c * c; }
+        vec3 encode(vec3 c) { return sqrt(max(c, vec3(0.0))); }
         vec3 expand(vec3 y) { return y / (1.0 - boost * max(max(y.r, y.g), y.b)); }
         vec3 compress(vec3 x) { return x / (1.0 + boost * max(max(x.r, x.g), x.b)); }
+    """
+
+    const val PYRAMID = HEAD + """
+        uniform sampler2D child;
+        uniform vec2 childSize;
+        uniform float scale;
+        uniform float bias;
+        vec3 tap(vec2 p) { return expand(decode(texture(child, p / childSize).rgb)); }
+        void main() {
+            vec2 b = gl_FragCoord.xy * scale + bias;
+            vec3 s = tap(b) + tap(b + vec2(1.0, 0.0)) + tap(b + vec2(0.0, 1.0)) + tap(b + vec2(1.0, 1.0));
+            fragColor = vec4(encode(compress(s * 0.25)), 1.0);
+        }
     """
 
     const val DOWNSAMPLE = HEAD + """

@@ -64,36 +64,53 @@ internal object BlurBench {
         val (f, taps) = RackDefocusShaders.discPlan(radius)
         val gw = ceil(w / f.toFloat()).toInt()
         val gh = ceil(h / f.toFloat()).toInt()
-        val pre = Target(gw, gh)
+        // Pyramid levels 1/2 … 1/f, then the quad average at 1/f.
+        val levels = mutableListOf<Target>()
+        run {
+            var lw = w
+            var lh = h
+            var l = 1
+            while (l < f) {
+                lw = (lw + 1) / 2
+                lh = (lh + 1) / 2
+                levels += Target(lw, lh)
+                l *= 2
+            }
+        }
+        val quad = Target(gw, gh)
         val gather = Target(gw, gh)
         val out = Target(w, h)
-        val down = Program(GlslShaders.DOWNSAMPLE)
+        val pyramid = Program(GlslShaders.PYRAMID)
         val disc = Program(GlslShaders.DISC)
         val up = Program(GlslShaders.UPSAMPLE)
         val buffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4).also { taps.copyInto(it) }
         try {
             val passes = measure { t, i ->
-                t.pass("预滤波") {
-                    down.draw(pre, "image" to sources[i % SOURCES]) {
-                        u1("boost", boost); u1("factor", f.toFloat()); u1("span", 2f * f)
-                        ui("taps", f.coerceIn(4, 16)); u2("imageMax", w - 0.5f, h - 0.5f)
+                var input = sources[i % SOURCES]
+                levels.forEachIndexed { k, target ->
+                    t.pass("下${k + 1}") {
+                        pyramid.draw(target, "child" to input) { u1("boost", boost); u1("scale", 2f); u1("bias", -0.5f) }
                     }
+                    input = target
+                }
+                t.pass("块平均") {
+                    pyramid.draw(quad, "child" to input) { u1("boost", boost); u1("scale", 1f); u1("bias", 0f) }
                 }
                 t.pass("取样") {
-                    disc.draw(gather, "child" to pre) {
-                        u1("boost", boost); ui("count", taps.size / 4); u1("ca", 0f)
+                    disc.draw(gather, "child" to quad) {
+                        u1("boost", boost); ui("count", taps.size / 4)
                         GLES30.glUniform4fv(loc("taps"), RackDefocusShaders.MAX_DISC_TAPS, buffer, 0)
                         u2("maxXY", gw - 0.5f, gh - 0.5f)
                     }
                 }
-                t.pass("双三次放大") {
+                t.pass("放大") {
                     up.draw(out, "src" to gather) { u1("scale", f.toFloat()); u1("shift", 0.5f) }
                 }
             }
             return format(passes, "1/$f，${taps.size / 4} 次取样")
         } finally {
-            listOf(pre, gather, out).forEach { it.release() }
-            listOf(down, disc, up).forEach { it.release() }
+            (levels + listOf(quad, gather, out)).forEach { it.release() }
+            listOf(pyramid, disc, up).forEach { it.release() }
         }
     }
 
