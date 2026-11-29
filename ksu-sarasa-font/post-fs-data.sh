@@ -38,8 +38,8 @@ fi
 
 # Zygote preloads font_fallback.xml and fixes Typeface.DEFAULT / SANS_SERIF from it before any app
 # forks; the map system_server later hands apps can't replace them. So the zygote itself must read
-# a copy where Sarasa replaces sans-serif, roboto* and the families Nothing's UI names directly
-# (geist-*-fixed, aliased as inter-*-fixed; their pinned weight is kept).
+# a copy whose sans-serif family is Sarasa. Families named directly (geist-*-fixed, roboto, …) stay
+# as they are: Nothing's UI is laid out for them.
 ORIGIN=/system/etc/font_fallback.xml
 OUT="$MODDIR/font_fallback.xml"
 umount "$ORIGIN" 2>/dev/null
@@ -52,25 +52,17 @@ function weight(stem) {
     if (stem ~ /Bold/) return 700
     return 400
 }
-function emit(only,    n, i, f, stem, w, it) {
+function emit(    n, i, f, stem, w, it) {
     n = split(fonts, list, " ")
     for (i = 1; i <= n; i++) {
         f = list[i]; if (f == "") continue
         stem = f; sub(/.*\//, "", stem); sub(/\.ttf$/, "", stem)
         w = weight(stem); it = (stem ~ /Italic$/)
-        if (only && (it || w != only)) continue
         printf "    <font weight=\"%d\" style=\"%s\">../..%s</font>\n", w, it ? "italic" : "normal", f
     }
 }
 skip { if ($0 ~ /<\/family>/) { print "  </family>"; skip = 0 }; next }
-match($0, /<family name="[^"]+"/) {
-    name = substr($0, RSTART + 14, RLENGTH - 15)
-    only = -1
-    if (name == "sans-serif" || name == "roboto" || name == "roboto-flex") only = 0
-    else if (name == "geist-light-fixed") only = 300
-    else if (name == "geist-regular-fixed" || name == "sans-serif-regular-fixed") only = 400
-    if (only >= 0 && $0 !~ /\/>/) { print; emit(only); skip = 1; next }
-}
+/<family name="sans-serif">/ { print; emit(); skip = 1; next }
 { print }
 ' "$ORIGIN" > "$OUT.tmp" && grep -q 'name="sans-serif">' "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT" || exit 0
 chmod 0644 "$OUT"

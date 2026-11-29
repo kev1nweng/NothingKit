@@ -8,7 +8,7 @@ Apps load system fonts by file path, and KernelSU unmounts module mounts in non-
 `post-fs-data.sh` copies the fonts to `/data/fonts/nothingkit/` (owned by root, labelled
 `font_data_file` like updatable system fonts) before zygote starts. When Sarasa is chosen
 (`persist.sys.nk_font=sarasa`) it also bind-mounts a rewritten copy of
-`/system/etc/font_fallback.xml` (Sarasa for `sans-serif`, `roboto*`, `geist-*-fixed`) so the
+`/system/etc/font_fallback.xml` (Sarasa for `sans-serif` only) so the
 zygote preloads it.
 NothingKit then adds a "Sarasa Gothic" card to 设置 → 显示 → 默认字体; choose it and reboot.
 Uninstalling removes the copied fonts and the choice.
