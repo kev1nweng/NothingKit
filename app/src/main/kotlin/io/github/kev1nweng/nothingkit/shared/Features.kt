@@ -154,6 +154,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val DRAWER_BACK = Feature(
+        key = "drawer_back",
+        category = Category.NAVIGATION,
+        title = "应用抽屉返回手势",
+        summary = "关闭抽屉的预测性返回（拖动时不再跟手缩小），松手后抽屉以 easeOutExpo 快速收起，而不是 Nothing 先慢后快的加速曲线",
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val APP_TRANSITION_BLUR = Feature(
         key = "app_transition_blur",
         category = Category.NAVIGATION,
@@ -254,6 +262,7 @@ object Features {
         SHADE_QS_EXPO,
         SHADE_BLUR,
         DRAWER_BLUR,
+        DRAWER_BACK,
         APP_TRANSITION_BLUR,
         AOSP_UI_SOUNDS,
         SARASA_FONT,
