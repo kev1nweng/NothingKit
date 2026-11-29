@@ -43,6 +43,11 @@ object AospQuickSettingsHook : Hook {
     /** Extra room below the status bar / header in the collapsed shade (already inset 16dp). */
     private const val QQS_TOP_PADDING_DP = 12f
     private const val GRID_TOP_PADDING_DP = 8f
+
+    /** The split shade covers the top ~11dp of its QS column (under the header). */
+    private const val SPLIT_GRID_TOP_PADDING_DP = 16f
+    /** Extra start inset of the split shade's QS column, matching the notifications' end inset. */
+    private const val SPLIT_START_INSET_DP = 30f
     private const val BRIGHTNESS_VERTICAL_PADDING_DP = 4f
     // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
     private const val NT_GRID_COLUMNS = 4
@@ -124,6 +129,7 @@ object AospQuickSettingsHook : Hook {
         val wrapContentWidth = sizeKt.getMethod("wrapContentWidth", modifierClass, horizontal, Boolean::class.javaPrimitiveType)
         val alignmentCompanion = ctx.findClass("androidx.compose.ui.Alignment").getField("Companion").get(null)
         val alignEnd = alignmentCompanion.javaClass.getMethod("getEnd").invoke(alignmentCompanion)
+        val alignCenter = alignmentCompanion.javaClass.getMethod("getCenterHorizontally").invoke(alignmentCompanion)
         val graphicsLayer = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
             .getMethod("graphicsLayer", modifierClass, function1)
         val setAlpha = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setAlpha", float)
@@ -181,6 +187,7 @@ object AospQuickSettingsHook : Hook {
         val scenes = ctx.findClass("com.android.systemui.scene.shared.model.Scenes")
         val shadeScene = scenes.getField("Shade").get(null)
         val quickSettingsScene = scenes.getField("QuickSettings").get(null)
+        val lockscreenScene = runCatching { scenes.getField("Lockscreen").get(null) }.getOrNull()
         val getProgress = transitionClass.getMethod("getProgress")
         fun qsAlpha(): Float {
             val scope = sceneScope ?: return 1f
@@ -355,6 +362,99 @@ object AospQuickSettingsHook : Hook {
             null
         }
 
+        // The split shade (landscape) draws the tiles itself in QuickSettingsContentKt with
+        // TileGrid(contentScope, viewModel, modifier, listening, z, composer, changed, default),
+        // i.e. the infinite grid inside its scrolling column: page it there too.
+        if (paging != null) {
+            val getGridLayout = gridViewModel.getMethod("getGridLayout")
+            val getTiles = gridViewModel.getMethod("getTileViewModels")
+            ctx.module.hook(tileGrid).intercept { chain ->
+                val vm = chain.getArg(1) ?: return@intercept chain.proceed()
+                val listening = chain.getArg(3) ?: return@intercept chain.proceed()
+                val paged = runCatching { paging.layoutFor(getGridLayout.invoke(vm)) }.getOrNull()
+                    ?: return@intercept chain.proceed()
+                val modifier = padding4.invoke(
+                    null, chain.getArg(2) ?: modifierCompanion, SPLIT_START_INSET_DP, SPLIT_GRID_TOP_PADDING_DP, 0f, 0f,
+                )
+                // Its pager dots go into the split shade's page indicator row (below).
+                paging.inSplit.set(true)
+                try {
+                    paging.tileGrid.invoke(paged, chain.getArg(0), getTiles.invoke(vm), modifier, listening, false, chain.getArg(5), 0)
+                } finally {
+                    paging.inSplit.set(false)
+                }
+                null
+            }
+
+            // Below the QS column the split shade keeps a 48dp row for Nothing's own page
+            // indicator (`PagedSplitShadeStateHintSlot`), which only knows Nothing's grid and is
+            // empty with AOSP's: draw the paginated grid's dots there.
+            // PagedSplitShadeStateHintSlot(gridLayout, modifier, content, composer, changed, default)
+            val hintSlot = ctx.findClassOrNull("com.nothing.systemui.qs.workspace.StateHintSlotKt")
+                ?.declaredMethods?.singleOrNull { it.name == "PagedSplitShadeStateHintSlot" && it.parameterCount == 6 }
+            if (hintSlot == null) {
+                ctx.logError("PagedSplitShadeStateHintSlot not found; split shade QS has no pager dots")
+            } else {
+                ctx.module.hook(hintSlot).intercept { chain ->
+                    val pager = paging.splitPager ?: return@intercept chain.proceed()
+                    val modifier = wrapContentWidth.invoke(null, chain.getArg(1) ?: modifierCompanion, alignCenter, false)
+                    paging.drawDots(pager, modifier, chain.getArg(3)!!)
+                    null
+                }
+            }
+        }
+
+        // The split shade (landscape) sizes its brightness slider and media carousel to Nothing's
+        // grid (`width(CELL_SIZE × nt_qs_grid_count_x)`), narrower than AOSP's tiles; give them the
+        // tiles' width and insets instead.
+        val splitSideModifier = padding4.invoke(
+            null, fillMaxWidth.invoke(null, modifierCompanion, 1f),
+            SIDE_PADDING_DP + SPLIT_START_INSET_DP, 0f, SIDE_PADDING_DP, 0f,
+        )
+        fun splitShade(): Boolean =
+            HostResources.resources()?.configuration?.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // BrightnessSliderContainer(viewModel, modifier, colors, dimensions, composer, changed, default)
+        val brightnessContainer = ctx.findClassOrNull("com.android.systemui.brightness.ui.compose.BrightnessSliderKt")
+            ?.declaredMethods?.singleOrNull { it.name == "BrightnessSliderContainer" && it.parameterCount == 7 }
+        if (brightnessContainer == null) {
+            ctx.logError("BrightnessSliderContainer not found; split shade brightness keeps its width")
+        } else {
+            val brightnessModifier = padding.invoke(null, splitSideModifier, 0f, BRIGHTNESS_VERTICAL_PADDING_DP)
+            ctx.module.hook(brightnessContainer).intercept { chain ->
+                if (chain.getArg(1) == null || !splitShade()) return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[1] = brightnessModifier
+                chain.proceed(args)
+            }
+        }
+
+        // The split shade's footer (running apps + buttons) sits in a centered Box as wide as
+        // Nothing's grid plus qs_footer_horizontal_padding on both sides; lay it over the tiles
+        // instead. The QS column is half the screen.
+        // FooterActionsWithAnimatedVisibility(contentScope, viewModel, …, modifier, composer, changed, default)
+        val footerActions = ctx.findClassOrNull("com.android.systemui.qs.footer.ui.compose.FooterActionsKt")
+            ?.declaredMethods?.singleOrNull { it.name == "FooterActionsWithAnimatedVisibility" && it.parameterCount == 8 }
+        val requiredWidth = sizeKt.getMethod("requiredWidth-3ABfNKs", modifierClass, float)
+        val offset = ctx.findClass("androidx.compose.foundation.layout.OffsetKt").getMethod("offset-VpY3zN4", modifierClass, float, float)
+        if (footerActions == null) {
+            ctx.logError("FooterActionsWithAnimatedVisibility not found; split shade footer keeps its width")
+        } else {
+            ctx.module.hook(footerActions).intercept { chain ->
+                val res = HostResources.resources()
+                val modifier = chain.getArg(4)
+                if (res == null || modifier == null || !splitShade()) return@intercept chain.proceed()
+                @Suppress("DiscouragedApi")
+                val padId = res.getIdentifier("qs_footer_horizontal_padding", "dimen", Packages.SYSTEM_UI)
+                val pad = if (padId != 0) res.getDimension(padId) / res.displayMetrics.density else 0f
+                val tiles = res.configuration.screenWidthDp / 2f - SPLIT_START_INSET_DP - 2 * SIDE_PADDING_DP
+                val args = chain.args.toTypedArray()
+                args[4] = requiredWidth.invoke(
+                    null, offset.invoke(null, modifier, SPLIT_START_INSET_DP / 2, 0f), tiles + 2 * pad,
+                )
+                chain.proceed(args)
+            }
+        }
+
         // The edit button sits in the footer, between the running-apps text and the settings
         // button: the user switcher's slot, which is empty unless several users exist.
         val footerKt = ctx.findClassOrNull("com.android.systemui.qs.footer.ui.compose.FooterActionsKt")
@@ -422,11 +522,13 @@ object AospQuickSettingsHook : Hook {
             ctx.logError("Media carousel element not found; media keeps Nothing's width")
         } else {
             ctx.module.hook(element).intercept { chain ->
-                if (chain.getArg(0) != mediaKey || chain.getArg(1) == modifierCompanion ||
-                    getContentKey.invoke(chain.thisObject) !in mediaScenes
-                ) {
-                    return@intercept chain.proceed()
+                if (chain.getArg(0) != mediaKey || chain.getArg(1) == modifierCompanion) return@intercept chain.proceed()
+                if (getContentKey.invoke(chain.thisObject) != lockscreenScene && splitShade()) {
+                    val args = chain.args.toTypedArray()
+                    args[1] = splitSideModifier
+                    return@intercept chain.proceed(args)
                 }
+                if (getContentKey.invoke(chain.thisObject) !in mediaScenes) return@intercept chain.proceed()
                 val args = chain.args.toTypedArray()
                 // The shade's column is already inset like the tiles; QS's media box spans the screen.
                 args[1] = if (getContentKey.invoke(chain.thisObject) == shadeScene) shadeMediaModifier else mediaModifier
@@ -691,6 +793,15 @@ object AospQuickSettingsHook : Hook {
         private val build: (Any) -> Any?,
     ) {
         @Volatile var dotsAlpha: () -> Float = { 1f }
+
+        /** Set while the split shade composes the grid; its footer then leaves the dots out. */
+        val inSplit = ThreadLocal<Boolean>()
+
+        /** The split shade grid's pager state, for the dots drawn in its indicator row. */
+        @Volatile var splitPager: Any? = null
+
+        /** Draws pager dots for [pager]: `(pager, modifier, composer)`. */
+        lateinit var drawDots: (Any, Any, Any) -> Unit
         private val layouts = WeakHashMap<Any, Any?>()
         fun layoutFor(grid: Any?): Any? = grid?.let { synchronized(layouts) { layouts.getOrPut(it) { build(it) } } }
     }
@@ -806,17 +917,27 @@ object AospQuickSettingsHook : Hook {
         }
         val fadingDotsModifier = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
             .getMethod("graphicsLayer", modifierClass, function1).invoke(null, dotsModifier, dotsLayer)
-        ctx.module.hook(footer).intercept { chain ->
+        fun drawDots(pager: Any, modifier: Any, composer: Any) {
             val active = iconColor()
             // Same color at ~30% alpha: Compose packs sRGB colors as ARGB in the high 32 bits.
             val inactive = (active and 0x00FFFFFF_00000000L) or (0x4DL shl 56)
             // PagerDots(pagerState, activeColor, nonActiveColor, modifier, dotSize, spaceSize, …, composer, changed, default)
-            dots.invoke(null, chain.getArg(1), active, inactive, fadingDotsModifier, 0f, 0f, false, false, chain.getArg(5), 0, 0xF0)
+            dots.invoke(null, pager, active, inactive, modifier, 0f, 0f, false, false, composer, 0, 0xF0)
+        }
+        ctx.module.hook(footer).intercept { chain ->
+            val pager = chain.getArg(1)
+            if (paging.inSplit.get() == true) {
+                paging.splitPager = pager
+                return@intercept null
+            }
+            if (pager != null && pager === paging.splitPager) return@intercept null
+            drawDots(pager!!, fadingDotsModifier, chain.getArg(5)!!)
             null
         }
 
         val tileGrid = layoutClass.declaredMethods.single { it.name == "TileGrid" && it.parameterCount == 7 }
         paging = Paging(tileGrid, ::build)
+        paging.drawDots = ::drawDots
         return paging
     }
 
