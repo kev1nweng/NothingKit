@@ -170,6 +170,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val SHADE_BLUR = Feature(
+        key = "shade_blur",
+        category = Category.SHADE,
+        title = "毛玻璃通知栏",
+        summary = "启用 AOSP 原生的半透明通知栏和快捷设置，背景用系统的窗口模糊。需要重启 SystemUI",
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val SHADE_QS_EXPO = Feature(
         key = "shade_qs_expo",
         category = Category.SHADE,
@@ -228,6 +236,7 @@ object Features {
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,
+        SHADE_BLUR,
         AOSP_UI_SOUNDS,
         SARASA_FONT,
         DEBUG_PROBE,

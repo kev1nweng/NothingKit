@@ -19,6 +19,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenIndication
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenMediaStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenShortcutSpacingHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenWakeAnimationHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeQsExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
@@ -46,6 +47,7 @@ object HookRegistry {
         BackGestureAospStyleHook,
         AospQuickSettingsHook,
         ShadeQsExpoHook,
+        ShadeBlurHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         SarasaFontSettingsHook,
