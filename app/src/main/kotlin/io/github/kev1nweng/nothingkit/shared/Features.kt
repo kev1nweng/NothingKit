@@ -190,8 +190,8 @@ object Features {
         key = "sarasa_font",
         category = Category.FONT,
         title = "“更纱黑体”系统字体",
-        summary = "在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic SC 选项，选中并重启后作为系统默认字体。需要安装 ksu-sarasa-font 模块，并在作用域里勾选“系统框架”",
-        targets = setOf(Packages.SETTINGS, Packages.SYSTEM),
+        summary = "在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic SC 选项，选中并重启后作为系统默认字体。需要安装 ksu-sarasa-font 模块",
+        targets = setOf(Packages.SETTINGS),
     )
 
     val DEBUG_PROBE = Feature(

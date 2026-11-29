@@ -33,7 +33,7 @@
 
 **声音**
 - “使用 AOSP 音效”开关：在系统设置“声音与振动 → 系统提示音和振动”顶部加一个开关，把锁屏 / 解锁、充电、低电量、底座和截屏提示音换成原生 Android 音效（按键音由 system_server 加载，不在其中）。需要作用域勾选“设置”和 SystemUI，安装 [`ksu-aosp-sounds`](ksu-aosp-sounds/) 模块，并在 KernelSU 里为 SystemUI 关闭“卸载模块”
-- “更纱黑体”系统字体：在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic 选项（Sarasa Gothic SC，带 hinting），选中并重启后作为系统默认字体；Nothing 自己的 Roboto / Geist 两项照常。需要安装 `ksu-sarasa-font` 模块，并在作用域里勾选“系统框架”
+- “更纱黑体”系统字体：在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic 选项（Sarasa Gothic SC，带 hinting），选中并重启后作为系统默认字体；Nothing 自己的 Roboto / Geist 两项照常。需要安装 `ksu-sarasa-font` 模块
 
 **调试**
 - 注入探针：SystemUI 启动时写日志，确认模块已注入

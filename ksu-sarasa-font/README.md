@@ -5,14 +5,17 @@ Font files for NothingKit's "“更纱黑体”系统字体" feature:
 (SIL Open Font License 1.1).
 
 Apps load system fonts by file path, and KernelSU unmounts module mounts in non-root apps, so
-this module mounts nothing. `post-fs-data.sh` copies the fonts to `/data/fonts/nothingkit/`
-(owned by root, labelled `font_data_file` like updatable system fonts) before zygote starts.
+`post-fs-data.sh` copies the fonts to `/data/fonts/nothingkit/` (owned by root, labelled
+`font_data_file` like updatable system fonts) before zygote starts. When Sarasa is chosen
+(`persist.sys.nk_font=sarasa`) it also bind-mounts a rewritten copy of
+`/system/etc/font_fallback.xml` (Sarasa for `sans-serif`, `roboto*`, `geist-*-fixed`) so the
+zygote preloads it.
 NothingKit then adds a "Sarasa Gothic" card to 设置 → 显示 → 默认字体; choose it and reboot.
 Uninstalling removes the copied fonts and the choice.
 
 ## Requirements
 
-- NothingKit with "“更纱黑体”系统字体" on, scoped to 系统设置 and 系统框架 (system).
+- NothingKit with "“更纱黑体”系统字体" on, scoped to 系统设置.
 
 ## Build
 

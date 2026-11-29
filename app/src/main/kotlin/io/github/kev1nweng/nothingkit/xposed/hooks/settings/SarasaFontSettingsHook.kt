@@ -27,9 +27,9 @@ import java.util.WeakHashMap
  * Adds a "Sarasa Gothic" card to Nothing's default-font dialog (显示 → 默认字体,
  * `DisplayDefaultFontDialogFragment`), next to Roboto (font id 1) and Nothing / Geist (id 2).
  *
- * Choosing it applies font id 1 like the Roboto card and sets [SarasaFont.PROP], which
- * [io.github.kev1nweng.nothingkit.xposed.hooks.system.SarasaFontSystemHook] reads at boot; so
- * moving to or from Sarasa within id 1 needs a reboot, which the dialog says.
+ * Choosing it applies font id 1 like the Roboto card and sets [SarasaFont.PROP], which the
+ * ksu-sarasa-font module reads at boot to give the zygote a Sarasa `font_fallback.xml`; so moving
+ * to or from Sarasa within id 1 needs a reboot, which the dialog says.
  */
 object SarasaFontSettingsHook : Hook {
     override val feature = Features.SARASA_FONT
