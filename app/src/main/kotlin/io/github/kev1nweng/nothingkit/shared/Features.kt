@@ -218,6 +218,14 @@ object Features {
         targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
     )
 
+    val HAPTIC_NO_THROTTLE = Feature(
+        key = "haptic_no_throttle",
+        category = Category.SOUND,
+        title = "快速连按不丢震动",
+        summary = "去掉 Nothing 系统对按键震动的 65ms 节流，快速打字或连点时每次按键都会震动，而不是被系统悄悄丢掉一部分。需要重启手机",
+        targets = setOf(Packages.SYSTEM),
+    )
+
     val SARASA_FONT = Feature(
         key = "sarasa_font",
         category = Category.FONT,
@@ -265,6 +273,7 @@ object Features {
         DRAWER_BACK,
         APP_TRANSITION_BLUR,
         AOSP_UI_SOUNDS,
+        HAPTIC_NO_THROTTLE,
         SARASA_FONT,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
