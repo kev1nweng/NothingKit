@@ -34,12 +34,16 @@ import kotlin.math.pow
  *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
  *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
  *   cards mid-animation.
- * - App drawer open/close. A released swipe animates the controller's play fraction with
- *   `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based duration);
- *   the per-property "manual" interpolators map that fraction, so only its duration and curve are
- *   replaced. Atomic transitions (home button, back, tapping) get their interpolators from
+ * - App drawer open/close. While dragging, `updateProgress` is rate-limited ([MAX_DRAG_SPEED]) so a
+ *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
+ *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
+ *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with an
+ *   easeOutExpo whose initial speed matches the finger's, its duration clamped to [OPEN_MS] /
+ *   [CLOSE_MS]. Atomic transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
  *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
- *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time.
+ *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time. In both, the drawer
+ *   fade, scrim and blur depth follow the whole progress and the hotseat fades over half of it,
+ *   instead of Nothing's narrow slices, which pop on fast swipes.
  */
 object LauncherAnimExpoHook : Hook {
     override val feature = Features.LAUNCHER_ANIM_EXPO
@@ -106,6 +110,72 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookDrawer(ctx) }.onFailure { ctx.logError("App drawer hook failed", it) }
     }
 
+    /** Max drawer progress per ms while dragging (a full open in 150ms): only extreme flicks. */
+    private const val MAX_DRAG_SPEED = 1f / 150f
+
+    /** Drawer release duration bounds (ms); within them it matches the finger's speed. */
+    private val OPEN_MS = 180L to 450L
+    private val CLOSE_MS = 150L to 300L
+    private const val ATOMIC_OPEN_MS = 400L
+    private const val ATOMIC_CLOSE_MS = 300L
+
+    /**
+     * Rate-limits a drag's play fraction. [offer] returns true when the target is close enough to
+     * apply directly; otherwise frames step toward it at [MAX_DRAG_SPEED]. Main thread only.
+     */
+    private class DragFilter(val apply: (Any, Float) -> Unit) : android.view.Choreographer.FrameCallback {
+        private var anim: Any? = null
+        private var shown = 0f
+        private var target = 0f
+        private var lastFrame = 0L
+        private var posted = false
+
+        fun offer(anim: Any, fraction: Float, target: Float): Boolean {
+            if (anim !== this.anim) {
+                this.anim = anim
+                shown = fraction
+            }
+            this.target = target
+            if (!posted && abs(target - shown) <= MAX_DRAG_SPEED * 16f) {
+                shown = target
+                return true
+            }
+            if (!posted) {
+                posted = true
+                lastFrame = System.nanoTime()
+                android.view.Choreographer.getInstance().postFrameCallback(this)
+            }
+            return false
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            posted = false
+            val anim = anim ?: return
+            val dt = ((frameTimeNanos - lastFrame) / 1_000_000f).coerceIn(1f, 32f)
+            lastFrame = frameTimeNanos
+            val step = MAX_DRAG_SPEED * dt
+            shown += (target - shown).coerceIn(-step, step)
+            apply(anim, shown)
+            if (shown != target) {
+                posted = true
+                android.view.Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+
+        fun stop() {
+            if (posted) android.view.Choreographer.getInstance().removeFrameCallback(this)
+            posted = false
+            anim = null
+        }
+    }
+
+    // StateAnimationConfig animation ids.
+    private const val ANIM_WORKSPACE_FADE = 3
+    private const val ANIM_ALL_APPS_FADE = 10
+    private const val ANIM_SCRIM_FADE = 11
+    private const val ANIM_DEPTH = 13
+    private const val ANIM_HOTSEAT_FADE = 16
+
     private fun hookDrawer(ctx: HookContext) {
         val state = ctx.findClass("com.android.launcher3.LauncherState")
         val normal = state.getField("NORMAL").get(null)
@@ -115,12 +185,50 @@ object LauncherAnimExpoHook : Hook {
         val controller = ctx.findClass("com.android.launcher3.touch.AbstractStateChangeTouchController")
         val from = controller.getDeclaredField("mFromState").apply { isAccessible = true }
         val to = controller.getDeclaredField("mToState").apply { isAccessible = true }
+        val current = controller.getDeclaredField("mCurrentAnimation").apply { isAccessible = true }
+        val playback = ctx.findClass("com.android.launcher3.anim.AnimatorPlaybackController")
+        val setFraction = playback.getMethod("setPlayFraction", Float::class.javaPrimitiveType)
+        val getFraction = playback.getMethod("getProgressFraction")
+
+        // Drag: follow the finger, but no faster than MAX_DRAG_SPEED; a fast flick is caught up on
+        // the next frames instead of jumping the whole drawer in one.
+        val filters = WeakHashMap<Any, DragFilter>()
+        val update = controller.getDeclaredMethod("updateProgress", Float::class.javaPrimitiveType)
+        ctx.module.hook(update).intercept { chain ->
+            val self = chain.thisObject
+            if (!isDrawer(from.get(self), to.get(self))) return@intercept chain.proceed()
+            val anim = current.get(self) ?: return@intercept chain.proceed()
+            val filter = filters.getOrPut(self) { DragFilter { a, v -> setFraction.invoke(a, v) } }
+            val target = chain.getArg(0) as Float
+            if (filter.offer(anim, getFraction.invoke(anim) as Float, target)) chain.proceed() else null
+        }
+        ctx.module.hook(controller.getDeclaredMethod("onDragEnd", Float::class.javaPrimitiveType)).intercept { chain ->
+            filters.remove(chain.thisObject)?.stop()
+            chain.proceed()
+        }
+
+        // Release: from where the drawer is shown (Nothing adds a frame of finger velocity), an
+        // easeOutExpo whose start matches the finger's speed; the duration is clamped, which filters
+        // extreme flicks and slow drops.
+        val multiplier = controller.getDeclaredField("mProgressMultiplier").apply { isAccessible = true }
         val complete = controller.declaredMethods.single { it.name == "updateSwipeCompleteAnimation" }
         ctx.module.hook(complete).intercept { chain ->
+            val self = chain.thisObject
             val result = chain.proceed()
-            if (isDrawer(from.get(chain.thisObject), to.get(chain.thisObject))) {
-                (chain.getArg(0) as android.animation.ValueAnimator).apply {
-                    duration = DURATION_MS
+            if (isDrawer(from.get(self), to.get(self))) {
+                val target = chain.getArg(2)
+                val end = if (target === to.get(self)) 1f else 0f
+                val start = current.get(self)?.let { getFraction.invoke(it) as Float }
+                val animator = chain.getArg(0) as android.animation.ValueAnimator
+                val from = start ?: (animator.animatedValue as? Float) ?: 0f
+                // progress per ms
+                val speed = abs((chain.getArg(3) as Float) * multiplier.getFloat(self))
+                val (min, max) = if (target === allApps) OPEN_MS else CLOSE_MS
+                // easeOutExpo starts at 10·ln2 ≈ 6.93× its average speed.
+                val matched = if (speed > 0f) 10f * ln(2f) * abs(end - from) / speed else Float.MAX_VALUE
+                animator.apply {
+                    setFloatValues(from, end)
+                    duration = matched.coerceIn(min.toFloat(), max.toFloat()).toLong()
                     interpolator = EaseOutExpo
                 }
             }
@@ -138,8 +246,23 @@ object LauncherAnimExpoHook : Hook {
             ctx.module.hook(method).intercept { chain ->
                 val result = chain.proceed()
                 val cfg = chain.getArg(1)
+                @Suppress("UNCHECKED_CAST")
+                val slots = interpolators.get(cfg) as Array<Interpolator?>
+                // Nothing squeezes the fades and the blur depth into slices of the progress (blur 0–0.3,
+                // drawer 0.3–0.8, scrim 0.4–0.9, hotseat 0.3–0.6), so a fast swipe or easeOutExpo's quick
+                // start crosses them in a few frames and they pop. Spread them out, QS-style: the drawer,
+                // its scrim and the blur follow the whole progress, the hotseat/workspace leave in the
+                // first half (and come back in the second half on close).
+                val open = method.name == "applyNormalToAllAppsAnimConfig"
+                val linear = Interpolator { it }
+                slots[ANIM_DEPTH] = linear
+                slots[ANIM_ALL_APPS_FADE] = linear
+                slots[ANIM_SCRIM_FADE] = linear
+                val homeFade = if (open) Interpolator { (2f * it).coerceAtMost(1f) } else Interpolator { (2f * it - 1f).coerceAtLeast(0f) }
+                slots[ANIM_WORKSPACE_FADE] = homeFade
+                slots[ANIM_HOTSEAT_FADE] = homeFade
                 if (!(userControlled.invoke(cfg) as Boolean)) {
-                    durationField.setLong(cfg, DURATION_MS)
+                    durationField.setLong(cfg, if (open) ATOMIC_OPEN_MS else ATOMIC_CLOSE_MS)
                     @Suppress("UNCHECKED_CAST")
                     val array = interpolators.get(cfg) as Array<Interpolator?>
                     for (i in array.indices) {

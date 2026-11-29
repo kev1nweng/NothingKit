@@ -28,11 +28,14 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *   ALL_APPS (current or target) so overview, app launches and edit mode keep Nothing's look.
  * - The backdrop is the `ScrimView`, colored by `AllAppsState.getWorkspaceScrimColor` with
  *   Nothing's opaque neutral; a fully opaque scrim also disables the blur.
+ * - ALL_APPS lists the hotseat (with its search box) as a visible element; it is removed so the
+ *   hotseat fades out with the transition instead of vanishing when it settles.
  * - Every card background comes from `ta.e.k(Context)` (`all_app_icon_container_panel_bg`).
  * - The Compose `drawer_search_bar` (`DrawerSearchBar`) masks content scrolling under it with an
  *   opaque scrim-colored rect (`kc.i.q`, its `drawWithCache` body). That rect would hide the blur,
- *   so it is skipped and the app list (`NTAllAppsRecyclerView.dispatchDraw`) is clipped at the
- *   search bar's top instead, fading out over [FADE_DP] above it; the pill is
+ *   so it is skipped; instead the drawer container (`ActivityAllAppsContainerView.dispatchDraw`,
+ *   outside the list's stretch overscroll) erases the list from [MASK_GAP_DP] above the bar, with a
+ *   [FADE_DP] fade above that which fades away as the list reaches its end; the pill is
  *   `NTAppsSearchContainerLayout.searchRelativeLayout`'s background, set in `updateSearchBg`.
  */
 object DrawerBlurHook : Hook {
@@ -43,7 +46,8 @@ object DrawerBlurHook : Hook {
     private const val CARD_ALPHA = 0.45f
     private const val SEARCH_ALPHA = 0.8f
     private const val ALL_APPS_DEPTH = 0.6f
-    private const val FADE_DP = 72
+    private const val MASK_GAP_DP = 8
+    private const val FADE_DP = 48
 
     override fun install(ctx: HookContext) {
         // Nothing's "launcher blur off" constant.
@@ -63,6 +67,14 @@ object DrawerBlurHook : Hook {
         ctx.module.hook(allAppsState.getDeclaredMethod("getDepthUnchecked", activityContext))
             .intercept { ALL_APPS_DEPTH }
 
+        // Nothing keeps the hotseat (element bit 1, which also drives the workspace's alpha) visible in
+        // ALL_APPS behind its opaque scrim and drops it only when the state settles; fade it with the
+        // drawer instead. Bit 2 is the app list's own (AllAppsTransitionController); leave it.
+        val uiState = ctx.findClass("com.android.launcher3.LauncherUiState")
+        ctx.module.hook(allAppsState.getDeclaredMethod("getVisibleElements", uiState)).intercept { chain ->
+            (chain.proceed() as Int) and 1.inv()
+        }
+
         // Blur only for the drawer.
         val container = depthController.superclass.declaredFields.plus(depthController.declaredFields)
             .first { it.name == "mContainer" }.apply { isAccessible = true }
@@ -71,11 +83,14 @@ object DrawerBlurHook : Hook {
         val stateManager = ctx.findClass("com.android.launcher3.statemanager.StateManager")
         val getState = stateManager.getMethod("getState")
         val getTarget = stateManager.getMethod("getTargetState")
+        val getStable = stateManager.getMethod("getCurrentStableState")
         ctx.module.hook(depthController.getDeclaredMethod("shouldBlur")).intercept { chain ->
             val blur = chain.proceed() as Boolean
             if (!blur) return@intercept false
             val manager = getStateManager.invoke(container.get(chain.thisObject)) ?: return@intercept false
-            getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps
+            // Stable state too: closing from the drawer, state and target are already NORMAL.
+            getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps ||
+                getStable.invoke(manager) === allApps
         }
 
         // Backdrop: Nothing's scrim color at the back-layer alpha.
@@ -119,35 +134,52 @@ object DrawerBlurHook : Hook {
         }
         searchLayout.declaredMethods.forEach { runCatching { ctx.deoptimize(it) } }
 
-        val list = ctx.findClass("com.nothing.launcher.allapps.search.NTAllAppsRecyclerView")
-        val searchBars = java.util.WeakHashMap<View, View>()
+        val recycler = ctx.findClass(recyclerView)
+        scrollRange = recycler.getMethod("computeVerticalScrollRange")
+        scrollOffset = recycler.getMethod("computeVerticalScrollOffset")
+        scrollExtent = recycler.getMethod("computeVerticalScrollExtent")
+        // The list's bottom edge: faded out [MASK_GAP_DP] above the search bar. Drawn by the drawer
+        // container, so the list's stretch overscroll (which scales the list's own drawing) leaves
+        // it in place; it fades away as the list reaches its end.
+        val drawerView = ctx.findClass("com.android.launcher3.allapps.ActivityAllAppsContainerView")
+        val views = java.util.WeakHashMap<View, Pair<View?, View?>>()
         val listPos = IntArray(2)
         val barPos = IntArray(2)
-        ctx.module.hook(list.getDeclaredMethod("dispatchDraw", Canvas::class.java)).intercept { chain ->
-            val view = chain.thisObject as View
+        val hostPos = IntArray(2)
+        ctx.module.hook(drawerView.getDeclaredMethod("dispatchDraw", Canvas::class.java)).intercept { chain ->
+            val host = chain.thisObject as View
             val canvas = chain.args[0] as Canvas
-            val bar = searchBars.getOrPut(view) {
-                val id = view.resources.getIdentifier("drawer_search_bar", "id", view.context.packageName)
-                view.rootView.findViewById(id)
+            val (list, bar) = views.getOrPut(host) {
+                fun find(root: View, name: String) =
+                    root.findViewById<View>(host.resources.getIdentifier(name, "id", host.context.packageName))
+                find(host, "apps_list_view") to find(host.rootView, "drawer_search_bar")
             }
-            var bottom = -1
-            if (bar != null && bar.isShown) {
-                view.getLocationInWindow(listPos)
-                bar.getLocationInWindow(barPos)
-                bottom = (barPos[1] - listPos[1]).takeIf { it > view.height / 2 && it < view.height } ?: -1
-            }
-            if (bottom < 0) return@intercept chain.proceed()
-            val top = view.scrollY.toFloat()
-            val end = top + bottom
-            val fade = FADE_DP * view.resources.displayMetrics.density
-            val save = canvas.saveLayer(0f, top, view.width.toFloat(), end, null)
+            if (list == null || bar == null || !list.isShown || !bar.isShown) return@intercept chain.proceed()
+            host.getLocationInWindow(hostPos)
+            list.getLocationInWindow(listPos)
+            bar.getLocationInWindow(barPos)
+            val density = host.resources.displayMetrics.density
+            val left = (listPos[0] - hostPos[0]).toFloat()
+            val right = left + list.width
+            val listBottom = (listPos[1] - hostPos[1] + list.height).toFloat()
+            val edge = barPos[1] - hostPos[1] - MASK_GAP_DP * density
+            if (edge <= listPos[1] - hostPos[1] || edge >= listBottom) return@intercept chain.proceed()
+            val fade = FADE_DP * density
+            val remaining = (scrollRange.invoke(list) as Int) - (scrollOffset.invoke(list) as Int) -
+                (scrollExtent.invoke(list) as Int)
+            val strength = (remaining / fade).coerceIn(0f, 1f)
+            val save = canvas.saveLayer(null, null)
             try {
-                canvas.clipRect(0f, top, view.width.toFloat(), end)
                 chain.proceed()
-                fadePaint.shader = LinearGradient(
-                    0f, end - fade, 0f, end, 0, 0xFF000000.toInt(), Shader.TileMode.CLAMP,
-                )
-                canvas.drawRect(0f, end - fade, view.width.toFloat(), end, fadePaint)
+                if (strength > 0f) {
+                    erasePaint.shader = LinearGradient(
+                        0f, edge - fade, 0f, edge, 0, ((strength * 255).toInt() shl 24), Shader.TileMode.CLAMP,
+                    )
+                    canvas.drawRect(left, edge - fade, right, edge, erasePaint)
+                }
+                erasePaint.shader = null
+                erasePaint.color = 0xFF000000.toInt()
+                canvas.drawRect(left, edge, right, listBottom, erasePaint)
             } finally {
                 canvas.restoreToCount(save)
             }
@@ -155,7 +187,11 @@ object DrawerBlurHook : Hook {
         }
     }
 
-    private val fadePaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val erasePaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val recyclerView = "androidx.recyclerview.widget.RecyclerView"
+    private lateinit var scrollRange: java.lang.reflect.Method
+    private lateinit var scrollOffset: java.lang.reflect.Method
+    private lateinit var scrollExtent: java.lang.reflect.Method
 
     private fun withAlpha(color: Int, alpha: Float): Int =
         (color and 0x00FFFFFF) or ((alpha * 255).toInt() shl 24)
