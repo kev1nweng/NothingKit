@@ -179,7 +179,8 @@ object DrawerBlurHook : Hook {
                 }
                 erasePaint.shader = null
                 erasePaint.color = 0xFF000000.toInt()
-                canvas.drawRect(left, edge, right, listBottom, erasePaint)
+                // Down to the container's bottom: items also draw past the list's own bottom edge.
+                canvas.drawRect(left, edge, right, host.height.toFloat(), erasePaint)
             } finally {
                 canvas.restoreToCount(save)
             }
