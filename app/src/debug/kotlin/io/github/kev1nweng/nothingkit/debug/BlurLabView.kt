@@ -208,8 +208,9 @@ class BlurLabView(context: Context) : View(context) {
         discShader.setFloatUniform("taps", discTapBuffer)
         discShader.setFloatUniform("ca", p.ca)
         discShader.setFloatUniform("maxXY", ceil(width / f.toFloat()) - 0.5f, ceil(height / f.toFloat()) - 0.5f)
-        // The taps' disc is centered half a texel off.
-        drawGather(canvas, img, discShader, f, radius, -0.5f)
+        // The taps' disc is centered half a texel to the bottom right: output texel u shows the
+        // content around u + 0.5, so it is drawn half a texel further along.
+        drawGather(canvas, img, discShader, f, radius, 0.5f)
     }
 
     override fun onDetachedFromWindow() {

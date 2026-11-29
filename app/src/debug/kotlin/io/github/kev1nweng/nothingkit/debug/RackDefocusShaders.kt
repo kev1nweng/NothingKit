@@ -120,8 +120,9 @@ internal object RackDefocusShaders {
      * Taps for [DISC] for a disc of [radius] gather-level texels, as (x, y, weight, 0), weights
      * summing to 1: one per 2×2 quad (inside the disc all four texels weigh 1, so grouping is
      * exact; at the edge the quad takes their summed coverage). Offsets are the quads' first
-     * texels, read at texel centers. The disc is centered at (0.5, 0.5) so the quads tile it; the
-     * caller shifts the result back by half a texel.
+     * texels, read at texel centers. The disc is centered at (0.5, 0.5) so the quads tile it, so the
+     * output shows the content half a texel to the bottom right; the caller draws it shifted by
+     * that half texel.
      */
     fun discTaps(radius: Float): FloatArray? {
         val n = kotlin.math.ceil((radius + 1f) / 2f).toInt() + 1
@@ -138,6 +139,8 @@ internal object RackDefocusShaders {
             out += listOf(2f * i, 2f * j, sum, 0f)
             total += sum
         }
+        // A disc under ~0.2 texels covers no texel center: fall back to the center quad.
+        if (total <= 0f) return floatArrayOf(0f, 0f, 1f, 0f)
         if (out.size / 4 > MAX_DISC_TAPS) return null
         for (k in 2 until out.size step 4) out[k] = out[k] / total
         return out.toFloatArray()
