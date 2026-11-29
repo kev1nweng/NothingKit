@@ -46,6 +46,7 @@ object DrawerBlurHook : Hook {
     private const val BACKDROP_ALPHA = 0.6f
     private const val CARD_ALPHA = 0.45f
     private const val SEARCH_ALPHA = 0.8f
+    private const val HIGHLIGHT_ALPHA = CARD_ALPHA
     private const val ALL_APPS_DEPTH = 0.6f
     private const val MASK_GAP_DP = 8
     private const val FADE_DP = 48
@@ -94,6 +95,25 @@ object DrawerBlurHook : Hook {
                 ctx.module.hook(panels.method(name)).intercept { chain -> withAlpha(chain.proceed() as Int, CARD_ALPHA) }
             }
         }.onFailure { ctx.logError("Search card colors not found; Essential Search cards stay opaque", it) }
+
+        // The highlighted (selected / top) search result: Compose `colorResource` →
+        // `ResourcesCompat.getColor` (the framework `Resources.getColor` below it is inlined).
+        // It is drawn over its group's card, so the cards' alpha already reads ≈70% covered, and
+        // its darker color keeps it apart.
+        runCatching {
+            val highlight = ctx.findClass("com.android.launcher3.R\$color")
+                .getField("search_result_item_high_light_color").getInt(null)
+            val compat = ctx.findClass("androidx.core.content.res.ResourcesCompat").getMethod(
+                "getColor", android.content.res.Resources::class.java, Int::class.javaPrimitiveType,
+                android.content.res.Resources.Theme::class.java,
+            )
+            ctx.module.hook(compat).intercept { chain ->
+                val color = chain.proceed() as Int
+                if (chain.getArg(1) == highlight) withAlpha(color, HIGHLIGHT_ALPHA) else color
+            }
+            ctx.findClassOrNull("androidx.compose.ui.res.ColorResources_androidKt")?.declaredMethods
+                ?.filter { it.name == "colorResource" }?.forEach { ctx.deoptimize(it) }
+        }.onFailure { ctx.logError("Search highlight color not found; it stays opaque", it) }
 
         // Search bar: drop the opaque mask strip, tint the pill.
         // `kc.i.q` on this build: DrawerSearchBar's onDrawBehind { drawRect(color, …) } lambda.
