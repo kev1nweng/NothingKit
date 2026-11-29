@@ -14,7 +14,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,6 +86,19 @@ class BlurLabActivity : ComponentActivity() {
         var panel by remember { mutableStateOf(true) }
         var view by remember { mutableStateOf<BlurLabView?>(null) }
         val scope = rememberCoroutineScope()
+        var bench by remember { mutableStateOf("") }
+        val runBench = {
+            view?.scaled?.let { src ->
+                bench = "测试中…"
+                scope.launch {
+                    bench = withContext(Dispatchers.Default) {
+                        runCatching { BlurBench.run(src, params.boost) }.getOrElse { android.util.Log.e("BlurLab", "bench", it); "失败：$it" }
+                    }
+                    android.util.Log.i("BlurLab", "bench\n$bench")
+                }
+            }
+            Unit
+        }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) scope.launch {
                 view?.source = withContext(Dispatchers.IO) {
@@ -141,13 +156,15 @@ class BlurLabActivity : ComponentActivity() {
                     LabSlider("采样数", params.count.toFloat(), 8f..96f, "${params.count}") { params = params.copy(count = it.roundToInt()) }
                     LabSlider("高光", params.boost, 0f..0.95f, "%.2f".format(params.boost)) { params = params.copy(boost = it) }
                     LabSlider("色差", params.ca, 0f..0.2f, if (params.ca > 0f) "%.3f".format(params.ca) else "关") { params = params.copy(ca = it) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         REFERENCES.forEach { (name, file) ->
                             TextButton(onClick = { view?.source = loadAsset(file) }) { Text(name) }
                         }
                         TextButton(onClick = { scope.launch { view?.source = loadWallpaper() } }) { Text("壁纸") }
                         TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("相册") }
+                        TextButton(onClick = { runBench() }) { Text("测性能") }
                     }
+                    if (bench.isNotEmpty()) Text(bench, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

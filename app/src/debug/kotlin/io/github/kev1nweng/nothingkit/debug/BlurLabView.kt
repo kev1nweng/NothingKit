@@ -55,7 +55,9 @@ class BlurLabView(context: Context) : View(context) {
             invalidate()
         }
 
-    private var scaled: Bitmap? = null
+    /** [source] center-cropped to the view. */
+    var scaled: Bitmap? = null
+        private set
     private val downShader = RuntimeShader(RackDefocusShaders.DOWNSAMPLE)
     private val bokehShader = RuntimeShader(RackDefocusShaders.BOKEH)
     private val discShader = RuntimeShader(RackDefocusShaders.DISC)
@@ -198,15 +200,7 @@ class BlurLabView(context: Context) : View(context) {
     }
 
     private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
-        // The finest level that gives the disc ≥ MIN_DISC_TEXELS of radius (a coarser one draws it
-        // as a blocky polygon), but no finer than 1/4 (cost grows as R²/f⁴), coarsened until the
-        // disc fits the tap budget.
-        var f = Integer.highestOneBit(max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)
-        var taps = RackDefocusShaders.discTaps(radius / f)
-        while (taps == null) {
-            f *= 2
-            taps = RackDefocusShaders.discTaps(radius / f)
-        }
+        val (f, taps) = RackDefocusShaders.discPlan(radius)
         discTapBuffer.fill(0f)
         taps.copyInto(discTapBuffer)
         discShader.setInputShader("child", prefiltered(f, 2 * f, p.boost))
@@ -226,44 +220,8 @@ class BlurLabView(context: Context) : View(context) {
         offscreen = null
     }
 
-    /** A GPU render target of exactly [w]×[h], rendered synchronously, read back as a bitmap. */
-    private class Offscreen(val w: Int, val h: Int) {
-        private val reader = ImageReader.newInstance(
-            w, h, PixelFormat.RGBA_8888, 4,
-            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
-        )
-        private val node = RenderNode("offscreen").apply { setPosition(0, 0, w, h) }
-        private val renderer = HardwareRenderer().apply {
-            setSurface(reader.surface)
-            setContentRoot(node)
-        }
-
-        /** Images still drawn by recent frames; closed two frames later. */
-        private val held = ArrayDeque<Image>()
-
-        fun render(draw: (Canvas) -> Unit): Bitmap {
-            val c = node.beginRecording()
-            draw(c)
-            node.endRecording()
-            renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-            val image = reader.acquireNextImage()
-            held.addLast(image)
-            while (held.size > 2) held.removeFirst().close()
-            return Bitmap.wrapHardwareBuffer(image.hardwareBuffer!!, ColorSpace.get(ColorSpace.Named.SRGB))!!
-        }
-
-        fun destroy() {
-            held.forEach { it.close() }
-            held.clear()
-            renderer.destroy()
-            reader.close()
-        }
-    }
-
     companion object {
         private const val RACK_PERIOD_MS = 1600L
 
-        /** Smallest disc radius, in gather-level texels, that still reads as round. */
-        private const val MIN_DISC_TEXELS = 8f
     }
 }

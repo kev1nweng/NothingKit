@@ -111,6 +111,56 @@ internal object RackDefocusShaders {
         }
     """
 
+    /** Smallest disc radius, in gather-level texels, that still reads as round. */
+    private const val MIN_DISC_TEXELS = 8f
+
+    /**
+     * Level (1/f) and taps for a disc of [radius] full-resolution px: the finest level that gives
+     * the disc ≥ [MIN_DISC_TEXELS] of radius (coarser draws it as a blocky polygon), no finer than
+     * 1/4 (cost grows as R²/f⁴), coarsened until the disc fits [MAX_DISC_TAPS].
+     */
+    fun discPlan(radius: Float): Pair<Int, FloatArray> {
+        var f = Integer.highestOneBit(kotlin.math.max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)
+        while (true) {
+            discTaps(radius / f)?.let { return f to it }
+            f *= 2
+        }
+    }
+
+    /** Dual Kawase (Marius Bjørge, ARM, SIGGRAPH 2015) downsample: `child` is twice the output size. */
+    const val KAWASE_DOWN = """
+        uniform shader child;
+        uniform float offset;
+        half4 main(float2 xy) {
+            float2 p = xy * 2.0;
+            half4 c = child.eval(p) * 4.0;
+            c += child.eval(p + float2(-offset, -offset));
+            c += child.eval(p + float2(offset, offset));
+            c += child.eval(p + float2(offset, -offset));
+            c += child.eval(p + float2(-offset, offset));
+            return c / 8.0;
+        }
+    """
+
+    /** Dual Kawase upsample: `child` is half the output size. */
+    const val KAWASE_UP = """
+        uniform shader child;
+        uniform float offset;
+        half4 main(float2 xy) {
+            float2 p = xy * 0.5;
+            float o = offset;
+            half4 c = child.eval(p + float2(-2.0 * o, 0.0));
+            c += child.eval(p + float2(-o, o)) * 2.0;
+            c += child.eval(p + float2(0.0, 2.0 * o));
+            c += child.eval(p + float2(o, o)) * 2.0;
+            c += child.eval(p + float2(2.0 * o, 0.0));
+            c += child.eval(p + float2(o, -o)) * 2.0;
+            c += child.eval(p + float2(0.0, -2.0 * o));
+            c += child.eval(p + float2(-o, -o)) * 2.0;
+            return c / 12.0;
+        }
+    """
+
     /** Most disc taps [DISC] takes; the level gets coarser until the disc fits. */
     const val MAX_DISC_TAPS = 160
 
