@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.Settings
 import android.widget.Toast
 import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.HostText
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.shared.UiSounds
 import io.github.kev1nweng.nothingkit.xposed.Hook
@@ -30,8 +31,11 @@ object AospUiSoundsSettingsHook : Hook {
     override val targets = setOf(Packages.SETTINGS)
 
     private const val CATEGORY = "system_sounds_and_vibrations_category"
-    private const val TITLE = "使用 AOSP 音效"
-    private const val SUMMARY = "锁屏、充电、低电量、底座和截屏提示音使用原生 Android 音效"
+    private val TITLE get() = HostText.pick("Use AOSP sounds", "使用 AOSP 音效")
+    private val SUMMARY get() = HostText.pick(
+        "Stock Android sounds for lock, charging, low battery, dock and screenshots",
+        "锁屏、充电、低电量、底座和截屏提示音使用原生 Android 音效",
+    )
     private const val KEY = "nothingkit_aosp_ui_sounds"
     private const val ORDER = -1000
 
@@ -92,7 +96,7 @@ object AospUiSoundsSettingsHook : Hook {
             val context = getContext.invoke(self) as Context
             val on = isChecked.invoke(self) as Boolean
             if (!select(ctx, context, on)) {
-                Toast.makeText(context, "未找到 AOSP 音效文件，请先安装 ksu-aosp-sounds 模块", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, HostText.pick("AOSP sound files not found: install the ksu-aosp-sounds module first", "未找到 AOSP 音效文件，请先安装 ksu-aosp-sounds 模块"), Toast.LENGTH_LONG).show()
                 updating = true
                 try {
                     setChecked.invoke(self, !on)

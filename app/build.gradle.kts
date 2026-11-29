@@ -35,6 +35,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // English by default, Chinese for zh; the generated locale config lists both in the system's
+    // per-app language setting.
+    androidResources { generateLocaleConfig = true }
+
     buildFeatures {
         compose = true
         buildConfig = true

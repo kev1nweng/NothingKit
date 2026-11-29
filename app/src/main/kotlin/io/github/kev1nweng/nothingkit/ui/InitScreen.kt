@@ -42,6 +42,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,6 +70,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import io.github.kev1nweng.nothingkit.R
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.ui.DexInit.State
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
@@ -75,10 +80,13 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQuery
 import kotlinx.coroutines.delay
 
 private val packageTitles = mapOf(
-    Packages.NOTHING_LAUNCHER to "Nothing 启动器",
-    Packages.SETTINGS to "设置",
-    Packages.SYSTEM_UI to "系统界面",
+    Packages.NOTHING_LAUNCHER to R.string.pkg_launcher,
+    Packages.SETTINGS to R.string.pkg_settings,
+    Packages.SYSTEM_UI to R.string.pkg_systemui,
 )
+
+@Composable
+private fun packageTitle(pkg: String) = packageTitles[pkg]?.let { stringResource(it) } ?: pkg
 
 /**
  * Start-up analysis ([DexInit]): every hook target of every [DexQuery] is a cell, grouped by app;
@@ -87,7 +95,7 @@ private val packageTitles = mapOf(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
+fun InitScreen(prefs: SharedPreferences, @StringRes reason: Int, onDone: () -> Unit) {
     val reason = remember { reason } // stays during the exit transition, when the caller clears it
     val context = LocalContext.current
     val states = remember { mutableStateMapOf<String, State>() }
@@ -111,31 +119,25 @@ fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
     val total = DexQueries.all.sumOf { it.outputs.size }
     val done = DexQueries.all.filter { states[it.id] == State.Done }.sumOf { it.outputs.size }
     val failed = DexQueries.all.filter { states[it.id] == State.Failed }.sumOf { it.outputs.size }
-    LaunchedEffect(finished) {
-        if (finished && failed == 0) {
-            delay(1400)
-            onDone()
-        }
-    }
-
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(
-            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Spacer(Modifier.height(48.dp))
             Text("NothingKit · DexKit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             AnimatedContent(
                 targetState = when {
-                    !finished -> "正在初始化"
-                    failed == 0 -> "初始化完成"
-                    else -> "部分目标未找到"
+                    !finished -> R.string.init_title_running
+                    failed == 0 -> R.string.init_title_done
+                    else -> R.string.init_title_failed
                 },
                 transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
                 label = "title",
-            ) { Text(it, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold) }
+            ) { Text(stringResource(it), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(6.dp))
-            Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(reason), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(28.dp))
 
             Row(verticalAlignment = Alignment.Bottom) {
@@ -152,8 +154,8 @@ fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
                 )
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 8.dp)) {
-                    Legend(doneColor(), "通过 $done")
-                    Legend(MaterialTheme.colorScheme.error, "失败 $failed")
+                    Legend(doneColor(), stringResource(R.string.init_passed, done))
+                    Legend(MaterialTheme.colorScheme.error, stringResource(R.string.init_failed, failed))
                 }
             }
             val progress by animateFloatAsState((done + failed) / total.toFloat(), tween(400, easing = FastOutSlowInEasing), label = "progress")
@@ -163,7 +165,7 @@ fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
             var index = 0
             for ((pkg, queries) in DexQueries.all.groupBy { it.packageName }) {
                 Text(
-                    packageTitles[pkg] ?: pkg,
+                    packageTitle(pkg),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -197,19 +199,37 @@ fun InitScreen(prefs: SharedPreferences, reason: String, onDone: () -> Unit) {
 
             Detail(selected, current, results, errors)
             Spacer(Modifier.height(20.dp))
-            // All passed: it moves on by itself. With failures it stays, so they can be read.
-            AnimatedVisibility(finished && failed > 0, enter = fadeIn() + scaleIn(initialScale = 0.9f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = onDone) { Text("进入") }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "失败的目标会在对应进程启动时再分析一次",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Spacer(Modifier.height(16.dp))
+        }
+        // Pinned below the scrolling grid.
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+            // Always there; loading until the analysis ends, so it is read rather than skipped.
+            Button(
+                onClick = onDone,
+                enabled = finished,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                AnimatedContent(finished, label = "enter") { ready ->
+                    if (ready) {
+                        Text(stringResource(R.string.init_enter))
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                            Spacer(Modifier.width(12.dp))
+                            Text(stringResource(R.string.init_analyzing))
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(32.dp))
+            AnimatedVisibility(finished && failed > 0) {
+                Text(
+                    stringResource(R.string.init_failed_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        }
         }
     }
 }
@@ -323,19 +343,19 @@ private fun Detail(
         Column(Modifier.padding(16.dp)) {
             val (q, output) = selected ?: (current to null)
             if (q == null) {
-                Text("点格子查看找到的目标", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                Text(stringResource(R.string.init_tap_hint), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 return@Column
             }
             Text(
-                listOfNotNull(packageTitles[q.packageName] ?: q.packageName, q.title, output).joinToString(" · "),
+                listOfNotNull(packageTitle(q.packageName), stringResource(q.title), output).joinToString(" · "),
                 style = MaterialTheme.typography.titleSmall,
             )
             Spacer(Modifier.height(6.dp))
             val error = errors[q.id]
             val text = when {
                 error != null -> error
-                output != null -> results[q.id]?.get(output) ?: "等待分析"
-                else -> "分析中…"
+                output != null -> results[q.id]?.get(output) ?: stringResource(R.string.init_waiting)
+                else -> stringResource(R.string.init_analyzing)
             }
             Text(
                 text,
@@ -355,9 +375,9 @@ fun AnalysisRow(summary: Pair<Int, Int>, onClick: () -> Unit) {
         // The dot sits in a square as tall as the row, so its gaps to the top, bottom and right match.
         Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, bottom = 14.dp)) {
-                Text("Hook 目标分析", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.analysis_title), style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    if (passed == total) "$total 项全部定位 · 点按重新分析" else "$passed / $total 项定位成功 · 点按重新分析",
+                    if (passed == total) stringResource(R.string.analysis_all, total) else stringResource(R.string.analysis_some, passed, total),
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant,
                 )

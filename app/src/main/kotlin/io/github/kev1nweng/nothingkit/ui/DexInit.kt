@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.os.SystemClock
+import io.github.kev1nweng.nothingkit.R
 import io.github.kev1nweng.nothingkit.xposed.dex.DexCache
 import io.github.kev1nweng.nothingkit.xposed.dex.DexEnv
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
@@ -21,15 +22,15 @@ import kotlinx.coroutines.withContext
 object DexInit {
     enum class State { Waiting, Running, Done, Failed }
 
-    /** Why analysis is needed, or null when every target's cache is current. */
-    fun reason(context: Context, prefs: SharedPreferences): String? {
+    /** Why analysis is needed (a string resource), or null when every target's cache is current. */
+    fun reason(context: Context, prefs: SharedPreferences): Int? {
         val stale = DexQueries.all.map { it.packageName }.distinct().filter { pkg ->
             val apk = info(context, pkg)?.sourceDir ?: return@filter false
             !DexCache.isCurrent(prefs, pkg, apk)
         }
         if (stale.isEmpty()) return null
         val first = stale.none { DexCache.hasFingerprint(prefs, it) }
-        return if (first) "首次运行，正在定位各个 hook 的目标" else "检测到系统或应用更新，重新定位 hook 目标"
+        return if (first) R.string.init_reason_first else R.string.init_reason_update
     }
 
     /** (passed, total) hook targets of the last analysis, counting packages not installed as passed. */
@@ -53,7 +54,7 @@ object DexInit {
         for ((pkg, queries) in DexQueries.all.groupBy { it.packageName }) {
             val info = info(context, pkg)
             if (info == null) {
-                queries.forEach { onUpdate(it, State.Failed, null, "$pkg 未安装") }
+                queries.forEach { onUpdate(it, State.Failed, null, context.getString(R.string.init_not_installed, pkg)) }
                 continue
             }
             val editor = prefs.edit()

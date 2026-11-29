@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed.dex
 
+import io.github.kev1nweng.nothingkit.R
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.util.singleOrFail
 import io.github.kev1nweng.nothingkit.xposed.util.usingExactStrings
@@ -23,7 +24,7 @@ object DexQueries {
     private const val TWO_STATE = "androidx.preference.TwoStatePreference"
 
     /** Nothing's constant blur gate (`q9.a.c()`): a static boolean() of Nothing's own code called by both BaseDepthControllerImpl's blur update and QuickstepLauncher. */
-    val BLUR_GATE = DexQuery("launcher.blur_gate", Packages.NOTHING_LAUNCHER, "壁纸模糊开关", listOf("gate")) {
+    val BLUR_GATE = DexQuery("launcher.blur_gate", Packages.NOTHING_LAUNCHER, R.string.query_blur_gate, listOf("gate")) {
         val update = bridge.findMethod {
             matcher { declaredClass(DEPTH); usingExactStrings("mSurface is null and mCurrentBlur is: ") }
         }.singleOrFail("BaseDepthControllerImpl blur update")
@@ -38,7 +39,7 @@ object DexQueries {
     }
 
     /** Drawer category cards (`ta.e.k(Context)`): getDrawable(R.drawable.all_app_icon_container_panel_bg). */
-    val DRAWER_CARDS = DexQuery("launcher.drawer_cards", Packages.NOTHING_LAUNCHER, "抽屉卡片背景", listOf("cards")) {
+    val DRAWER_CARDS = DexQuery("launcher.drawer_cards", Packages.NOTHING_LAUNCHER, R.string.query_drawer_cards, listOf("cards")) {
         val id = resourceId("com.android.launcher3.R", "drawable", "all_app_icon_container_panel_bg")
         val byNumber = bridge.findMethod {
             matcher { paramTypes("android.content.Context"); returnType("android.graphics.drawable.Drawable"); usingNumbers(id) }
@@ -54,7 +55,7 @@ object DexQueries {
     }
 
     /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
-    val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, "搜索栏遮罩", listOf("mask")) {
+    val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, R.string.query_search_mask, listOf("mask")) {
         val mask = bridge.findMethod {
             matcher {
                 usingExactStrings("\$this\$onDrawBehind")
@@ -66,7 +67,7 @@ object DexQueries {
 
     /** Workspace / hotseat zoom (`y8.w`, Nothing's SpringAnimationImpl): a fade (sets View.alpha) and a scale, each keeping a spring. */
     val ZOOM = DexQuery(
-        "launcher.zoom", Packages.NOTHING_LAUNCHER, "桌面缩放弹簧",
+        "launcher.zoom", Packages.NOTHING_LAUNCHER, R.string.query_zoom,
         listOf("fade", "scale", "alphaSpring", "scaleSpring"),
     ) {
         val zoom = bridge.findClass {
@@ -94,7 +95,7 @@ object DexQueries {
      * declaration order: pending final, value, velocity, (min visible change), max, min.
      */
     val SPRING_HOLDER = DexQuery(
-        "launcher.spring_holder", Packages.NOTHING_LAUNCHER, "异步弹簧引擎",
+        "launcher.spring_holder", Packages.NOTHING_LAUNCHER, R.string.query_spring_holder,
         listOf("step", "force", "setFinal", "getFinal", "pending", "value", "velocity", "max", "min"),
     ) {
         val holder = bridge.findClass {
@@ -127,7 +128,7 @@ object DexQueries {
      * persistBoolean → shouldPersist → isPersistent.
      */
     val PREFERENCE_API = DexQuery(
-        "settings.preference", Packages.SETTINGS, "设置项 API",
+        "settings.preference", Packages.SETTINGS, R.string.query_preference,
         listOf("addPreference", "getContext", "setTitle", "setSummary", "setOrder", "setKey", "setPersistent", "setChecked"),
     ) {
         fun methods(cls: String) = bridge.findMethod { matcher { declaredClass(cls) } }

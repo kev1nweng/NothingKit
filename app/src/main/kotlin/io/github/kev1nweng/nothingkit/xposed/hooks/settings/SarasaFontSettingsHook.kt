@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
 import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.HostText
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.shared.SarasaFont
 import io.github.kev1nweng.nothingkit.xposed.Hook
@@ -117,7 +118,7 @@ object SarasaFontSettingsHook : Hook {
                     val before = sarasaSelected()
                     setProp(if (want) SarasaFont.VALUE else "")
                     if (want != before && fontId == 1) {
-                        Toast.makeText(state.card.context, "重启手机后字体生效", Toast.LENGTH_LONG).show()
+                        Toast.makeText(state.card.context, HostText.pick("Restart the phone to apply the font", "重启手机后字体生效"), Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { ctx.logError("Could not save the Sarasa choice", it) }
             }

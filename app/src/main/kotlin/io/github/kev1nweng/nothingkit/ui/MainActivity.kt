@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kev1nweng.nothingkit.R
 import io.github.kev1nweng.nothingkit.ui.theme.NothingKitTheme
 import io.github.kev1nweng.nothingkit.xposed.dex.DexCache
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +36,7 @@ class MainActivity : ComponentActivity() {
                 val service by FrameworkState.service.collectAsStateWithLifecycle()
                 val dexPrefs = remember(service) { service?.getRemotePreferences(DexCache.GROUP) }
                 // Start-up analysis when a target app or the system changed since the last one.
-                var initReason by rememberSaveable { mutableStateOf<String?>(null) }
+                var initReason by rememberSaveable { mutableStateOf<Int?>(null) }
                 var checked by rememberSaveable { mutableStateOf(false) }
                 var summaryTick by remember { mutableStateOf(0) }
                 LaunchedEffect(dexPrefs) {
@@ -59,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     label = "init",
                 ) { init ->
                     if (init && prefs != null) {
-                        InitScreen(prefs, initReason ?: "") {
+                        InitScreen(prefs, initReason ?: R.string.init_reason_manual) {
                             initReason = null
                             summaryTick++
                         }
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
                         HomeScreen(
                             service,
                             analysis = summary,
-                            onAnalyze = { initReason = "重新定位所有 hook 目标" },
+                            onAnalyze = { initReason = R.string.init_reason_manual },
                         ) { startActivity(CategoryActivity.intent(this@MainActivity, it)) }
                     }
                 }

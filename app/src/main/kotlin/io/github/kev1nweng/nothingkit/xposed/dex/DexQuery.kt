@@ -17,7 +17,7 @@ import org.luckypray.dexkit.wrap.DexMethod
 class DexQuery(
     val id: String,
     val packageName: String,
-    val title: String,
+    @param:androidx.annotation.StringRes val title: Int,
     /** Hook targets this query yields, in grid order. */
     val outputs: List<String>,
     private val find: DexEnv.() -> Map<String, String>,

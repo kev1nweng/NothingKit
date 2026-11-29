@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,9 +158,9 @@ private fun HomePage(
 @Composable
 private fun CategoryPage(category: Category, features: List<Feature>, store: SettingsStore, onBack: () -> Unit) {
     val masterOn = store.isOn(category)
-    SettingsScaffold(title = category.title, onBack = onBack) {
+    SettingsScaffold(title = stringResource(category.title), onBack = onBack) {
         item {
-            MainSwitch("使用${category.title}功能", masterOn, store.editable) { store.set(category, it) }
+            MainSwitch(stringResource(R.string.category_main_switch, stringResource(category.title)), masterOn, store.editable) { store.set(category, it) }
         }
         item { Box(Modifier.height(8.dp)) }
         segmented(features) { feature, shape ->
@@ -166,7 +168,7 @@ private fun CategoryPage(category: Category, features: List<Feature>, store: Set
         }
         item {
             Text(
-                if (masterOn) "修改开关后需重启对应进程才会生效" else "已关闭，此分类下的功能都不会生效",
+                stringResource(if (masterOn) R.string.category_restart_hint else R.string.category_off_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -181,6 +183,7 @@ private fun SettingsScaffold(title: String, onBack: (() -> Unit)?, content: Lazy
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -189,7 +192,7 @@ private fun SettingsScaffold(title: String, onBack: (() -> Unit)?, content: Lazy
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回")
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
                         }
                     }
                 },
@@ -197,9 +200,9 @@ private fun SettingsScaffold(title: String, onBack: (() -> Unit)?, content: Lazy
                     TextButton(onClick = {
                         scope.launch {
                             val ok = RootShell.restart(Packages.SYSTEM_UI)
-                            snackbar.showSnackbar(if (ok) "已重启 SystemUI" else "重启失败：需要 root 授权")
+                            snackbar.showSnackbar(context.getString(if (ok) R.string.restart_systemui_done else R.string.restart_systemui_failed))
                         }
-                    }) { Text("重启 SystemUI") }
+                    }) { Text(stringResource(R.string.restart_systemui)) }
                 },
                 scrollBehavior = scrollBehavior,
             )
@@ -260,12 +263,12 @@ private fun StatusCard(service: XposedService?) {
                 }
                 Column(Modifier.padding(start = 16.dp)) {
                     Text(
-                        if (active) "已激活" else "未激活",
+                        stringResource(if (active) R.string.status_active else R.string.status_inactive),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (active) "模块已在 Vector / LSPosed 2 中启用" else "请在 Vector / LSPosed 2 中启用 NothingKit",
+                        stringResource(if (active) R.string.status_active_summary else R.string.status_inactive_summary),
                         style = MaterialTheme.typography.bodyMedium,
                         color = content.copy(alpha = 0.8f),
                     )
@@ -275,12 +278,12 @@ private fun StatusCard(service: XposedService?) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // frameworkVersion is e.g. "2.2 (3080) 88f8e1fa-JingMatrix-Vector".
                     val version = service.frameworkVersion.substringBefore(' ')
-                    StatusTile("框架", "${service.frameworkName} $version", content, Modifier.weight(1.4f))
-                    StatusTile("API 级别", service.apiVersion.toString(), content, Modifier.weight(1f))
-                    StatusTile("模块", BuildConfig.VERSION_NAME, content, Modifier.weight(1f))
+                    StatusTile(stringResource(R.string.status_framework), "${service.frameworkName} $version", content, Modifier.weight(1.4f))
+                    StatusTile(stringResource(R.string.status_api), service.apiVersion.toString(), content, Modifier.weight(1f))
+                    StatusTile(stringResource(R.string.status_module), BuildConfig.VERSION_NAME, content, Modifier.weight(1f))
                 }
             } else {
-                Text("模块版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.status_module_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -313,9 +316,9 @@ private fun CategoryRow(
     val on = store.isOn(category)
     val enabledCount = features.count { store.isOn(it) }
     val summary = when {
-        !on -> "已关闭"
-        enabledCount == 0 -> "未开启任何功能"
-        else -> "已开启 $enabledCount / ${features.size} 项功能"
+        !on -> stringResource(R.string.category_off)
+        enabledCount == 0 -> stringResource(R.string.category_none)
+        else -> stringResource(R.string.category_count, enabledCount, features.size)
     }
     Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer) {
         ListItem(
@@ -329,7 +332,7 @@ private fun CategoryRow(
                     )
                 }
             },
-            headlineContent = { Text(category.title) },
+            headlineContent = { Text(stringResource(category.title)) },
             supportingContent = { Text(summary) },
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -376,8 +379,8 @@ private fun FeatureRow(feature: Feature, store: SettingsStore, enabled: Boolean,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         ListItem(
-            headlineContent = { Text(feature.title) },
-            supportingContent = { Text(feature.summary) },
+            headlineContent = { Text(stringResource(feature.title)) },
+            supportingContent = { Text(stringResource(feature.summary)) },
             trailingContent = { Switch(checked = on, enabled = canToggle, onCheckedChange = null) },
             colors = ListItemDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
