@@ -62,6 +62,9 @@ class BlurLabView(context: Context) : View(context) {
     private val bokehShader = RuntimeShader(RackDefocusShaders.BOKEH)
     private val pyramidShader = RuntimeShader(RackDefocusShaders.PYRAMID)
     /** [RackDefocusShaders.discFixed] per [RackDefocusShaders.DiscKey]: compiled once each. */
+    private var settledRadius = -1f
+    private var settledCa = -1f
+    private var settledAt = 0L
     private val discShaders = HashMap<RackDefocusShaders.DiscKey, Pair<RackDefocusShaders.DiscLayout, RuntimeShader>>()
     private val downPaint = Paint().apply { shader = downShader }
     private val prefilterCache = HashMap<Int, BitmapShader>()
@@ -250,7 +253,18 @@ class BlurLabView(context: Context) : View(context) {
     }
 
     private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
-        val key = RackDefocusShaders.discKey(radius, p.ca)
+        // A radius that stays put gets a shader built for exactly it (fewer taps); while it moves
+        // (rack loop, slider) the range shaders avoid a compile per frame.
+        val now = SystemClock.uptimeMillis()
+        if (radius != settledRadius || p.ca != settledCa) {
+            settledRadius = radius
+            settledCa = p.ca
+            settledAt = now
+        }
+        val exact = !p.rack && now - settledAt >= SETTLE_MS
+        if (!exact && !p.rack) postInvalidateDelayed(SETTLE_MS)
+        val key = RackDefocusShaders.discKey(radius, p.ca, exact)
+        if (exact && key !in discShaders) discShaders.keys.removeAll { it.exact >= 0f }
         val f = key.f
         val (layout, shader) = discShaders.getOrPut(key) {
             val l = RackDefocusShaders.discLayout(key)
@@ -273,6 +287,7 @@ class BlurLabView(context: Context) : View(context) {
 
     companion object {
         private const val RACK_PERIOD_MS = 1600L
+        private const val SETTLE_MS = 300L
 
     }
 }

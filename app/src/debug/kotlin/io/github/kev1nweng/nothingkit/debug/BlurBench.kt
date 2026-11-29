@@ -36,7 +36,11 @@ internal object BlurBench {
                     appendLine("R=${radius.toInt()}  圆盘 " + disc(sources, radius, boost))
                     appendLine("      Dual Kawase " + kawase(sources, if (radius > 60f) 4 else 3))
                 }
-                for (ca in listOf(0.05f, 0.1f, 0.2f)) appendLine("R=40 色差 $ca  " + disc(sources, 40f, boost, ca))
+                appendLine("R=40 通用 fp32 " + disc(sources, 40f, boost, half = false))
+                appendLine("R=40 通用 fp16 " + disc(sources, 40f, boost))
+                appendLine("R=40 精确 fp16 " + disc(sources, 40f, boost, exact = true))
+                appendLine("R=40 色差 0.1 通用 fp32 " + disc(sources, 40f, boost, 0.1f, half = false))
+                appendLine("R=40 色差 0.1 精确 fp16 " + disc(sources, 40f, boost, 0.1f, exact = true))
             }.trimEnd().also { sources.forEach { it.release() } }
         } finally {
             egl.release()
@@ -59,10 +63,10 @@ internal object BlurBench {
         return "%.3f ms（%s：%s）".format(total, label, passes.joinToString(" + ") { "%s %.3f".format(it.first, it.second) })
     }
 
-    private fun disc(sources: List<Target>, radius: Float, boost: Float, ca: Float = 0f): String {
+    private fun disc(sources: List<Target>, radius: Float, boost: Float, ca: Float = 0f, exact: Boolean = false, half: Boolean = true): String {
         val w = sources[0].w
         val h = sources[0].h
-        val key = RackDefocusShaders.discKey(radius, ca)
+        val key = RackDefocusShaders.discKey(radius, ca, exact)
         val f = key.f
         val layout = RackDefocusShaders.discLayout(key)
         val weights = RackDefocusShaders.discWeights(layout, radius / f, ca)
@@ -86,7 +90,7 @@ internal object BlurBench {
         val gather = Target(gw, gh)
         val out = Target(w, h)
         val pyramid = Program(GlslShaders.PYRAMID)
-        val disc = Program(GlslShaders.discFixed(layout))
+        val disc = Program(GlslShaders.discFixed(layout, half))
         val up = Program(GlslShaders.UPSAMPLE)
         try {
             val passes = measure { t, i ->

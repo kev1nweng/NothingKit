@@ -147,9 +147,12 @@ internal object RackDefocusShaders {
 
     /**
      * Which [discFixed] shader draws a disc: level 1/[f], whole radius [r] in its texels, and
-     * the aberration rounded up to [caStep] × [CA_STEP].
+     * the aberration rounded up to [caStep] × [CA_STEP]: one shader serves a range of discs, so an
+     * animated radius doesn't compile a shader per frame. With [exact] ≥ 0 it is instead built for
+     * that one radius (texels) and aberration [exactCa]: no taps that only a larger disc in the
+     * range would touch (R = 40: 64 taps instead of 76), for a radius that stays put.
      */
-    data class DiscKey(val f: Int, val r: Int, val caStep: Int)
+    data class DiscKey(val f: Int, val r: Int, val caStep: Int, val exact: Float = -1f, val exactCa: Float = 0f)
 
     /**
      * The key for a disc of [radius] full-resolution px: the finest level that gives the disc
@@ -157,11 +160,12 @@ internal object RackDefocusShaders {
      * had visibly soft edges even with the bicubic upscale), no finer than 1/4 (cost grows as
      * R²/f⁴), coarsened until the layout fits [MAX_DISC_TAPS].
      */
-    fun discKey(radius: Float, ca: Float): DiscKey {
+    fun discKey(radius: Float, ca: Float, exact: Boolean = false): DiscKey {
         val caStep = kotlin.math.ceil(ca / CA_STEP - 1e-4f).toInt().coerceAtLeast(0)
         var f = Integer.highestOneBit(kotlin.math.max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)
         while (true) {
-            val key = DiscKey(f, (radius / f).toInt(), caStep)
+            val r = radius / f
+            val key = if (exact) DiscKey(f, r.toInt(), caStep, r, ca) else DiscKey(f, r.toInt(), caStep)
             if (discLayout(key).taps <= MAX_DISC_TAPS) return key
             f *= 2
         }
@@ -227,9 +231,9 @@ internal object RackDefocusShaders {
     }
 
     fun discLayout(key: DiscKey): DiscLayout = layouts.getOrPut(key) {
-        val ca = key.caStep * CA_STEP
-        val touch = (key.r + 0.999f) * (1f + ca)
-        val fullAt = key.r * (1f - ca)
+        val ca = if (key.exact >= 0f) key.exactCa else key.caStep * CA_STEP
+        val touch = if (key.exact >= 0f) key.exact * (1f + ca) else (key.r + 0.999f) * (1f + ca)
+        val fullAt = (if (key.exact >= 0f) key.exact else key.r.toFloat()) * (1f - ca)
         val n = kotlin.math.ceil((touch + 3f) / 2f).toInt() + 1
         val all = ArrayList<Pair<Int, Int>>()
         for (j in -n..n) for (i in -n..n) if (quadCoverage(touch, 2 * i, 2 * j) > 0f) all += 2 * i to 2 * j
@@ -295,18 +299,26 @@ internal object RackDefocusShaders {
      * edge is antialiased by texel coverage. Compiled for one [DiscLayout]: offsets are constants (no uniform-array loop, no
      * per-tap edge clamp; the taps are texel centers, so CLAMP tiling already repeats the edge),
      * weights are uniforms. ≈40% faster than a uniform-array loop on Adreno 825; the 4×4 blocks cut the taps
-     * by another third. `block` is the quad image's [PYRAMID] with `stride` 2.
+     * by another third. `block` is the quad image's [PYRAMID] with `stride` 2. The color math is
+     * half precision (fp16 ALU runs at twice the rate on Adreno; HDR values stay under
+     * 1 / (1 − boost) and the 8-bit output hides fp16 rounding); coordinates stay float.
      */
-    fun discFixed(layout: DiscLayout) = COMMON + """
+    fun discFixed(layout: DiscLayout) = """
+        uniform half boost;
         uniform shader child;
         uniform shader block;
-        uniform float3 w[${layout.taps}];
-        float3 tap_child(float2 p) { return expand(decode(child.eval(p).rgb)); }
-        float3 tap_block(float2 p) { return expand(decode(block.eval(p).rgb)); }
+        uniform half3 w[${layout.taps}];
+        half3 expandEncoded(half3 c) {
+            half3 y = c * c;
+            return y / (1.0 - boost * max(max(y.r, y.g), y.b));
+        }
+        half3 tap_child(float2 p) { return expandEncoded(child.eval(p).rgb); }
+        half3 tap_block(float2 p) { return expandEncoded(block.eval(p).rgb); }
         half4 main(float2 xy) {
-            float3 sum = float3(0.0);
+            half3 sum = half3(0.0);
             ${discStatements(layout) { s, k, x, y -> "sum += w[$k] * tap_$s(xy + float2($x, $y));" }}
-            return half4(half3(encode(compress(sum))), 1.0);
+            sum = sum / (1.0 + boost * max(max(sum.r, sum.g), sum.b));
+            return half4(sqrt(max(sum, half3(0.0))), 1.0);
         }
     """
 }

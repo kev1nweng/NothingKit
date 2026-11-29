@@ -61,20 +61,32 @@ internal object GlslShaders {
         }
     """
 
-    fun discFixed(layout: RackDefocusShaders.DiscLayout) = HEAD + """
+    /** [RackDefocusShaders.discFixed]; [half] = false keeps the color math in highp to compare. */
+    fun discFixed(layout: RackDefocusShaders.DiscLayout, half: Boolean = true): String {
+        val c = if (half) "mediump" else "highp"
+        return """#version 300 es
+        precision highp float;
+        out vec4 fragColor;
+        uniform $c float boost;
         uniform sampler2D child;
         uniform sampler2D block;
         uniform vec2 childSize;
-        uniform vec3 w[${layout.taps}];
-        vec3 tap(sampler2D s, vec2 p) { return expand(decode(texture(s, p).rgb)); }
+        uniform $c vec3 w[${layout.taps}];
+        $c vec3 tap(sampler2D s, vec2 p) {
+            $c vec3 y = texture(s, p).rgb;
+            y = y * y;
+            return y / (1.0 - boost * max(max(y.r, y.g), y.b));
+        }
         void main() {
             vec2 inv = 1.0 / childSize;
             vec2 uv = gl_FragCoord.xy * inv;
-            vec3 sum = vec3(0.0);
+            $c vec3 sum = vec3(0.0);
             ${RackDefocusShaders.discStatements(layout) { s, k, x, y -> "sum += w[$k] * tap($s, uv + vec2($x.0, $y.0) * inv);" }}
-            fragColor = vec4(encode(compress(sum)), 1.0);
+            sum = sum / (1.0 + boost * max(max(sum.r, sum.g), sum.b));
+            fragColor = vec4(sqrt(max(sum, vec3(0.0))), 1.0);
         }
     """
+    }
 
     const val UPSAMPLE = """#version 300 es
         precision highp float;
