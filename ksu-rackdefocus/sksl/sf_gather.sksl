@@ -1,1 +1,54 @@
-uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}float2 x;float H;half4 g(float u,float v,float k){float w=clamp(H-k,0.,1.);if(w<=0.)return half4(0.);float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);float n=4.;if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}return half4(s*half(w),half(n*w));}half4 main(float2 xy){x=xy;float a=in_crossFade;H=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.)*.5+.5;half4 S=g(0.,0.,0.)*.25;S+=g(0.,1.,1.);S+=g(1.,1.,1.4);S+=g(0.,2.,2.);S+=g(1.,2.,2.2);S+=g(2.,2.,2.8);S+=g(0.,3.,3.);S+=g(1.,3.,3.2);S+=g(2.,3.,3.6);S+=g(0.,4.,4.);S+=g(1.,4.,4.1);S+=g(3.,3.,4.2);S+=g(2.,4.,4.5);S+=g(0.,5.,5.);S+=g(3.,4.,5.);S+=g(1.,5.,5.1);S+=g(2.,5.,5.4);S+=g(4.,4.,5.7);S+=g(3.,5.,5.8);S+=g(0.,6.,6.);S+=g(1.,6.,6.1);S+=g(2.,6.,6.3);S+=g(4.,5.,6.4);half3 c=S.rgb/S.a;c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));return half4(c*half(a),half(a));}
+uniform shader child;
+uniform float in_blurOffset;
+uniform float in_crossFade;
+uniform float in_weightedCrossFade;
+float2 x;
+float3 H;
+half3 S;
+float3 W;
+half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}
+void g(float u,float v,float k){
+float3 w=clamp(H-k,0.,1.);
+if(w.r<=0.)return;
+float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;
+half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);
+float n=4.;
+if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}
+S+=s*half3(w);
+W+=n*w;}
+half4 main(float2 xy){
+x=xy;
+float a=in_crossFade;
+float R=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.);
+H=R*float3(1.1,1.,0.9)*.5+.5;
+W=min(H,1.);
+S=e(x)*half3(W);
+g(0.,1.,1.);
+g(1.,1.,1.414);
+g(0.,2.,2.);
+g(1.,2.,2.236);
+g(2.,2.,2.828);
+g(0.,3.,3.);
+g(1.,3.,3.162);
+g(2.,3.,3.606);
+g(0.,4.,4.);
+g(1.,4.,4.123);
+g(3.,3.,4.243);
+g(2.,4.,4.472);
+g(0.,5.,5.);
+g(3.,4.,5.);
+g(1.,5.,5.099);
+g(2.,5.,5.385);
+g(4.,4.,5.657);
+g(3.,5.,5.831);
+g(0.,6.,6.);
+g(1.,6.,6.083);
+g(2.,6.,6.325);
+g(4.,5.,6.403);
+g(3.,6.,6.708);
+g(0.,7.,7.);
+g(1.,7.,7.071);
+g(5.,5.,7.071);
+half3 c=S/half3(W);
+c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));
+return half4(c*half(a),half(a));}

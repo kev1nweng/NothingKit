@@ -13,7 +13,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SHADERS = [("quarter.sksl", "sf_quarter.sksl"), ("half.sksl", "sf_half.sksl"), ("upsample.sksl", "sf_gather.sksl")]
+# Replaced in place (no longer than the stock text)…
+SHADERS = [("quarter.sksl", "sf_quarter.sksl"), ("half.sksl", "sf_half.sksl")]
+# …and moved: the up-sample shader is replaced by a longer one placed after the first segment.
+MOVED = ("upsample.sksl", "sf_gather.sksl")
 
 
 def fail(msg):
@@ -71,6 +74,38 @@ def vaddr_to_offset(elf, vaddr):
     fail(f"vaddr {vaddr:#x} not in a LOAD segment")
 
 
+def offset_to_vaddr(elf, off):
+    phoff, = struct.unpack_from("<Q", elf, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", elf, 0x36)
+    for i in range(phnum):
+        p_type, _, p_off, va, _, filesz, _, _ = struct.unpack_from("<IIQQQQQQ", elf, phoff + i * phentsize)
+        if p_type == 1 and p_off <= off < p_off + filesz:
+            return off - p_off + va
+    fail(f"offset {off:#x} not in a LOAD segment")
+
+
+def first_load(elf):
+    """(phdr offset, p_offset, p_vaddr, p_filesz, next LOAD's vaddr) of the first LOAD segment."""
+    phoff, = struct.unpack_from("<Q", elf, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", elf, 0x36)
+    loads = []
+    for i in range(phnum):
+        ph = phoff + i * phentsize
+        p_type, flags, p_off, va, _, filesz, memsz, _ = struct.unpack_from("<IIQQQQQQ", elf, ph)
+        if p_type == 1:
+            loads.append((va, ph, p_off, filesz, memsz, flags))
+    loads.sort()
+    va, ph, p_off, filesz, memsz, flags = loads[0]
+    if filesz != memsz or flags != 4:  # PF_R only
+        fail("first LOAD segment isn't plain read-only")
+    return ph, p_off, va, filesz, loads[1][0]
+
+
+def section_range(elf, name):
+    s = sections(elf)[name]
+    return s[4], s[3], s[5]  # sh_offset, sh_addr, sh_size
+
+
 def fmov_imm(insn):
     """imm8 and Rd if [insn] is `fmov Sd, #imm`, else None."""
     if insn & 0xFFE01FE0 == 0x1E201000:
@@ -96,6 +131,59 @@ def main():
         if len(new) > len(stock):
             fail(f"{new_name} is {len(new)} bytes, longer than the stock {len(stock)}")
         elf[at:at + len(stock)] = new + b" " * (len(stock) - len(new))
+
+    # 1b. The gather shader doesn't fit the stock text's space. The static initializer builds the
+    #     SkString as SkString(text, len): `adrp xN; add xN, xN, #lo; …; mov w1, #len`. Point it at
+    #     a copy placed in the zero padding after the first (read-only) LOAD segment, which is
+    #     grown to cover it.
+    stock = (HERE / "stock" / MOVED[0]).read_bytes()
+    new = (HERE / "sksl" / MOVED[1]).read_bytes()
+    old_at = unique(elf, b"\0" + stock + b"\0", f"stock {MOVED[0]}") + 1
+    old_va = offset_to_vaddr(elf, old_at)
+    text_off, text_va, text_size = section_range(elf, ".text")
+    words = struct.unpack_from(f"<{text_size // 4}I", elf, text_off)
+    refs = []
+    for n in range(len(words) - 6):
+        w = words[n]
+        if w & 0x9F000000 != 0x90000000:  # adrp
+            continue
+        rd = w & 0x1F
+        pc = text_va + 4 * n
+        imm = ((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)
+        if imm & (1 << 20):
+            imm -= 1 << 21
+        page = (pc & ~0xFFF) + (imm << 12)
+        add = words[n + 1]
+        if add & 0xFFC00000 != 0x91000000 or add & 0x1F != rd or (add >> 5) & 0x1F != rd:
+            continue
+        if page + ((add >> 10) & 0xFFF) != old_va:
+            continue
+        for m in range(n + 2, n + 6):
+            if words[m] == 0x52800001 | (len(stock) << 5):  # movz w1, #len
+                refs.append((n, m))
+    if len(refs) != 1:
+        fail(f"{MOVED[0]} constructor: {len(refs)} candidates")
+    seg = first_load(elf)
+    ph, p_off, p_va, p_filesz, next_va = seg
+    if p_off != 0 or p_va != 0:
+        fail("first LOAD segment isn't at offset 0")
+    at = (p_filesz + 15) & ~15
+    end = at + len(new) + 1
+    if end > next_va or any(elf[p_filesz:end]):
+        fail(f"no room after the first segment ({next_va - at} bytes free, {len(new) + 1} needed)")
+    if len(new) > 0xFFFF:
+        fail("gather shader longer than a movz immediate")
+    elf[at:at + len(new)] = new
+    elf[at + len(new)] = 0
+    struct.pack_into("<QQ", elf, ph + 0x20, end, end)  # p_filesz, p_memsz
+    n, m = refs[0]
+    pc = text_va + 4 * n
+    rd = words[n] & 0x1F
+    delta = ((at & ~0xFFF) - (pc & ~0xFFF)) >> 12
+    adrp = 0x90000000 | ((delta & 3) << 29) | (((delta >> 2) & 0x7FFFF) << 5) | rd
+    add = 0x91000000 | ((at & 0xFFF) << 10) | (rd << 5) | rd
+    struct.pack_into("<II", elf, text_off + 4 * n, adrp, add)
+    struct.pack_into("<I", elf, text_off + 4 * m, 0x52800001 | (len(new) << 5))
 
     # 2. kScales {4, 8, 16, 32} → all 4: every intermediate surface stays at 1/4.
     at = unique(elf, struct.pack("<4f", 4, 8, 16, 32), "kScales")

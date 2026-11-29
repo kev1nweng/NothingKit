@@ -2,7 +2,10 @@
 
 RackDefocus (the lens-defocus blur from Blur Lab) as SurfaceFlinger's window blur, by patching a
 copy of the phone's own `/system/bin/surfaceflinger` and bind-mounting it. No code is injected:
-`patch.py` rewrites the three `KawaseBlurDualFilterV2` shaders and two constants.
+`patch.py` rewrites the three `KawaseBlurDualFilterV2` shaders and two constants, and moves the
+up-sample shader's text (the gather is longer than the stock 1093 bytes) into the zero padding after
+the first read-only LOAD segment, which it grows to cover it, repointing the static initializer's
+`adrp`/`add`/`mov w1, #len` that build that `SkString`.
 
 - `kScales` {4, 8, 16, 32} → all 4: every intermediate surface stays at 1/4.
 - `filterDepth = min(3, …)` → `min(1, …)` in `generateTemporaryImage`: one down and one up pass.
@@ -12,8 +15,10 @@ copy of the phone's own `/system/bin/surfaceflinger` and bind-mounting it. No co
   in `stock/` (copied from AOSP android17-release), which it replaces in place.
 
 Blur Lab's benchmark runs both pipelines with SF's uniforms (Adreno 825, whole screen, same run):
-SF radius 102: stock V2 ≈ 0.75 ms, RackDefocus ≈ 1.22 ms (gather ≈ 0.81 ms; a loop over the disc
-cost ≈ 1.35 ms); radius 51: ≈ 0.45 vs ≈ 0.66 ms.
+SF radius 102: stock V2 ≈ 0.75 ms, RackDefocus ≈ 1.35–1.47 ms (gather ≈ 0.95 ms; 0.81 ms without
+aberration, ≈ 1.35 ms as a loop over the disc); radius 51: ≈ 0.43 vs ≈ 0.64 ms. The remaining gap to
+Blur Lab's best gather is the 4×4 block image (80 vs ≈ 140 taps), which SF's fixed pass structure has
+no pass or second input for.
 
 Every site is found by content (stock shader text, the kScales floats, the clamp's instruction
 pattern inside the function named by the binary's MiniDebugInfo) and must match exactly once, or
