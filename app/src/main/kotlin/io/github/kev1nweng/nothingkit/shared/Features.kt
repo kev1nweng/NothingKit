@@ -162,14 +162,6 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
-    val LAUNCHER_DRAWER_CLOSE_EXPO = Feature(
-        key = "launcher_drawer_close_expo",
-        category = Category.NAVIGATION,
-        title = "应用抽屉收起 easeOutExpo",
-        summary = "应用抽屉收起也改为跟随松手速度的 easeOutExpo，并限速过滤过快的甩动。不开启则保留 Nothing 原本的收起动画",
-        targets = setOf(Packages.NOTHING_LAUNCHER),
-    )
-
     val BACK_GESTURE_AOSP_STYLE = Feature(
         key = "back_gesture_aosp_style",
         category = Category.NAVIGATION,
@@ -249,7 +241,6 @@ object Features {
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
         LAUNCHER_ANIM_EXPO,
-        LAUNCHER_DRAWER_CLOSE_EXPO,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,
         SHADE_QS_EXPO,

@@ -40,7 +40,7 @@ import kotlin.math.pow
  *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with an
  *   easeOutExpo whose initial speed matches the finger's, its duration clamped to [OPEN_MS] /
  *   [CLOSE_MS]. Atomic transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. Closing
- *   (ALL_APPS → NORMAL) is a separate switch ([DrawerClose]), off by default. The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
+ *   (ALL_APPS → NORMAL) is only filtered with the internal [FILTER_DRAWER_CLOSE] flag (off). The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
  *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
  *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time. In both, the drawer
  *   fade, scrim and blur depth follow the whole progress and the hotseat fades over half of it,
@@ -109,16 +109,16 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
         runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
+        if (FILTER_DRAWER_CLOSE) {
+            runCatching { hookDrawer(ctx, open = false) }.onFailure { ctx.logError("App drawer close hook failed", it) }
+        }
     }
 
     /**
-     * The drawer's close direction (ALL_APPS → NORMAL), a separate switch so the close can stay
-     * Nothing's own. Installs the same filters as the open direction, for closing gestures only.
+     * Internal flag: also filter the drawer's close (ALL_APPS → NORMAL) the same way. Off, the close
+     * stays Nothing's own animation.
      */
-    object DrawerClose : Hook {
-        override val feature = Features.LAUNCHER_DRAWER_CLOSE_EXPO
-        override fun install(ctx: HookContext) = hookDrawer(ctx, open = false)
-    }
+    private const val FILTER_DRAWER_CLOSE = false
 
     /** Max drawer progress per ms while dragging (a full open in 150ms): only extreme flicks. */
     private const val MAX_DRAG_SPEED = 1f / 150f
