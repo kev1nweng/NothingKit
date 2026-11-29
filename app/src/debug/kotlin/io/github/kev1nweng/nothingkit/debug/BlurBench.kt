@@ -36,6 +36,7 @@ internal object BlurBench {
                     appendLine("R=${radius.toInt()}  圆盘 " + disc(sources, radius, boost))
                     appendLine("      Dual Kawase " + kawase(sources, if (radius > 60f) 4 else 3))
                 }
+                for (ca in listOf(0.05f, 0.1f, 0.2f)) appendLine("R=40 色差 $ca  " + disc(sources, 40f, boost, ca))
             }.trimEnd().also { sources.forEach { it.release() } }
         } finally {
             egl.release()
@@ -58,12 +59,13 @@ internal object BlurBench {
         return "%.3f ms（%s：%s）".format(total, label, passes.joinToString(" + ") { "%s %.3f".format(it.first, it.second) })
     }
 
-    private fun disc(sources: List<Target>, radius: Float, boost: Float): String {
+    private fun disc(sources: List<Target>, radius: Float, boost: Float, ca: Float = 0f): String {
         val w = sources[0].w
         val h = sources[0].h
-        val (f, _) = RackDefocusShaders.discPlan(radius)
-        val layout = RackDefocusShaders.discLayout((radius / f).toInt())
-        val weights = RackDefocusShaders.discWeights(layout, radius / f)
+        val key = RackDefocusShaders.discKey(radius, ca)
+        val f = key.f
+        val layout = RackDefocusShaders.discLayout(key)
+        val weights = RackDefocusShaders.discWeights(layout, radius / f, ca)
         val gw = ceil(w / f.toFloat()).toInt()
         val gh = ceil(h / f.toFloat()).toInt()
         // Pyramid levels 1/2 … 1/f, then the quad average at 1/f.
@@ -104,7 +106,7 @@ internal object BlurBench {
                 t.pass("取样") {
                     disc.draw(gather, "child" to quad, "block" to block) {
                         u1("boost", boost)
-                        GLES30.glUniform1fv(loc("w"), weights.size, weights, 0)
+                        GLES30.glUniform3fv(loc("w"), layout.taps, weights, 0)
                     }
                 }
                 t.pass("放大") {

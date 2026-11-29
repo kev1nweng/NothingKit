@@ -65,7 +65,7 @@ internal object GlslShaders {
         uniform sampler2D child;
         uniform sampler2D block;
         uniform vec2 childSize;
-        uniform float w[${layout.taps}];
+        uniform vec3 w[${layout.taps}];
         vec3 tap(sampler2D s, vec2 p) { return expand(decode(texture(s, p).rgb)); }
         void main() {
             vec2 inv = 1.0 / childSize;

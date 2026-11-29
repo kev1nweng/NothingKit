@@ -60,11 +60,9 @@ class BlurLabView(context: Context) : View(context) {
         private set
     private val downShader = RuntimeShader(RackDefocusShaders.DOWNSAMPLE)
     private val bokehShader = RuntimeShader(RackDefocusShaders.BOKEH)
-    private val discShader = RuntimeShader(RackDefocusShaders.DISC)
     private val pyramidShader = RuntimeShader(RackDefocusShaders.PYRAMID)
-    private val discTapBuffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4)
-    /** [RackDefocusShaders.discFixed] per (level, whole radius in texels): compiled once each. */
-    private val fixedShaders = HashMap<Pair<Int, Int>, Pair<RackDefocusShaders.DiscLayout, RuntimeShader>>()
+    /** [RackDefocusShaders.discFixed] per [RackDefocusShaders.DiscKey]: compiled once each. */
+    private val discShaders = HashMap<RackDefocusShaders.DiscKey, Pair<RackDefocusShaders.DiscLayout, RuntimeShader>>()
     private val downPaint = Paint().apply { shader = downShader }
     private val prefilterCache = HashMap<Int, BitmapShader>()
     private var cacheBoost = Float.NaN
@@ -252,32 +250,19 @@ class BlurLabView(context: Context) : View(context) {
     }
 
     private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
-        val (f, taps) = RackDefocusShaders.discPlan(radius)
-        if (p.ca <= 0f) {
-            // Constant-offset shader for this whole radius; quads plus 4×4 blocks.
-            val r = radius / f
-            val (layout, shader) = fixedShaders.getOrPut(f to r.toInt()) {
-                val l = RackDefocusShaders.discLayout(r.toInt())
-                l to RuntimeShader(RackDefocusShaders.discFixed(l))
-            }
-            shader.setInputShader("child", pyramid(f, p.boost))
-            shader.setInputShader("block", pyramid(f, p.boost, block = true))
-            shader.setFloatUniform("boost", p.boost)
-            shader.setFloatUniform("w", RackDefocusShaders.discWeights(layout, r))
-            drawGather(canvas, img, shader, f, radius, 0.5f)
-            return
+        val key = RackDefocusShaders.discKey(radius, p.ca)
+        val f = key.f
+        val (layout, shader) = discShaders.getOrPut(key) {
+            val l = RackDefocusShaders.discLayout(key)
+            l to RuntimeShader(RackDefocusShaders.discFixed(l))
         }
-        discTapBuffer.fill(0f)
-        taps.copyInto(discTapBuffer)
-        discShader.setInputShader("child", pyramid(f, p.boost))
-        discShader.setFloatUniform("boost", p.boost)
-        discShader.setIntUniform("count", taps.size / 4)
-        discShader.setFloatUniform("taps", discTapBuffer)
-        discShader.setFloatUniform("ca", p.ca)
-        discShader.setFloatUniform("maxXY", ceil(width / f.toFloat()) - 0.5f, ceil(height / f.toFloat()) - 0.5f)
+        shader.setInputShader("child", pyramid(f, p.boost))
+        shader.setInputShader("block", pyramid(f, p.boost, block = true))
+        shader.setFloatUniform("boost", p.boost)
+        shader.setFloatUniform("w", RackDefocusShaders.discWeights(layout, radius / f, p.ca))
         // The taps' disc is centered half a texel to the bottom right: output texel u shows the
         // content around u + 0.5, so it is drawn half a texel further along.
-        drawGather(canvas, img, discShader, f, radius, 0.5f)
+        drawGather(canvas, img, shader, f, radius, 0.5f)
     }
 
     override fun onDetachedFromWindow() {

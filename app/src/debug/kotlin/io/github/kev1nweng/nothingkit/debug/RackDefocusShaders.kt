@@ -11,7 +11,7 @@ package io.github.kev1nweng.nothingkit.debug
  *    away; each level is tonemapped back for its 8-bit layer. A last step at that level averages
  *    each texel with its right/bottom neighbours (the disc's quads). Every source pixel is read once
  *    (a single 16×16-box pass read each 4 times and cost ≈2.2ms at 1/8 on Adreno 825).
- * 2. [DISC] (the main mode) reads every texel of the disc at that level, 2×2 quads at a time:
+ * 2. [discFixed] (the main mode) reads every texel of the disc at that level, 2×2 quads at a time:
  *    each quad-average texel already holds its quad's HDR average, so the gather reads texel
  *    centers only. A bilinear 2×2 tap would average the 8-bit
  *    encoded values before expansion: darker, and striped where texture alternates per texel.
@@ -20,7 +20,8 @@ package io.github.kev1nweng.nothingkit.debug
  *    [BOKEH] is the first attempt, kept for comparison: a sparse golden-angle spiral, which has to
  *    gather from a level as coarse as its tap spacing (≈ R·√(π/N)) and still aliases or, jittered,
  *    turns grainy.
- * Optional axial chromatic aberration gives each channel its own disc radius (3 reads per tap).
+ * Optional axial chromatic aberration gives each channel its own disc radius; every tap is still
+ * read once and weighed per channel.
  * The result is drawn upscaled over the original, cross-faded at small radii.
  */
 internal object RackDefocusShaders {
@@ -138,16 +139,30 @@ internal object RackDefocusShaders {
     /** Smallest disc radius, in gather-level texels, that still reads as round. */
     private const val MIN_DISC_TEXELS = 8f
 
+    /** Most taps a [discFixed] shader takes; the level gets coarser until the disc fits. */
+    const val MAX_DISC_TAPS = 160
+
+    /** Chromatic-aberration steps the disc layouts are built for. */
+    private const val CA_STEP = 0.02f
+
     /**
-     * Level (1/f) and taps for a disc of [radius] full-resolution px: the finest level that gives
-     * the disc ≥ [MIN_DISC_TEXELS] of radius (coarser draws it as a blocky polygon, and 5 at 1/8 for
-     * R = 40 had visibly soft edges even with the bicubic upscale), no finer than 1/4 (cost grows as R²/f⁴), coarsened until the disc
-     * fits [MAX_DISC_TAPS].
+     * Which [discFixed] shader draws a disc: level 1/[f], whole radius [r] in its texels, and
+     * the aberration rounded up to [caStep] × [CA_STEP].
      */
-    fun discPlan(radius: Float): Pair<Int, FloatArray> {
+    data class DiscKey(val f: Int, val r: Int, val caStep: Int)
+
+    /**
+     * The key for a disc of [radius] full-resolution px: the finest level that gives the disc
+     * ≥ [MIN_DISC_TEXELS] of radius (coarser draws it as a blocky polygon, and 5 at 1/8 for R = 40
+     * had visibly soft edges even with the bicubic upscale), no finer than 1/4 (cost grows as
+     * R²/f⁴), coarsened until the layout fits [MAX_DISC_TAPS].
+     */
+    fun discKey(radius: Float, ca: Float): DiscKey {
+        val caStep = kotlin.math.ceil(ca / CA_STEP - 1e-4f).toInt().coerceAtLeast(0)
         var f = Integer.highestOneBit(kotlin.math.max(1, (radius / MIN_DISC_TEXELS).toInt())).coerceAtLeast(4)
         while (true) {
-            discTaps(radius / f)?.let { return f to it }
+            val key = DiscKey(f, (radius / f).toInt(), caStep)
+            if (discLayout(key).taps <= MAX_DISC_TAPS) return key
             f *= 2
         }
     }
@@ -186,79 +201,20 @@ internal object RackDefocusShaders {
         }
     """
 
-    /** Most disc taps [DISC] takes; the level gets coarser until the disc fits. */
-    const val MAX_DISC_TAPS = 160
-
     /**
-     * Dense disc gather: every texel of the disc at the gather level, read as 2×2 quads from a
-     * prefilter whose texels already average their quad (in HDR), so each tap is one texel-center
-     * read with the quad's coverage weight (offsets and weights from [discTaps]). No sparse
-     * sampling, so no aliasing or noise; the edge is antialiased by texel coverage.
-     */
-    val DISC = COMMON + """
-        uniform shader child;
-        uniform int count;
-        uniform float4 taps[$MAX_DISC_TAPS];
-        uniform float ca;
-        uniform float2 maxXY;
-        float3 tap(float2 p) { return expand(decode(child.eval(clamp(p, float2(0.5), maxXY)).rgb)); }
-        half4 main(float2 xy) {
-            float3 sum = float3(0.0);
-            for (int i = 0; i < $MAX_DISC_TAPS; i++) {
-                if (i >= count) break;
-                float4 t = taps[i];
-                if (ca > 0.0) {
-                    sum.r += t.z * tap(xy + t.xy * (1.0 + ca)).r;
-                    sum.g += t.z * tap(xy + t.xy).g;
-                    sum.b += t.z * tap(xy + t.xy * (1.0 - ca)).b;
-                } else {
-                    sum += t.z * tap(xy + t.xy);
-                }
-            }
-            return half4(half3(encode(compress(sum))), 1.0);
-        }
-    """
-
-    /**
-     * Taps for [DISC] for a disc of [radius] gather-level texels, as (x, y, weight, 0), weights
-     * summing to 1: one per 2×2 quad (inside the disc all four texels weigh 1, so grouping is
-     * exact; at the edge the quad takes their summed coverage). Offsets are the quads' first
-     * texels, read at texel centers. The disc is centered at (0.5, 0.5) so the quads tile it, so the
-     * output shows the content half a texel to the bottom right; the caller draws it shifted by
-     * that half texel.
-     */
-    fun discTaps(radius: Float): FloatArray? {
-        val n = kotlin.math.ceil((radius + 1f) / 2f).toInt() + 1
-        val out = ArrayList<Float>()
-        var total = 0f
-        for (j in -n..n) for (i in -n..n) {
-            var sum = 0f
-            for (t in 0..3) {
-                val dx = 2 * i + (t and 1) - 0.5f
-                val dy = 2 * j + (t shr 1) - 0.5f
-                sum += (radius + 0.5f - kotlin.math.sqrt(dx * dx + dy * dy)).coerceIn(0f, 1f)
-            }
-            if (sum <= 0f) continue
-            out += listOf(2f * i, 2f * j, sum, 0f)
-            total += sum
-        }
-        // A disc under ~0.2 texels covers no texel center: fall back to the center quad.
-        if (total <= 0f) return floatArrayOf(0f, 0f, 1f, 0f)
-        if (out.size / 4 > MAX_DISC_TAPS) return null
-        for (k in 2 until out.size step 4) out[k] = out[k] / total
-        return out.toFloatArray()
-    }
-
-    /**
-     * A fixed tap layout for [DISC_FIXED], valid for disc radii in [r, r + 1) gather texels:
-     * [quads] are every 2×2 quad the larger disc touches, [blocks] the 4×4 blocks (4 quads) that the
-     * smaller disc already covers fully, read once from the block-average image. Grouping full
-     * texels is exact, so the result equals the all-quads gather. Offsets are first texels, as
-     * (x, y) pairs, in row order for the texture cache.
+     * A fixed tap layout for [discFixed], valid for every disc its [DiscKey] covers (radius in
+     * [r, r + 1) texels, aberration up to the key's step): [quads] are every 2×2 quad the largest
+     * (red) disc touches, [blocks] the 4×4 blocks (4 quads) the smallest (blue) disc already
+     * covers fully, read once from the block-average image. Grouping full texels is exact, so the
+     * result equals the all-quads gather. Each tap is read once for all three channels, which
+     * weigh it by their own disc's coverage, so aberration only adds the red disc's wider rim.
+     * Offsets are first texels, as (x, y) pairs, in row order for the texture cache.
      */
     class DiscLayout(val quads: IntArray, val blocks: IntArray) {
         val taps get() = (quads.size + blocks.size) / 2
     }
+
+    private val layouts = java.util.concurrent.ConcurrentHashMap<DiscKey, DiscLayout>()
 
     private fun quadCoverage(radius: Float, x: Int, y: Int): Float {
         var sum = 0f
@@ -270,11 +226,14 @@ internal object RackDefocusShaders {
         return sum
     }
 
-    fun discLayout(r: Int): DiscLayout {
-        val n = (r + 3) / 2 + 1
+    fun discLayout(key: DiscKey): DiscLayout = layouts.getOrPut(key) {
+        val ca = key.caStep * CA_STEP
+        val touch = (key.r + 0.999f) * (1f + ca)
+        val fullAt = key.r * (1f - ca)
+        val n = kotlin.math.ceil((touch + 3f) / 2f).toInt() + 1
         val all = ArrayList<Pair<Int, Int>>()
-        for (j in -n..n) for (i in -n..n) if (quadCoverage(r + 0.999f, 2 * i, 2 * j) > 0f) all += 2 * i to 2 * j
-        val full = all.filter { quadCoverage(r.toFloat(), it.first, it.second) >= 4f }.toSet()
+        for (j in -n..n) for (i in -n..n) if (quadCoverage(touch, 2 * i, 2 * j) > 0f) all += 2 * i to 2 * j
+        val full = all.filter { quadCoverage(fullAt, it.first, it.second) >= 4f }.toSet()
         var best: Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>>? = null
         for (ox in intArrayOf(0, 2)) for (oy in intArrayOf(0, 2)) {
             val blocks = ArrayList<Pair<Int, Int>>()
@@ -291,21 +250,32 @@ internal object RackDefocusShaders {
             if (best == null || blocks.size + quads.size < best.first.size + best.second.size) best = quads to blocks
         }
         fun flat(l: List<Pair<Int, Int>>) = l.sortedWith(compareBy({ it.second }, { it.first })).flatMap { listOf(it.first, it.second) }.toIntArray()
-        return DiscLayout(flat(best!!.first), flat(best.second))
+        DiscLayout(flat(best!!.first), flat(best.second))
     }
 
-    /** Weights for [layout] at [radius] gather texels (quads, then blocks), summing to 1. */
-    fun discWeights(layout: DiscLayout, radius: Float): FloatArray {
-        val w = FloatArray(layout.taps)
-        for (k in 0 until layout.quads.size / 2) w[k] = quadCoverage(radius, layout.quads[2 * k], layout.quads[2 * k + 1])
-        for (k in layout.quads.size / 2 until w.size) w[k] = 16f
-        val total = w.sum()
-        if (total <= 0f) {
-            // A disc under ~0.2 texels covers no texel center: the center quad alone.
-            for (k in 0 until layout.quads.size / 2) if (layout.quads[2 * k] == 0 && layout.quads[2 * k + 1] == 0) w[k] = 1f
-            return w
+    /**
+     * Per-channel weights (r, g, b per tap: quads, then blocks) for [layout] at [radius] gather
+     * texels; each channel sums to 1. Axial aberration: red's disc is (1 + [ca])× green's, blue's
+     * (1 − [ca])×.
+     */
+    fun discWeights(layout: DiscLayout, radius: Float, ca: Float): FloatArray {
+        val w = FloatArray(layout.taps * 3)
+        val q = layout.quads.size / 2
+        for ((c, scale) in floatArrayOf(1f + ca, 1f, 1f - ca).withIndex()) {
+            val r = radius * scale
+            var total = 0f
+            for (k in 0 until layout.taps) {
+                val v = if (k < q) quadCoverage(r, layout.quads[2 * k], layout.quads[2 * k + 1]) else 16f
+                w[3 * k + c] = v
+                total += v
+            }
+            if (total <= 0f) {
+                // A disc under ~0.2 texels covers no texel center: the center quad alone.
+                for (k in 0 until q) if (layout.quads[2 * k] == 0 && layout.quads[2 * k + 1] == 0) w[3 * k + c] = 1f
+            } else {
+                for (k in 0 until layout.taps) w[3 * k + c] /= total
+            }
         }
-        for (k in w.indices) w[k] /= total
         return w
     }
 
@@ -319,15 +289,18 @@ internal object RackDefocusShaders {
     }
 
     /**
-     * [DISC] compiled for one [DiscLayout]: offsets are constants (no uniform-array loop, no
+     * The dense disc gather: every texel of the disc at the gather level, read as 2×2 quads from a
+     * prefilter whose texels already average their quad (in HDR), so each tap is one texel-center
+     * read with the quad's coverage weight; no sparse sampling, so no aliasing or noise, and the
+     * edge is antialiased by texel coverage. Compiled for one [DiscLayout]: offsets are constants (no uniform-array loop, no
      * per-tap edge clamp; the taps are texel centers, so CLAMP tiling already repeats the edge),
-     * weights are uniforms. ≈40% faster than the loop on Adreno 825; the 4×4 blocks cut the taps
+     * weights are uniforms. ≈40% faster than a uniform-array loop on Adreno 825; the 4×4 blocks cut the taps
      * by another third. `block` is the quad image's [PYRAMID] with `stride` 2.
      */
     fun discFixed(layout: DiscLayout) = COMMON + """
         uniform shader child;
         uniform shader block;
-        uniform float w[${layout.taps}];
+        uniform float3 w[${layout.taps}];
         float3 tap_child(float2 p) { return expand(decode(child.eval(p).rgb)); }
         float3 tap_block(float2 p) { return expand(decode(block.eval(p).rgb)); }
         half4 main(float2 xy) {
