@@ -138,6 +138,15 @@ object DrawerBlurHook : Hook {
         childPosition = recycler.getMethod("getChildAdapterPosition", View::class.java)
         getAdapter = recycler.getMethod("getAdapter")
         itemCount = getAdapter.returnType.getMethod("getItemCount")
+        // Scrolling redraws only the list's own display list; redraw the container too so the fade
+        // strength follows.
+        val appsListClass = ctx.findClass("com.nothing.launcher.allapps.search.NTAllAppsRecyclerView")
+        ctx.module.hook(recycler.getDeclaredMethod("dispatchOnScrolled", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
+            .intercept { chain ->
+                val result = chain.proceed()
+                if (appsListClass.isInstance(chain.thisObject)) ((chain.thisObject as View).parent as? View)?.invalidate()
+                result
+            }
         // The list's bottom edge: faded out [MASK_GAP_DP] above the search bar. Drawn by the drawer
         // container, so the list's stretch overscroll (which scales the list's own drawing) leaves
         // it in place; it fades away as the list reaches its end.
@@ -165,11 +174,11 @@ object DrawerBlurHook : Hook {
             val edge = barPos[1] - hostPos[1] - MASK_GAP_DP * density
             if (edge <= listPos[1] - hostPos[1] || edge >= listBottom) return@intercept chain.proceed()
             val fade = FADE_DP * density
-            // Fade strength from how far the last item still reaches past the edge (measured: the list
-            // runs on under the search bar, and RecyclerView's scroll range is only an estimate).
-            // Nothing's own bottom padding already ends the list just above the edge.
+            // Fade strength from the scroll distance left: RecyclerView ends with the last item's
+            // bottom at its content bottom (height − paddingBottom). Measured from the laid-out item,
+            // since the scroll range is only an estimate.
             val strength = lastItemBottom(list)?.let { bottom ->
-                ((bottom + listPos[1] - hostPos[1] - edge) / fade).coerceIn(0f, 1f)
+                ((bottom - (list.height - list.paddingBottom)) / fade).coerceIn(0f, 1f)
             } ?: 1f
             val save = canvas.saveLayer(null, null)
             try {
