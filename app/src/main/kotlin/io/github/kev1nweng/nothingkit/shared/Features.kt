@@ -246,6 +246,22 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val VOLUME_DIALOG_BLUR = Feature(
+        key = "volume_dialog_blur",
+        category = Category.SOUND,
+        title = R.string.feature_volume_dialog_blur_title,
+        summary = R.string.feature_volume_dialog_blur_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
+    val VOLUME_DIALOG_EXPO = Feature(
+        key = "volume_dialog_expo",
+        category = Category.SOUND,
+        title = R.string.feature_volume_dialog_expo_title,
+        summary = R.string.feature_volume_dialog_expo_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val AOSP_UI_SOUNDS = Feature(
         key = "aosp_ui_sounds",
         category = Category.SOUND,
@@ -312,6 +328,8 @@ object Features {
         DRAWER_BLUR,
         DRAWER_BACK,
         APP_TRANSITION_BLUR,
+        VOLUME_DIALOG_BLUR,
+        VOLUME_DIALOG_EXPO,
         AOSP_UI_SOUNDS,
         HAPTIC_NO_THROTTLE,
         SARASA_FONT,
