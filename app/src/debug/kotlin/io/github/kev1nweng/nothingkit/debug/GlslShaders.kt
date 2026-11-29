@@ -28,10 +28,11 @@ internal object GlslShaders {
         uniform vec2 childSize;
         uniform float scale;
         uniform float bias;
+        uniform float stride;
         vec3 tap(vec2 p) { return expand(decode(texture(child, p / childSize).rgb)); }
         void main() {
             vec2 b = gl_FragCoord.xy * scale + bias;
-            vec3 s = tap(b) + tap(b + vec2(1.0, 0.0)) + tap(b + vec2(0.0, 1.0)) + tap(b + vec2(1.0, 1.0));
+            vec3 s = tap(b) + tap(b + vec2(stride, 0.0)) + tap(b + vec2(0.0, stride)) + tap(b + vec2(stride, stride));
             fragColor = vec4(encode(compress(s * 0.25)), 1.0);
         }
     """
@@ -60,21 +61,17 @@ internal object GlslShaders {
         }
     """
 
-    val DISC = HEAD + """
+    fun discFixed(layout: RackDefocusShaders.DiscLayout) = HEAD + """
         uniform sampler2D child;
+        uniform sampler2D block;
         uniform vec2 childSize;
-        uniform int count;
-        uniform vec4 taps[${RackDefocusShaders.MAX_DISC_TAPS}];
-        uniform vec2 maxXY;
-        vec3 tap(vec2 p) { return expand(decode(texture(child, clamp(p, vec2(0.5), maxXY) / childSize).rgb)); }
+        uniform float w[${layout.taps}];
+        vec3 tap(sampler2D s, vec2 p) { return expand(decode(texture(s, p).rgb)); }
         void main() {
-            vec2 xy = gl_FragCoord.xy;
+            vec2 inv = 1.0 / childSize;
+            vec2 uv = gl_FragCoord.xy * inv;
             vec3 sum = vec3(0.0);
-            for (int i = 0; i < ${RackDefocusShaders.MAX_DISC_TAPS}; i++) {
-                if (i >= count) break;
-                vec4 t = taps[i];
-                sum += t.z * tap(xy + t.xy);
-            }
+            ${RackDefocusShaders.discStatements(layout) { s, k, x, y -> "sum += w[$k] * tap($s, uv + vec2($x.0, $y.0) * inv);" }}
             fragColor = vec4(encode(compress(sum)), 1.0);
         }
     """

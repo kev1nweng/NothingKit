@@ -61,7 +61,9 @@ internal object BlurBench {
     private fun disc(sources: List<Target>, radius: Float, boost: Float): String {
         val w = sources[0].w
         val h = sources[0].h
-        val (f, taps) = RackDefocusShaders.discPlan(radius)
+        val (f, _) = RackDefocusShaders.discPlan(radius)
+        val layout = RackDefocusShaders.discLayout((radius / f).toInt())
+        val weights = RackDefocusShaders.discWeights(layout, radius / f)
         val gw = ceil(w / f.toFloat()).toInt()
         val gh = ceil(h / f.toFloat()).toInt()
         // Pyramid levels 1/2 … 1/f, then the quad average at 1/f.
@@ -78,38 +80,40 @@ internal object BlurBench {
             }
         }
         val quad = Target(gw, gh)
+        val block = Target(gw, gh)
         val gather = Target(gw, gh)
         val out = Target(w, h)
         val pyramid = Program(GlslShaders.PYRAMID)
-        val disc = Program(GlslShaders.DISC)
+        val disc = Program(GlslShaders.discFixed(layout))
         val up = Program(GlslShaders.UPSAMPLE)
-        val buffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4).also { taps.copyInto(it) }
         try {
             val passes = measure { t, i ->
                 var input = sources[i % SOURCES]
                 levels.forEachIndexed { k, target ->
                     t.pass("下${k + 1}") {
-                        pyramid.draw(target, "child" to input) { u1("boost", boost); u1("scale", 2f); u1("bias", -0.5f) }
+                        pyramid.draw(target, "child" to input) { u1("boost", boost); u1("scale", 2f); u1("bias", -0.5f); u1("stride", 1f) }
                     }
                     input = target
                 }
                 t.pass("块平均") {
-                    pyramid.draw(quad, "child" to input) { u1("boost", boost); u1("scale", 1f); u1("bias", 0f) }
+                    pyramid.draw(quad, "child" to input) { u1("boost", boost); u1("scale", 1f); u1("bias", 0f); u1("stride", 1f) }
+                }
+                t.pass("4×4 块") {
+                    pyramid.draw(block, "child" to quad) { u1("boost", boost); u1("scale", 1f); u1("bias", 0f); u1("stride", 2f) }
                 }
                 t.pass("取样") {
-                    disc.draw(gather, "child" to quad) {
-                        u1("boost", boost); ui("count", taps.size / 4)
-                        GLES30.glUniform4fv(loc("taps"), RackDefocusShaders.MAX_DISC_TAPS, buffer, 0)
-                        u2("maxXY", gw - 0.5f, gh - 0.5f)
+                    disc.draw(gather, "child" to quad, "block" to block) {
+                        u1("boost", boost)
+                        GLES30.glUniform1fv(loc("w"), weights.size, weights, 0)
                     }
                 }
                 t.pass("放大") {
                     up.draw(out, "src" to gather) { u1("scale", f.toFloat()); u1("shift", 0.5f) }
                 }
             }
-            return format(passes, "1/$f，${taps.size / 4} 次取样")
+            return format(passes, "1/$f，${layout.taps} 次取样（${layout.blocks.size / 2} 块）")
         } finally {
-            (levels + listOf(quad, gather, out)).forEach { it.release() }
+            (levels + listOf(quad, block, gather, out)).forEach { it.release() }
             listOf(pyramid, disc, up).forEach { it.release() }
         }
     }
@@ -223,15 +227,17 @@ internal object BlurBench {
         fun ui(name: String, v: Int) = GLES30.glUniform1i(loc(name), v)
         fun u2(name: String, x: Float, y: Float) = GLES30.glUniform2f(loc(name), x, y)
 
-        /** Draws into [target] with [input] bound as a sampler (its size as `<name>Size`). */
-        fun draw(target: Target, input: Pair<String, Target>, uniforms: Program.() -> Unit) {
+        /** Draws into [target] with [inputs] bound as samplers (each size as `<name>Size`). */
+        fun draw(target: Target, vararg inputs: Pair<String, Target>, uniforms: Program.() -> Unit) {
             target.attach()
             GLES30.glViewport(0, 0, target.w, target.h)
             GLES30.glUseProgram(id)
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input.second.tex)
-            ui(input.first, 0)
-            u2(input.first + "Size", input.second.w.toFloat(), input.second.h.toFloat())
+            inputs.forEachIndexed { unit, (name, input) ->
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input.tex)
+                ui(name, unit)
+                u2(name + "Size", input.w.toFloat(), input.h.toFloat())
+            }
             uniforms()
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }

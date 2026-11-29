@@ -58,18 +58,20 @@ internal object RackDefocusShaders {
     /**
      * One prefilter pyramid step: averages a 2×2 block of `child` texels in HDR (each read at its
      * texel center, expanded, then averaged: a bilinear tap would average the encoded values).
-     * Halving: `scale` 2, `bias` −0.5. The disc's quad average at the last level: `scale` 1,
-     * `bias` 0 (texels u and u + 1). The full-resolution image (plain sRGB) and the stored levels
+     * Halving: `scale` 2, `bias` −0.5, `stride` 1. The disc's quad average at the last level:
+     * `scale` 1, `bias` 0, `stride` 1 (texels u and u + 1); its 4×4 block average from the quad
+     * image: `stride` 2. The full-resolution image (plain sRGB) and the stored levels
      * (tonemapped, encoded) expand the same way.
      */
     val PYRAMID = COMMON + """
         uniform shader child;
         uniform float scale;
         uniform float bias;
+        uniform float stride;
         float3 tap(float2 p) { return expand(decode(child.eval(p).rgb)); }
         half4 main(float2 xy) {
             float2 b = xy * scale + bias;
-            float3 s = tap(b) + tap(b + float2(1.0, 0.0)) + tap(b + float2(0.0, 1.0)) + tap(b + float2(1.0, 1.0));
+            float3 s = tap(b) + tap(b + float2(stride, 0.0)) + tap(b + float2(0.0, stride)) + tap(b + float2(stride, stride));
             return half4(half3(encode(compress(s * 0.25))), 1.0);
         }
     """
@@ -246,4 +248,92 @@ internal object RackDefocusShaders {
         for (k in 2 until out.size step 4) out[k] = out[k] / total
         return out.toFloatArray()
     }
+
+    /**
+     * A fixed tap layout for [DISC_FIXED], valid for disc radii in [r, r + 1) gather texels:
+     * [quads] are every 2×2 quad the larger disc touches, [blocks] the 4×4 blocks (4 quads) that the
+     * smaller disc already covers fully, read once from the block-average image. Grouping full
+     * texels is exact, so the result equals the all-quads gather. Offsets are first texels, as
+     * (x, y) pairs, in row order for the texture cache.
+     */
+    class DiscLayout(val quads: IntArray, val blocks: IntArray) {
+        val taps get() = (quads.size + blocks.size) / 2
+    }
+
+    private fun quadCoverage(radius: Float, x: Int, y: Int): Float {
+        var sum = 0f
+        for (t in 0..3) {
+            val dx = x + (t and 1) - 0.5f
+            val dy = y + (t shr 1) - 0.5f
+            sum += (radius + 0.5f - kotlin.math.sqrt(dx * dx + dy * dy)).coerceIn(0f, 1f)
+        }
+        return sum
+    }
+
+    fun discLayout(r: Int): DiscLayout {
+        val n = (r + 3) / 2 + 1
+        val all = ArrayList<Pair<Int, Int>>()
+        for (j in -n..n) for (i in -n..n) if (quadCoverage(r + 0.999f, 2 * i, 2 * j) > 0f) all += 2 * i to 2 * j
+        val full = all.filter { quadCoverage(r.toFloat(), it.first, it.second) >= 4f }.toSet()
+        var best: Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>>? = null
+        for (ox in intArrayOf(0, 2)) for (oy in intArrayOf(0, 2)) {
+            val blocks = ArrayList<Pair<Int, Int>>()
+            val used = HashSet<Pair<Int, Int>>()
+            for (q in all) {
+                if (Math.floorMod(q.first - ox, 4) != 0 || Math.floorMod(q.second - oy, 4) != 0) continue
+                val four = listOf(q, q.first + 2 to q.second, q.first to q.second + 2, q.first + 2 to q.second + 2)
+                if (four.all { it in full }) {
+                    blocks += q
+                    used += four
+                }
+            }
+            val quads = all.filter { it !in used }
+            if (best == null || blocks.size + quads.size < best.first.size + best.second.size) best = quads to blocks
+        }
+        fun flat(l: List<Pair<Int, Int>>) = l.sortedWith(compareBy({ it.second }, { it.first })).flatMap { listOf(it.first, it.second) }.toIntArray()
+        return DiscLayout(flat(best!!.first), flat(best.second))
+    }
+
+    /** Weights for [layout] at [radius] gather texels (quads, then blocks), summing to 1. */
+    fun discWeights(layout: DiscLayout, radius: Float): FloatArray {
+        val w = FloatArray(layout.taps)
+        for (k in 0 until layout.quads.size / 2) w[k] = quadCoverage(radius, layout.quads[2 * k], layout.quads[2 * k + 1])
+        for (k in layout.quads.size / 2 until w.size) w[k] = 16f
+        val total = w.sum()
+        if (total <= 0f) {
+            // A disc under ~0.2 texels covers no texel center: the center quad alone.
+            for (k in 0 until layout.quads.size / 2) if (layout.quads[2 * k] == 0 && layout.quads[2 * k + 1] == 0) w[k] = 1f
+            return w
+        }
+        for (k in w.indices) w[k] /= total
+        return w
+    }
+
+    /** One statement per tap of [layout]; [line] gets (sampler, weight index, x, y). */
+    fun discStatements(layout: DiscLayout, line: (String, Int, Int, Int) -> String): String {
+        val q = layout.quads.size / 2
+        return (0 until layout.taps).joinToString("\n") { k ->
+            if (k < q) line("child", k, layout.quads[2 * k], layout.quads[2 * k + 1])
+            else line("block", k, layout.blocks[2 * (k - q)], layout.blocks[2 * (k - q) + 1])
+        }
+    }
+
+    /**
+     * [DISC] compiled for one [DiscLayout]: offsets are constants (no uniform-array loop, no
+     * per-tap edge clamp; the taps are texel centers, so CLAMP tiling already repeats the edge),
+     * weights are uniforms. ≈40% faster than the loop on Adreno 825; the 4×4 blocks cut the taps
+     * by another third. `block` is the quad image's [PYRAMID] with `stride` 2.
+     */
+    fun discFixed(layout: DiscLayout) = COMMON + """
+        uniform shader child;
+        uniform shader block;
+        uniform float w[${layout.taps}];
+        float3 tap_child(float2 p) { return expand(decode(child.eval(p).rgb)); }
+        float3 tap_block(float2 p) { return expand(decode(block.eval(p).rgb)); }
+        half4 main(float2 xy) {
+            float3 sum = float3(0.0);
+            ${discStatements(layout) { s, k, x, y -> "sum += w[$k] * tap_$s(xy + float2($x, $y));" }}
+            return half4(half3(encode(compress(sum))), 1.0);
+        }
+    """
 }

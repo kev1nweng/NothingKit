@@ -63,6 +63,8 @@ class BlurLabView(context: Context) : View(context) {
     private val discShader = RuntimeShader(RackDefocusShaders.DISC)
     private val pyramidShader = RuntimeShader(RackDefocusShaders.PYRAMID)
     private val discTapBuffer = FloatArray(RackDefocusShaders.MAX_DISC_TAPS * 4)
+    /** [RackDefocusShaders.discFixed] per (level, whole radius in texels): compiled once each. */
+    private val fixedShaders = HashMap<Pair<Int, Int>, Pair<RackDefocusShaders.DiscLayout, RuntimeShader>>()
     private val downPaint = Paint().apply { shader = downShader }
     private val prefilterCache = HashMap<Int, BitmapShader>()
     private var cacheBoost = Float.NaN
@@ -158,10 +160,23 @@ class BlurLabView(context: Context) : View(context) {
      * then each texel averaged with its right/bottom neighbours (the gather's quads). Rendered on
      * the GPU into hardware bitmaps; cached like [prefiltered].
      */
-    private fun pyramid(level: Int, boost: Float): BitmapShader {
+    private fun pyramid(level: Int, boost: Float, block: Boolean = false): BitmapShader {
         if (boost != cacheBoost) {
             prefilterCache.clear()
             cacheBoost = boost
+        }
+        if (block) return prefilterCache.getOrPut(-1000 - level) {
+            val quad = pyramid(level, boost)
+            pyramidShader.setInputShader("child", quad)
+            pyramidShader.setFloatUniform("scale", 1f)
+            pyramidShader.setFloatUniform("bias", 0f)
+            pyramidShader.setFloatUniform("stride", 2f)
+            val w = ceil(width / level.toFloat()).toInt()
+            val h = ceil(height / level.toFloat()).toInt()
+            val picture = Picture()
+            picture.beginRecording(w, h).drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = pyramidShader })
+            picture.endRecording()
+            BitmapShader(Bitmap.createBitmap(picture, w, h, Bitmap.Config.HARDWARE), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         }
         return prefilterCache.getOrPut(-level) {
             pyramidShader.setFloatUniform("boost", boost)
@@ -169,6 +184,7 @@ class BlurLabView(context: Context) : View(context) {
                 pyramidShader.setInputShader("child", BitmapShader(input, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
                 pyramidShader.setFloatUniform("scale", scale)
                 pyramidShader.setFloatUniform("bias", bias)
+                pyramidShader.setFloatUniform("stride", 1f)
                 val picture = Picture()
                 picture.beginRecording(w, h).drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = pyramidShader })
                 picture.endRecording()
@@ -237,6 +253,20 @@ class BlurLabView(context: Context) : View(context) {
 
     private fun drawDisc(canvas: Canvas, img: Bitmap, p: LabParams, radius: Float) {
         val (f, taps) = RackDefocusShaders.discPlan(radius)
+        if (p.ca <= 0f) {
+            // Constant-offset shader for this whole radius; quads plus 4×4 blocks.
+            val r = radius / f
+            val (layout, shader) = fixedShaders.getOrPut(f to r.toInt()) {
+                val l = RackDefocusShaders.discLayout(r.toInt())
+                l to RuntimeShader(RackDefocusShaders.discFixed(l))
+            }
+            shader.setInputShader("child", pyramid(f, p.boost))
+            shader.setInputShader("block", pyramid(f, p.boost, block = true))
+            shader.setFloatUniform("boost", p.boost)
+            shader.setFloatUniform("w", RackDefocusShaders.discWeights(layout, r))
+            drawGather(canvas, img, shader, f, radius, 0.5f)
+            return
+        }
         discTapBuffer.fill(0f)
         taps.copyInto(discTapBuffer)
         discShader.setInputShader("child", pyramid(f, p.boost))
