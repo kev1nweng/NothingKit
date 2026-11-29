@@ -8,8 +8,8 @@ DEST=/data/fonts/nothingkit
 mkdir -p "$DEST"
 for f in "$MODDIR"/fonts/*.ttf; do
     name=$(basename "$f")
-    if [ ! -f "$DEST/$name" ] || [ "$(stat -c %s "$f")" != "$(stat -c %s "$DEST/$name")" ]; then
-        cp -f "$f" "$DEST/$name.tmp" && mv -f "$DEST/$name.tmp" "$DEST/$name"
+    if [ ! -f "$DEST/$name" ] || [ "$f" -nt "$DEST/$name" ] || [ "$(stat -c %s "$f")" != "$(stat -c %s "$DEST/$name")" ]; then
+        cp -fp "$f" "$DEST/$name.tmp" && mv -f "$DEST/$name.tmp" "$DEST/$name"
     fi
 done
 # Remove fonts this version no longer ships.
