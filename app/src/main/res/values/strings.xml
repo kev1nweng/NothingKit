@@ -39,7 +39,7 @@
     <string name="feature_bouncer_swipe_follow_summary">Swiping up to the bouncer moves its content 1:1 with your finger, then settles over 500ms easeOutExpo on release</string>
     <string name="feature_nav_handle_aosp_width_title">AOSP-width gesture handle</string>
     <string name="feature_nav_handle_follow_title">Gesture handle follows your finger</string>
-    <string name="feature_nav_handle_follow_summary">During navigation gestures the handle moves with your finger on a damped rubber band, then eases back with easeOutExpo on release</string>
+    <string name="feature_nav_handle_follow_summary">During navigation gestures the handle follows your finger with the home screen\'s own resistance, then springs back on release, carrying your finger\'s speed</string>
     <string name="feature_nav_handle_aosp_width_summary">Restores the gesture handle from Nothing\'s 48dp to stock Android\'s width (108dp on phones)</string>
     <string name="feature_drawer_blur_title">Frosted app drawer</string>
     <string name="feature_drawer_blur_summary">Translucent app drawer over a blurred wallpaper, with slightly translucent category cards and search results, matching the frosted shade</string>
@@ -62,7 +62,7 @@
     <string name="feature_notification_card_blur_title">Blurred notification cards</string>
     <string name="feature_notification_card_blur_summary">Heads-up banners and lockscreen notifications are translucent over a blur of what is behind them (AOSP\'s lockscreen notification blur). Needs the shade blur feature for the translucent card color</string>
     <string name="feature_glass_rim_title">Glass rim</string>
-    <string name="feature_glass_rim_summary">A sharpened edge like iOS 27\'s glass, a dark outer hairline and a light inner one lit at the corners, around blurred cards: notification cards, AOSP QS tiles, volume dialog panels, and Lucent widgets, folders and search box. Each needs its own feature on</string>
+    <string name="feature_glass_rim_summary">A sharpened edge like iOS 27\'s glass, a dark outer hairline and a light inner one lit at the corners, around blurred cards: notification cards, AOSP QS tiles and the brightness slider, volume dialog panels, and Lucent widgets, folders and search box. Each needs its own feature on</string>
     <string name="feature_heads_up_fly_title">Heads-up fly-in</string>
     <string name="feature_heads_up_fly_summary">Heads-up banners fly in from above the screen (500ms easeOutExpo) and fly back up when they leave (easeInExpo), without the clip-reveal effect</string>
     <string name="feature_volume_dialog_blur_title">Blurred volume dialog</string>

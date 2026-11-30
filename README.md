@@ -75,7 +75,7 @@ All of these need Nothing Launcher in the scope.
 | Feature | What it does |
 | --- | --- |
 | AOSP-width gesture handle | Restores the handle from Nothing's 48dp to stock Android's 108dp |
-| Gesture handle follows your finger | The handle follows navigation gestures on a damped rubber band and eases back on release |
+| Gesture handle follows your finger | The handle follows navigation gestures with the home screen's own resistance and springs back on release |
 | AOSP-style back gesture | Adds stock Android's stretchy, theme-colored background to the back gesture, keeping Nothing's dot-matrix arrow, in Pixel's proportions (System UI only) |
 | easeOutExpo app animations | App open, swipe home and recents (including cards closing a gap) run 500ms easeOutExpo, home icons scale to 90%; the app drawer opens at your release speed |
 | Blur for app transitions and recents | Opening and closing apps and entering recents blur the wallpaper and icons (AOSP depth blur) |
@@ -91,7 +91,7 @@ All of these need Nothing Launcher in the scope.
 | easeOutExpo Quick Settings expand / collapse | QQS ↔ QS settles over 500ms easeOutExpo after a release or tap | |
 | Frosted notification shade | Turns on AOSP's translucent shade and Quick Settings over the window blur | Restart System UI |
 | Blurred notification cards | Heads-up banners and lock screen notifications become translucent over a blur | Frosted shade |
-| Glass rim | A sharpened edge in the style of iOS 27 glass (dark outer hairline, light inner hairline lit at the corners) on blurred cards: notification cards, QS tiles, volume panels, Lucent widgets / folders / search box | The element's own blur feature |
+| Glass rim | A sharpened edge in the style of iOS 27 glass (dark outer hairline, light inner hairline lit at the corners) on blurred cards: notification cards, QS tiles and brightness slider, volume panels, Lucent widgets / folders / search box | The element's own blur feature |
 | Heads-up fly-in | Banners fly in from above (easeOutExpo) and fly back up (easeInExpo), without the clip reveal | |
 | Smooth notification → pop-up window | Dragging a notification into a pop-up window resizes it along one path instead of shrinking, overshooting and shrinking again | |
 

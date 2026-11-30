@@ -38,7 +38,7 @@
     <string name="feature_bouncer_swipe_follow_summary">上滑呼出密码界面时内容随手指 1:1 移动，松手后以 500ms easeOutExpo 收尾</string>
     <string name="feature_nav_handle_aosp_width_title">小白条恢复 AOSP 宽度</string>
     <string name="feature_nav_handle_follow_title">小白条跟手</string>
-    <string name="feature_nav_handle_follow_summary">导航手势时小白条带阻尼地跟着手指移动，松手后以 easeOutExpo 回位</string>
+    <string name="feature_nav_handle_follow_summary">导航手势时小白条按主屏幕自身的阻力曲线跟着手指移动，松手后带着手指速度弹簧回位</string>
     <string name="feature_nav_handle_aosp_width_summary">把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上为 108dp）</string>
     <string name="feature_drawer_blur_title">毛玻璃应用抽屉</string>
     <string name="feature_drawer_blur_summary">应用抽屉背景改为半透明并模糊壁纸，分类卡片和搜索结果略微半透明，与毛玻璃通知栏的层级一致</string>
@@ -61,7 +61,7 @@
     <string name="feature_notification_card_blur_title">通知卡片背景模糊</string>
     <string name="feature_notification_card_blur_summary">通知横幅和锁屏通知变为半透明，并模糊其后方内容（AOSP 的锁屏通知模糊）。需同时开启通知栏模糊，以使用半透明卡片颜色</string>
     <string name="feature_glass_rim_title">玻璃边框</string>
-    <string name="feature_glass_rim_summary">给模糊卡片加一圈类似 iOS 27 玻璃的锐化边缘（外圈暗线、内圈在边角高光的亮线）：通知卡片、AOSP QS 磁贴、音量条面板，以及 Lucent 小组件、文件夹和搜索框。需同时开启对应功能</string>
+    <string name="feature_glass_rim_summary">给模糊卡片加一圈类似 iOS 27 玻璃的锐化边缘（外圈暗线、内圈在边角高光的亮线）：通知卡片、AOSP QS 磁贴和亮度条、音量条面板，以及 Lucent 小组件、文件夹和搜索框。需同时开启对应功能</string>
     <string name="feature_heads_up_fly_title">通知横幅飞入</string>
     <string name="feature_heads_up_fly_summary">通知横幅从屏幕顶部外飞入（500ms easeOutExpo），收起时加速飞回上方（easeInExpo），去掉默认的裁切展开变形</string>
     <string name="feature_volume_dialog_blur_title">音量条背景模糊</string>
