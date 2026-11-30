@@ -228,10 +228,11 @@ object QqsBrightnessHook : Hook {
     /**
      * The QS-only tiles. They are drawn at their final place from the first frame of Shade ↔ QS
      * (the nested layout is idle). Without the QQS slider the media carousel moving down covered
-     * them; now the slider moves over them first, so each tile is drawn only above the slider's
-     * vertical center (which also hides what would show past its round ends), using the live
-     * root positions of the tile and of whichever slider container drew last (a shared element
-     * draws in one scene only). Idle in QS the center is below every row, so nothing is cut.
+     * them; now the slider moves over them first, so each tile is drawn only above the slider
+     * capsule's outline extended downward: above its top edge and beside its two top rounded
+     * corners (the capsule is translucent over the shade blur: nothing may show through it), using the live root positions of the tile and of whichever slider container drew last
+     * (a shared element draws in one scene only). Idle in QS the slider is below every row, so
+     * nothing is cut.
      * Any running transition re-runs the clip (its progress is read there), so collapsing
      * QS → Gone keeps it too.
      */
@@ -273,21 +274,14 @@ object QqsBrightnessHook : Hook {
         val getDrawSize = drawScope.getMethod("getSize-NH-jbRc")
         val drawContext = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawContext")
         val getCanvas = drawContext.getMethod("getCanvas")
-        val getTransform = drawContext.getMethod("getTransform")
         val canvasClass = ctx.findClass("androidx.compose.ui.graphics.Canvas")
-        val save = canvasClass.getMethod("save")
-        val restore = canvasClass.getMethod("restore")
-        val clipRect = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawTransform")
-            .getMethod("clipRect-N_I0leg", float, float, float, float, Int::class.javaPrimitiveType)
         val drawContent = ctx.findClass("androidx.compose.ui.graphics.drawscope.ContentDrawScope").getMethod("drawContent")
-        val clipIntersect = 1
         val coordinates = ctx.findClass("androidx.compose.ui.layout.LayoutCoordinates")
         val positionInRoot = ctx.findClass("androidx.compose.ui.layout.LayoutCoordinatesKt").getMethod("positionInRoot", coordinates)
         val getSize = coordinates.methods.single { it.name.startsWith("getSize") && it.parameterCount == 0 }
         val onPositioned = ctx.findClass("androidx.compose.ui.layout.OnGloballyPositionedModifierKt").getMethod("onGloballyPositioned", modifierClass, function1)
 
         // Offset packs x in the high 32 bits, y in the low; IntSize likewise width / height.
-        fun rootY(c: Any): Float = Float.fromBits((positionInRoot.invoke(null, c) as Long).toInt())
         fun height(c: Any): Float = ((getSize.invoke(c) as Long).toInt()).toFloat()
         val isAttached = coordinates.getMethod("isAttached")
         fun tracker(name: String, record: (Any) -> Unit): Any =
@@ -304,38 +298,65 @@ object QqsBrightnessHook : Hook {
             qs = then.invoke(tracker("qsSliderTrack") { qsSliderCoords = it }, drawMark("qsSliderDraw", true)),
         )
 
-        /** Live root Y of the drawn slider's vertical center, NaN if unknown. */
-        fun sliderCenter(): Float {
-            val c = (if (qsSliderDrawn) qsSliderCoords else shadeSliderCoords) ?: return Float.NaN
-            if (isAttached.invoke(c) != true) return Float.NaN
-            return rootY(c) + height(c) / 2f
+        fun hostDimen(name: String): Float? = io.github.kev1nweng.nothingkit.xposed.util.HostResources.resources()?.let { res ->
+            @Suppress("DiscouragedApi")
+            val id = res.getIdentifier(name, "dimen", Packages.SYSTEM_UI)
+            if (id != 0) res.getDimension(id) else null
+        }
+        // Nothing's capsule; the container around it can be taller.
+        val capsuleHeight by lazy { hostDimen("nt_brightness_capsule_height") ?: 0f }
+        val capsuleCorner by lazy { hostDimen("nt_brightness_capsule_corner") }
+        val getNativeCanvas = ctx.findClass("androidx.compose.ui.graphics.AndroidCanvas_androidKt").getMethod("getNativeCanvas", canvasClass)
+        val capsulePath = android.graphics.Path()
+        val radii = FloatArray(8)
+
+        /** Live root bounds (left, top, right) of the drawn slider capsule, null if unknown. */
+        fun sliderCapsule(): FloatArray? {
+            val c = (if (qsSliderDrawn) qsSliderCoords else shadeSliderCoords) ?: return null
+            if (isAttached.invoke(c) != true) return null
+            val pos = positionInRoot.invoke(null, c) as Long
+            val left = Float.fromBits((pos ushr 32).toInt())
+            val top = Float.fromBits(pos.toInt()) + (height(c) - capsuleHeight).coerceAtLeast(0f) / 2f
+            return floatArrayOf(left, top, left + ((getSize.invoke(c) as Long) ushr 32).toInt())
         }
 
-        /** Draws the tile only above the drawn slider's vertical center. */
+        /**
+         * Draws the tile only outside the drawn slider capsule extended downward: above its top
+         * edge, and beside its two top rounded corners.
+         */
         fun clipFor(tileCoords: () -> Any?) = lambda(cl, function1, "qsOnlyTileClip") { a ->
             val scope = a!![0]!!
             observeTransitions()
-            val center = sliderCenter()
+            val capsule = sliderCapsule()
             val tile = tileCoords()
-            if (center.isNaN() || tile == null || isAttached.invoke(tile) != true) {
+            if (capsule == null || tile == null || isAttached.invoke(tile) != true) {
                 drawContent.invoke(scope)
                 return@lambda unit
             }
-            val visible = center - rootY(tile)
+            val tilePos = positionInRoot.invoke(null, tile) as Long
+            val tileX = Float.fromBits((tilePos ushr 32).toInt())
+            val tileY = Float.fromBits(tilePos.toInt())
             val size = getDrawSize.invoke(scope) as Long
             val height = Float.fromBits(size.toInt())
-            when {
-                visible >= height -> drawContent.invoke(scope)
-                visible > 0f -> {
-                    val context = getDrawContext.invoke(scope)
-                    val canvas = getCanvas.invoke(context)
-                    save.invoke(canvas)
-                    try {
-                        clipRect.invoke(getTransform.invoke(context), 0f, 0f, Float.fromBits((size ushr 32).toInt()), visible, clipIntersect)
-                        drawContent.invoke(scope)
-                    } finally {
-                        restore.invoke(canvas)
-                    }
+            val top = capsule[1] - tileY
+            if (top >= height) {
+                drawContent.invoke(scope)
+            } else {
+                val canvas = getCanvas.invoke(getDrawContext.invoke(scope))
+                val native = getNativeCanvas.invoke(null, canvas) as android.graphics.Canvas
+                val r = capsuleCorner ?: (capsuleHeight / 2f)
+                radii[0] = r; radii[1] = r; radii[2] = r; radii[3] = r
+                capsulePath.rewind()
+                capsulePath.addRoundRect(
+                    capsule[0] - tileX, top, capsule[2] - tileX, maxOf(height, top) + r + 1f,
+                    radii, android.graphics.Path.Direction.CW,
+                )
+                native.save()
+                try {
+                    native.clipOutPath(capsulePath)
+                    drawContent.invoke(scope)
+                } finally {
+                    native.restore()
                 }
             }
             unit
