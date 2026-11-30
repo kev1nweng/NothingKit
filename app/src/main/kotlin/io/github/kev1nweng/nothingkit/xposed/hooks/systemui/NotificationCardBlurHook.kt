@@ -65,7 +65,8 @@ object NotificationCardBlurHook : Hook {
      * opens, blurred a card-sized strip sliding down with the finger. The drawable's alpha (the
      * region's blend in SurfaceFlinger) is the row's `mDrawableAlpha` times the card's alpha and
      * its ancestors'. Scaling the radius instead left fading cards sharper than the shade's own
-     * window blur behind them.
+     * window blur behind them. Alpha changes don't redraw, so it is re-applied from the card's and
+     * the list's `setAlpha` (the list fades in on wake: cards kept the 0 they got asleep).
      */
     private fun hookBouncerGate(ctx: HookContext) {
         val bg = ctx.findClass("com.android.systemui.statusbar.notification.row.NotificationBackgroundView")
@@ -95,6 +96,7 @@ object NotificationCardBlurHook : Hook {
         // View alpha is a RenderNode property: changing it does not redraw, so re-apply here.
         val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
         val fNormal = anv.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }
+        val stack = ctx.findClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
         ctx.module.hook(android.view.View::class.java.getMethod("setAlpha", Float::class.javaPrimitiveType)).intercept { chain ->
             val result = chain.proceed()
             val self = chain.thisObject
@@ -103,6 +105,12 @@ object NotificationCardBlurHook : Hook {
                 if (bgView != null && bgView in backgrounds) {
                     apply(bgView)
                     bgView.invalidate()
+                }
+            } else if (stack.isInstance(self)) runCatching {
+                // The whole list fading (wake from AOD / doze, SystemUI start) redraws no card.
+                for (view in backgrounds.keys.toList()) {
+                    apply(view)
+                    view.invalidate()
                 }
             }
             result

@@ -10,6 +10,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.view.animation.LinearInterpolator
+import android.animation.ArgbEvaluator
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
@@ -32,6 +36,14 @@ import kotlin.math.pow
  * is the last pop-up's bounds for the same screen / app orientation (kept in SystemUI's
  * device-protected prefs); the first time it falls back to Nothing's rect without margins and
  * Nothing's handoff morph corrects the rest.
+ *
+ * A release short of the launch threshold (`restoreDragToLaunchPop`, `trackingAnimator.reverse()`)
+ * runs the path back with the same 500ms easeOutExpo from where the finger left it.
+ *
+ * With translucent rows (`ShadeBlurHook` / card blur) the growing row showed the blurred material
+ * and then cut to Nothing's opaque cover overlay. Along the path the row's tint goes from its own
+ * color to the row's opaque color (`mOpaqueColor`), which covers its blur region, and the overlay
+ * is filled with that same color.
  */
 object NotificationPopUpExpoHook : Hook {
     override val feature = Features.NOTIFICATION_POPUP_EXPO
@@ -56,6 +68,20 @@ object NotificationPopUpExpoHook : Hook {
     /** Key and target of the drag being set up; written on Nothing's worker, read on main. */
     @Volatile private var currentKey: String? = null
     @Volatile private var currentTarget: RectF? = null
+
+    /** Opaque color the dragged row ends in, for the cover overlay; null with an opaque row. */
+    @Volatile private var solidColor: Int? = null
+
+    /** Row whose tint is faded along the drag path, and its current tint; main thread. */
+    @Volatile private var fadeRow: java.lang.ref.WeakReference<Any>? = null
+    @Volatile private var fadeColor: Int? = null
+
+    private fun releaseTint(updateTint: java.lang.reflect.Method) {
+        val row = fadeRow?.get()
+        fadeRow = null
+        fadeColor = null
+        if (row != null) updateTint.invoke(row)
+    }
 
     override fun install(ctx: HookContext) {
         val helper = ctx.findClass(HELPER)
@@ -107,6 +133,11 @@ object NotificationPopUpExpoHook : Hook {
         }
 
         // The drag follows the finger linearly along that path.
+        val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
+        val getTint = anv.getMethod("getCurrentBackgroundTint")
+        val setTint = anv.getDeclaredMethod("setBackgroundTintColor", Int::class.javaPrimitiveType).apply { isAccessible = true }
+        val updateTint = anv.getDeclaredMethod("updateBackgroundTint").apply { isAccessible = true }
+        val fOpaque = anv.getDeclaredField("mOpaqueColor").apply { isAccessible = true }
         ctx.module.hook(helper.getDeclaredMethod("createMoveToSmallPopWindowAnimator", row, Rect::class.java)).intercept { chain ->
             val set = chain.proceed() as AnimatorSet
             runCatching {
@@ -117,7 +148,75 @@ object NotificationPopUpExpoHook : Hook {
                     it.duration = PATH_MS
                 }
             }
+            solidColor = null
+            runCatching {
+                val picked = chain.getArg(0)
+                releaseTint(updateTint)
+                val from = getTint.invoke(picked) as Int
+                if (Color.alpha(from) == 255) return@runCatching
+                val to = (fOpaque.getInt(picked)) or (0xFF shl 24)
+                solidColor = to
+                fadeRow = java.lang.ref.WeakReference(picked)
+                val evaluator = ArgbEvaluator()
+                (set.childAnimations.firstOrNull() as? ValueAnimator)?.addUpdateListener { a ->
+                    if (fadeRow?.get() !== picked) return@addUpdateListener
+                    fadeColor = evaluator.evaluate(a.animatedFraction.coerceIn(0f, 1f), from, to) as Int
+                    runCatching { setTint.invoke(picked, fadeColor) }
+                }
+            }.onFailure { ctx.logError("Pop-up tint fade failed", it) }
             set
+        }
+
+        // Nothing re-applies the row's tint every frame of the drag: hold the faded one meanwhile.
+        ctx.module.hook(setTint).intercept { chain ->
+            val color = fadeColor
+            if (color != null && fadeRow?.get() === chain.thisObject) {
+                val args = chain.args.toTypedArray()
+                args[0] = color
+                chain.proceed(args)
+            } else chain.proceed()
+        }
+        // Back to the row's own tint once Nothing puts it back, or once the pop-up has taken over.
+        val restore = helper.declaredMethods.firstOrNull { it.name == "restoreState" && it.parameterCount == 6 }
+        if (restore != null) ctx.module.hook(restore).intercept { chain ->
+            val result = chain.proceed()
+            runCatching { releaseTint(updateTint) }
+            result
+        } else ctx.logError("Pop-up: restoreState not found")
+        ctx.module.hook(helper.getDeclaredMethod("completeLaunchHandoff")).intercept { chain ->
+            runCatching { releaseTint(updateTint) }
+            chain.proceed()
+        }
+
+        // A release short of the threshold runs the path back on easeOutExpo, not Nothing's linear reverse.
+        val restoreDefault = helper.declaredMethods.firstOrNull { it.name == "restoreState\$default" }?.apply { isAccessible = true }
+        ctx.module.hook(helper.getDeclaredMethod("restoreDragToLaunchPop", hum, row, panel, Boolean::class.javaPrimitiveType)).intercept { chain ->
+            val self = chain.thisObject
+            val tracking = fTracking.get(self) as AnimatorSet?
+            if (chain.getArg(3) == true || tracking == null || restoreDefault == null) return@intercept chain.proceed()
+            val headsUp = chain.getArg(0)
+            val picked = chain.getArg(1)
+            val panelArg = chain.getArg(2)
+            val start = tracking.currentPlayTime
+            val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
+            driver.interpolator = LinearInterpolator()
+            driver.addUpdateListener { a ->
+                if (fTracking.get(self) !== tracking) { a.cancel(); return@addUpdateListener }
+                runCatching { tracking.currentPlayTime = (start * (1f - easeOutExpo(a.animatedFraction))).toLong() }
+                    .onFailure { ctx.logError("Pop-up restore drive failed", it); a.cancel() }
+            }
+            driver.addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (cancelled) return
+                    runCatching {
+                        restoreDefault.invoke(null, self, headsUp, picked, panelArg, false, false, false, 48, null)
+                    }.onFailure { ctx.logError("Pop-up restore failed", it) }
+                }
+            })
+            driver.start()
+            null
         }
 
         // The real bounds, for next time.
@@ -178,6 +277,7 @@ object NotificationPopUpExpoHook : Hook {
                         }
                         place(view, fLayout.get(self) as View, target, leftAnchor, self)
                         logRow(ctx, picked as View, target)
+                        solidColor?.let { view.background?.colorFilter = PorterDuffColorFilter(it, PorterDuff.Mode.SRC_ATOP) }
                         view.alpha = 1f
                         view.visibility = View.VISIBLE
                         launchPopView.invoke(self, headsUp, picked, panelArg)
