@@ -172,11 +172,19 @@ object GlassRimHook : Hook {
             }
         }
         val ours = drawWithContent.invoke(null, modifierCompanion, rim)
+        val combined = ctx.findClass("androidx.compose.ui.CombinedModifier")
+        val inner = combined.getDeclaredField("inner").apply { isAccessible = true }
         // (level, range, auto, …, modifier = 9, …, composer = 14, changed, changed1, default = 17)
         ctx.module.hook(capsule).intercept { chain ->
             val args = chain.args.toTypedArray()
             val mask = args[17] as Int
-            args[9] = if (args[9] == null || mask and (1 shl 9) != 0) ours else then.invoke(args[9], ours)
+            val m = args[9]
+            // A restart of the capsule's own scope re-passes the modifier it got, rim included:
+            // appending again stacked rims until they read as solid white and black lines.
+            if (m === ours || (m != null && mask and (1 shl 9) == 0 && combined.isInstance(m) && inner.get(m) === ours)) {
+                return@intercept chain.proceed()
+            }
+            args[9] = if (m == null || mask and (1 shl 9) != 0) ours else then.invoke(m, ours)
             args[17] = mask and (1 shl 9).inv()
             chain.proceed(args)
         }
