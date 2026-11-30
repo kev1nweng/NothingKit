@@ -27,49 +27,51 @@ object GlassRimHook : Hook {
         if (ctx.packageName == Packages.SYSTEM_UI) {
             runCatching { hookTiles(ctx) }.onFailure { ctx.logError("Glass rim: QS tiles get none", it) }
             runCatching { hookBrightness(ctx) }.onFailure { ctx.logError("Glass rim: brightness slider gets none", it) }
+            runCatching { hookNotificationScrim(ctx) }.onFailure { ctx.logError("Glass rim: notification scrim gets none", it) }
         }
         ctx.log("Glass rim on")
     }
 
-    private fun hookTiles(ctx: HookContext) {
-        val tileKt = ctx.findClassOrNull(TILE_KT) ?: return ctx.log("Glass rim: no AOSP QS tiles")
-        val expandable = tileKt.declaredMethods.single { it.name == "TileExpandable" && it.parameterCount == 10 }
-        val cl = ctx.classLoader
-        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
-        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
-        val drawWithContent = ctx.findClass("androidx.compose.ui.draw.DrawModifierKt")
-            .getMethod("drawWithContent", modifierClass, function1)
-        val drawContent = ctx.findClass("androidx.compose.ui.graphics.drawscope.ContentDrawScope").getMethod("drawContent")
-        val drawScope = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawScope")
-        val getSize = drawScope.getMethod("getSize-NH-jbRc")
-        val getLayoutDirection = drawScope.getMethod("getLayoutDirection")
-        val getDrawContext = drawScope.getMethod("getDrawContext")
-        val getCanvas = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawContext").getMethod("getCanvas")
-        val nativeCanvas = ctx.findClass("androidx.compose.ui.graphics.AndroidCanvas_androidKt")
+    /** Draws a rim along a Compose `Shape`'s outline in a `DrawScope` (reflectively, target classloader). */
+    private class OutlineRim(private val ctx: HookContext) {
+        private val drawScope = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawScope")
+        private val getSize = drawScope.getMethod("getSize-NH-jbRc")
+        private val getLayoutDirection = drawScope.getMethod("getLayoutDirection")
+        private val getDrawContext = drawScope.getMethod("getDrawContext")
+        private val getCanvas = ctx.findClass("androidx.compose.ui.graphics.drawscope.DrawContext").getMethod("getCanvas")
+        private val nativeCanvas = ctx.findClass("androidx.compose.ui.graphics.AndroidCanvas_androidKt")
             .getMethod("getNativeCanvas", ctx.findClass("androidx.compose.ui.graphics.Canvas"))
-        val densityClass = ctx.findClass("androidx.compose.ui.unit.Density")
-        val getDensity = densityClass.getMethod("getDensity")
-        val createOutline = ctx.findClass("androidx.compose.ui.graphics.Shape").getMethod(
+        private val densityClass = ctx.findClass("androidx.compose.ui.unit.Density")
+        private val getDensity = densityClass.getMethod("getDensity")
+        private val createOutline = ctx.findClass("androidx.compose.ui.graphics.Shape").getMethod(
             "createOutline-Pq9zytI", Long::class.javaPrimitiveType, ctx.findClass("androidx.compose.ui.unit.LayoutDirection"), densityClass,
         )
-        val rounded = ctx.findClass("androidx.compose.ui.graphics.Outline\$Rounded")
-        val getRoundRect = rounded.getMethod("getRoundRect")
-        val roundRect = ctx.findClass("androidx.compose.ui.geometry.RoundRect")
-        val edges = listOf("getLeft", "getTop", "getRight", "getBottom").map { roundRect.getMethod(it) }
+        private val rounded = ctx.findClass("androidx.compose.ui.graphics.Outline\$Rounded")
+        private val getRoundRect = rounded.getMethod("getRoundRect")
+        private val roundRect = ctx.findClass("androidx.compose.ui.geometry.RoundRect")
+        private val edges = listOf("getLeft", "getTop", "getRight", "getBottom").map { roundRect.getMethod(it) }
         // Path.addRoundRect order: top-left, top-right, bottom-right, bottom-left.
-        val corners = listOf("getTopLeftCornerRadius", "getTopRightCornerRadius", "getBottomRightCornerRadius", "getBottomLeftCornerRadius")
+        private val corners = listOf("getTopLeftCornerRadius", "getTopRightCornerRadius", "getBottomRightCornerRadius", "getBottomLeftCornerRadius")
             .map { name -> roundRect.declaredMethods.single { it.name.startsWith(name) && it.parameterCount == 0 } }
-        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
-        val radii = FloatArray(8)
-        var failed = false
+        private val radii = FloatArray(8)
 
-        fun drawRim(scope: Any, shape: Any) {
+        /**
+         * [openBottom]: a square bottom edge is pushed past the bounds (clipped by the element's own
+         * layer), for panels that run off the screen or are revealed from the top.
+         */
+        fun draw(scope: Any, shape: Any?, openBottom: Boolean = false) {
             val size = getSize.invoke(scope) as Long
-            val outline = createOutline.invoke(shape, size, getLayoutDirection.invoke(scope), scope)
-            val dark = GlassRim.isDarkSystem()
+            val w = java.lang.Float.intBitsToFloat((size ushr 32).toInt())
+            val h = java.lang.Float.intBitsToFloat(size.toInt())
             val canvas = nativeCanvas.invoke(null, getCanvas.invoke(getDrawContext.invoke(scope))) as android.graphics.Canvas
             val density = getDensity.invoke(scope) as Float
-            if (rounded.isInstance(outline)) {
+            val dark = GlassRim.isDarkSystem()
+            val outline = shape?.let { createOutline.invoke(it, size, getLayoutDirection.invoke(scope), scope) }
+            var l = 0f
+            var t = 0f
+            var r = w
+            var b = h
+            if (outline != null && rounded.isInstance(outline)) {
                 val rr = getRoundRect.invoke(outline)
                 for (i in 0 until 4) {
                     // CornerRadius packs x in the high 32 bits, y in the low.
@@ -77,40 +79,122 @@ object GlassRimHook : Hook {
                     radii[2 * i] = java.lang.Float.intBitsToFloat((packed ushr 32).toInt())
                     radii[2 * i + 1] = java.lang.Float.intBitsToFloat(packed.toInt())
                 }
-                val (l, t, r, b) = edges.map { it.invoke(rr) as Float }
-                GlassRim.draw(canvas, density, dark, l, t, r, b, radii)
+                l = edges[0].invoke(rr) as Float
+                t = edges[1].invoke(rr) as Float
+                r = edges[2].invoke(rr) as Float
+                b = edges[3].invoke(rr) as Float
             } else {
                 radii.fill(0f)
-                val w = java.lang.Float.intBitsToFloat((size ushr 32).toInt())
-                val h = java.lang.Float.intBitsToFloat(size.toInt())
-                GlassRim.draw(canvas, density, dark, 0f, 0f, w, h, radii)
+            }
+            if (openBottom && radii[4] == 0f && radii[6] == 0f) b = maxOf(b, h) + 8 * density
+            GlassRim.draw(canvas, density, dark, l, t, r, b, radii)
+        }
+    }
+
+    /** A `Function1` proxy for `drawWithContent` that draws the content, then [draw] (failures logged once). */
+    private fun rimLambda(ctx: HookContext, name: String, draw: (scope: Any) -> Unit): Any {
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val drawContent = ctx.findClass("androidx.compose.ui.graphics.drawscope.ContentDrawScope").getMethod("drawContent")
+        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        var failed = false
+        return Proxy.newProxyInstance(ctx.classLoader, arrayOf(function1)) { p, m, args ->
+            when (m.name) {
+                "equals" -> p === args?.get(0)
+                "hashCode" -> System.identityHashCode(p)
+                "toString" -> "NothingKit.$name"
+                else -> {
+                    val scope = args!![0]!!
+                    drawContent.invoke(scope)
+                    runCatching { draw(scope) }.onFailure {
+                        if (!failed) ctx.logError("Glass rim ($name) failed", it)
+                        failed = true
+                    }
+                    unit
+                }
             }
         }
+    }
+
+    private fun drawWithContent(ctx: HookContext) = ctx.findClass("androidx.compose.ui.draw.DrawModifierKt").getMethod(
+        "drawWithContent", ctx.findClass("androidx.compose.ui.Modifier"), ctx.findClass("kotlin.jvm.functions.Function1"),
+    )
+
+    private fun hookTiles(ctx: HookContext) {
+        val tileKt = ctx.findClassOrNull(TILE_KT) ?: return ctx.log("Glass rim: no AOSP QS tiles")
+        val expandable = tileKt.declaredMethods.single { it.name == "TileExpandable" && it.parameterCount == 10 }
+        val drawWithContent = drawWithContent(ctx)
+        val rim = OutlineRim(ctx)
 
         // (expandable, color, shape, squishiness, haptics, modifier, content, composer, changed, default)
         ctx.module.hook(expandable).intercept { chain ->
             val shape = chain.getArg(2) ?: return@intercept chain.proceed()
-            val rim = Proxy.newProxyInstance(cl, arrayOf(function1)) { p, m, args ->
-                when (m.name) {
-                    "equals" -> p === args?.get(0)
-                    "hashCode" -> System.identityHashCode(p)
-                    "toString" -> "NothingKit.QsTileRim"
-                    else -> {
-                        val scope = args!![0]!!
-                        drawContent.invoke(scope)
-                        runCatching { drawRim(scope, shape) }.onFailure {
-                            if (!failed) ctx.logError("Glass rim on QS tiles failed", it)
-                            failed = true
-                        }
-                        unit
-                    }
-                }
-            }
+            val lambda = rimLambda(ctx, "QsTileRim") { scope -> rim.draw(scope, shape) }
             val args = chain.args.toTypedArray()
-            args[5] = drawWithContent.invoke(null, args[5], rim)
+            args[5] = drawWithContent.invoke(null, args[5], lambda)
             chain.proceed(args)
         }
         ctx.log("Glass rim on QS tiles")
+    }
+
+    /**
+     * The shade's notification scrim (the panel below QQS): `NotificationsKt`'s
+     * `NestedScrollingNotificationPanel` composes it in its `$lambda$108` as a `Box` with a
+     * `graphicsLayer` (rounded `shape`, clip; Nothing wraps it in `NtRevealClipShape` while it is
+     * revealed), an alpha layer and the scrim color (first argument: whether a background is drawn).
+     * That `Box` gets the rim along the layer's shape; the shape lambda's last write is kept.
+     * A restart of the `Box` re-passes its modifier, but only calls from the lambda append.
+     */
+    private fun hookNotificationScrim(ctx: HookContext) {
+        val kt = ctx.findClassOrNull("com.android.systemui.notifications.ui.composable.NotificationsKt")
+            ?: return ctx.log("Glass rim: no notification scrim")
+        val content = kt.declaredMethods.single { it.name == "NestedScrollingNotificationPanel_9p7zbzI\$lambda\$108" }
+        val shapeLambda = kt.declaredMethods.single { it.name == "NestedScrollingNotificationPanel_9p7zbzI\$lambda\$108\$lambda\$103\$lambda\$102" }
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val composer = ctx.findClass("androidx.compose.runtime.Composer")
+        val box = ctx.findClass("androidx.compose.foundation.layout.BoxKt")
+            .getMethod("Box", modifierClass, composer, Int::class.javaPrimitiveType)
+        val then = modifierClass.getMethod("then", modifierClass)
+        val getShape = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("getShape")
+        val drawWithContent = drawWithContent(ctx)
+        val rim = OutlineRim(ctx)
+        // Each scene's panel (shade, lockscreen, …) has its own shape, keyed by its ContentScope. It
+        // is snapshot state: the layer block animates the corner radius without redrawing content,
+        // so the rim reads it and redraws whenever it changes.
+        val snapshotState = ctx.findClass("androidx.compose.runtime.SnapshotStateKt")
+        val policy = snapshotState.getMethod("structuralEqualityPolicy").invoke(null)
+        val mutableStateOf = snapshotState.getMethod("mutableStateOf", Any::class.java, ctx.findClass("androidx.compose.runtime.SnapshotMutationPolicy"))
+        val mutableState = ctx.findClass("androidx.compose.runtime.MutableState")
+        val getValue = mutableState.getMethod("getValue")
+        val setValue = mutableState.getMethod("setValue", Any::class.java)
+        val shapes = java.util.WeakHashMap<Any, Any>()
+        fun stateOf(scene: Any) = shapes.getOrPut(scene) { mutableStateOf.invoke(null, null, policy) }
+        val companion = modifierClass.getField("Companion").get(null)
+        val pending = ThreadLocal<Any?>()
+
+        // (f2, f3, contentScope, z2, viewModel, f, state, state2, GraphicsLayerScope)
+        ctx.module.hook(shapeLambda).intercept { chain ->
+            val result = chain.proceed()
+            runCatching { setValue.invoke(stateOf(chain.getArg(2)!!), getShape.invoke(chain.args.last())) }
+            result
+        }
+        // (drawBackground, viewModel, key, f, state, f2, f3, contentScope, …)
+        ctx.module.hook(content).intercept { chain ->
+            if (chain.getArg(0) != true) return@intercept chain.proceed()
+            val scene = chain.getArg(7) ?: return@intercept chain.proceed()
+            val shape = stateOf(scene)
+            pending.set(drawWithContent.invoke(null, companion, rimLambda(ctx, "NotificationScrimRim") { scope ->
+                rim.draw(scope, getValue.invoke(shape), openBottom = true)
+            }))
+            try { chain.proceed() } finally { pending.set(null) }
+        }
+        ctx.module.hook(box).intercept { chain ->
+            val ours = pending.get() ?: return@intercept chain.proceed()
+            pending.set(null)
+            val args = chain.args.toTypedArray()
+            args[0] = then.invoke(args[0], ours)
+            chain.proceed(args)
+        }
+        ctx.log("Glass rim on the notification scrim")
     }
 
     /**

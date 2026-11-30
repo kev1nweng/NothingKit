@@ -61,7 +61,7 @@
     <string name="feature_notification_card_blur_title">通知卡片背景模糊</string>
     <string name="feature_notification_card_blur_summary">通知横幅和锁屏通知变为半透明，并模糊其后方内容（AOSP 的锁屏通知模糊）。需同时开启通知栏模糊，以使用半透明卡片颜色</string>
     <string name="feature_glass_rim_title">玻璃边框</string>
-    <string name="feature_glass_rim_summary">给模糊卡片加一圈类似 iOS 27 玻璃的锐化边缘（外圈暗线、内圈在边角高光的亮线）：通知卡片、AOSP QS 磁贴和亮度条、音量条面板，以及 Lucent 小组件、文件夹和搜索框。需同时开启对应功能</string>
+    <string name="feature_glass_rim_summary">给模糊卡片加一圈类似 iOS 27 玻璃的锐化边缘（外圈暗线、内圈在边角高光的亮线）：通知卡片和下拉栏通知面板、AOSP QS 磁贴和亮度条、音量条面板，以及 Lucent 小组件、文件夹和搜索框。需同时开启对应功能</string>
     <string name="feature_heads_up_fly_title">通知横幅飞入</string>
     <string name="feature_heads_up_fly_summary">通知横幅从屏幕顶部外飞入（500ms easeOutExpo），收起时加速飞回上方（easeInExpo），去掉默认的裁切展开变形</string>
     <string name="feature_volume_dialog_blur_title">音量条背景模糊</string>
