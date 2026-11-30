@@ -314,7 +314,9 @@ object AospQuickSettingsHook : Hook {
             .declaredMethods.single { it.name == "QuickQuickSettings" && it.parameterCount == 7 }
         ctx.module.hook(qqs).intercept { chain ->
             val modifier = chain.getArg(2)
-            if (modifier == null || modifier in ours) return@intercept chain.proceed()
+            // $changed bit 0: a restart from QQS's own update scope re-passes the modifier it got,
+            // padded already (possibly wrapped by another hook, so not one of ours).
+            if (modifier == null || modifier in ours || (chain.getArg(5) as Int) and 1 != 0) return@intercept chain.proceed()
             val args = chain.args.toTypedArray()
             val padded = padding4.invoke(null, modifier, 0f, QQS_TOP_PADDING_DP, 0f, 0f)!!
             ours.add(padded)

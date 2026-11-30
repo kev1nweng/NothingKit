@@ -14,6 +14,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.system.HapticThrottleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.UnlockKeepWallpaperHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospQuickSettingsHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.QqsBrightnessHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospUiSoundsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BackGestureAospStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerMessageSizeHook
@@ -63,6 +64,7 @@ object HookRegistry {
         LauncherAnimExpoHook,
         BackGestureAospStyleHook,
         AospQuickSettingsHook,
+        QqsBrightnessHook,
         ShadeQsExpoHook,
         NotificationPopUpExpoHook,
         NotificationCardBlurHook,

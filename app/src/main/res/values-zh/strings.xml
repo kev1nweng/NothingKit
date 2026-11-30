@@ -50,6 +50,8 @@
     <string name="feature_back_gesture_aosp_style_summary">边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头</string>
     <string name="feature_aosp_quick_settings_title">使用 AOSP 快捷设置</string>
     <string name="feature_aosp_quick_settings_summary">用 Android 17 原生的快捷设置面板替换 Nothing 的磁贴布局（实验性）</string>
+    <string name="feature_qqs_brightness_title">下拉栏显示亮度条</string>
+    <string name="feature_qqs_brightness_summary">首次下拉时在第一排磁贴下方显示亮度条，继续展开时它会移到完整的快捷设置面板里。需要开启原生快捷设置面板</string>
     <string name="feature_shade_blur_title">毛玻璃通知栏</string>
     <string name="feature_shade_blur_summary">启用 AOSP 原生的半透明通知栏和快捷设置，背景用系统的窗口模糊。需要重启 SystemUI</string>
     <string name="feature_shade_qs_expo_title">快捷设置展开收起 easeOutExpo</string>

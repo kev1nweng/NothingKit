@@ -51,6 +51,8 @@
     <string name="feature_back_gesture_aosp_style_summary">Adds stock Android\'s stretchy rounded background (in your theme color) to the edge back gesture, keeps Nothing\'s dot-matrix arrow, and uses Pixel\'s proportions: a larger background and a smaller arrow</string>
     <string name="feature_aosp_quick_settings_title">AOSP Quick Settings</string>
     <string name="feature_aosp_quick_settings_summary">Replaces Nothing\'s tile layout with Android 17\'s stock Quick Settings panel (experimental)</string>
+    <string name="feature_qqs_brightness_title">Brightness slider in the collapsed shade</string>
+    <string name="feature_qqs_brightness_summary">Shows the brightness slider under the first row of tiles when the shade is pulled down; it moves into the full Quick Settings panel as you expand. Needs the stock Quick Settings panel</string>
     <string name="feature_shade_blur_title">Frosted notification shade</string>
     <string name="feature_shade_blur_summary">Turns on AOSP\'s translucent notification shade and Quick Settings over the system window blur. Restart System UI to apply</string>
     <string name="feature_shade_qs_expo_title">easeOutExpo Quick Settings expand / collapse</string>

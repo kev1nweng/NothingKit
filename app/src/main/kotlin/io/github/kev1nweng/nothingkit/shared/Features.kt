@@ -222,6 +222,15 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val QQS_BRIGHTNESS = Feature(
+        key = "qqs_brightness",
+        category = Category.SHADE,
+        title = R.string.feature_qqs_brightness_title,
+        summary = R.string.feature_qqs_brightness_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+        defaultEnabled = false,
+    )
+
     val SHADE_BLUR = Feature(
         key = "shade_blur",
         category = Category.SHADE,
@@ -338,6 +347,7 @@ object Features {
         LAUNCHER_ANIM_EXPO,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,
+        QQS_BRIGHTNESS,
         SHADE_QS_EXPO,
         SHADE_BLUR,
         NOTIFICATION_CARD_BLUR,

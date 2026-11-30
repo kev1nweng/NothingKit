@@ -44,17 +44,35 @@ object NotificationCardBlurHook : Hook {
     private val backgrounds = java.util.WeakHashMap<android.view.View, Unit>()
     @Volatile private var bouncerShowing = false
 
+    /** The view's alpha times its ancestors' within the window: what the card actually shows at. */
+    private fun effectiveAlpha(view: android.view.View): Float {
+        var alpha = 1f
+        var v: android.view.View? = view
+        while (v != null) {
+            alpha *= v.alpha * v.transitionAlpha
+            if (v.visibility != android.view.View.VISIBLE) return 0f
+            v = v.parent as? android.view.View
+        }
+        return alpha.coerceIn(0f, 1f)
+    }
+
     /**
      * Each card's blur is a SurfaceFlinger blur region of the whole shade window, applied under it
      * at the drawable's own alpha: the lockscreen content fading or sliding away under the bouncer
      * does not reach it, so blurred rectangles showed through the bouncer. While the bouncer shows
      * (`NotificationShadeWindowState.bouncerShowing`), the cards keep their tint but blur nothing.
+     * View alpha does not reach it either: the notification shelf, transparent while the shade
+     * opens, blurred a card-sized strip sliding down with the finger. The drawable's alpha (the
+     * region's blend in SurfaceFlinger) is the row's `mDrawableAlpha` times the card's alpha and
+     * its ancestors'. Scaling the radius instead left fading cards sharper than the shade's own
+     * window blur behind them.
      */
     private fun hookBouncerGate(ctx: HookContext) {
         val bg = ctx.findClass("com.android.systemui.statusbar.notification.row.NotificationBackgroundView")
         val blurClass = ctx.findClass("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
         val fDrawable = bg.getDeclaredField("mBackgroundBlurDrawable").apply { isAccessible = true }
         val setRadius = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+        val fDrawableAlpha = bg.getDeclaredField("mDrawableAlpha").apply { isAccessible = true }
         var radius = -1
         fun apply(view: android.view.View) {
             val drawable = fDrawable.get(view) ?: return
@@ -63,6 +81,7 @@ object NotificationCardBlurHook : Hook {
                 radius = if (id != 0) view.resources.getDimensionPixelSize(id) else return
             }
             setRadius.invoke(drawable, if (bouncerShowing) 0 else radius)
+            (drawable as android.graphics.drawable.Drawable).alpha = (fDrawableAlpha.getInt(view) * effectiveAlpha(view)).toInt().coerceIn(0, 255)
         }
         val draw = bg.getDeclaredMethod("draw", android.graphics.Canvas::class.java, android.graphics.drawable.Drawable::class.java)
         ctx.module.hook(draw).intercept { chain ->
@@ -72,6 +91,21 @@ object NotificationCardBlurHook : Hook {
                 apply(view)
             }
             chain.proceed()
+        }
+        // View alpha is a RenderNode property: changing it does not redraw, so re-apply here.
+        val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
+        val fNormal = anv.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }
+        ctx.module.hook(android.view.View::class.java.getMethod("setAlpha", Float::class.javaPrimitiveType)).intercept { chain ->
+            val result = chain.proceed()
+            val self = chain.thisObject
+            if (anv.isInstance(self)) runCatching {
+                val bgView = fNormal.get(self) as? android.view.View
+                if (bgView != null && bgView in backgrounds) {
+                    apply(bgView)
+                    bgView.invalidate()
+                }
+            }
+            result
         }
         val state = ctx.findClass("com.android.systemui.shade.NotificationShadeWindowState")
         val fBouncer = state.getDeclaredField("bouncerShowing").apply { isAccessible = true }
