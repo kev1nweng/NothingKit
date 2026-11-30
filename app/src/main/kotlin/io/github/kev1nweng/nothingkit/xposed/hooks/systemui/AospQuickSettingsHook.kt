@@ -56,6 +56,8 @@ object AospQuickSettingsHook : Hook {
     private const val NT_GRID_ROWS = 4
     private const val TILE_LABEL_GAP_DP = 12f
     private const val PAGER_DOTS_PADDING_DP = 8f
+    /** Tiles whose tops are this close (px) are in the same row. */
+    private const val ROW_TOLERANCE_PX = 4f
     /** (56dp toggle target - 28dp large-tile icon) / 2. */
     private const val SINGLE_TARGET_LABEL_SHIFT_DP = 14f
 
@@ -135,6 +137,7 @@ object AospQuickSettingsHook : Hook {
         val graphicsLayer = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
             .getMethod("graphicsLayer", modifierClass, function1)
         val setAlpha = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setAlpha", float)
+        val setTranslationX = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setTranslationX", float)
         val shape = ctx.findClass("androidx.compose.ui.graphics.Shape")
         val clip = ctx.findClass("androidx.compose.ui.draw.ClipKt").getMethod("clip", modifierClass, shape)
         val circle = ctx.findClass("androidx.compose.foundation.shape.RoundedCornerShapeKt").getMethod("getCircleShape").invoke(null)
@@ -222,8 +225,30 @@ object AospQuickSettingsHook : Hook {
         // When that transition starts, the pager scrolls back to the first page on its own clock
         // (ExpoSettle's 500ms easeOutExpo): following the swipe's progress made it as fast as the
         // fling, and it never settled.
+        // Only the first two rows go back with the pager: they become the QQS tiles. The rows below
+        // stay where they were (translated against the scroll) until the collapse ends, then snap.
         var collapseFrom = -1
         var pagerMethods: Triple<java.lang.reflect.Method, java.lang.reflect.Method, java.lang.reflect.Method>? = null
+        // Last coordinates of every QS-scene tile, by spec; all pages are composed (see installPaging).
+        val tileCoords = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        var lowerRowTiles: Set<String> = emptySet()
+        val layoutCoordinates = ctx.findClass("androidx.compose.ui.layout.LayoutCoordinates")
+        val isAttached = layoutCoordinates.getMethod("isAttached")
+        val positionInRoot = ctx.findClass("androidx.compose.ui.layout.LayoutCoordinatesKt")
+            .getMethod("positionInRoot", layoutCoordinates)
+        /** Specs of the tiles below their page's first two rows, from where the tiles are now. */
+        fun lowerRows(): Set<String> {
+            val ys = tileCoords.mapNotNull { (spec, c) ->
+                if (isAttached.invoke(c) != true) null
+                else spec to Float.fromBits((positionInRoot.invoke(null, c) as Long).toInt())
+            }
+            val rows = ys.map { it.second }.sorted().fold(mutableListOf<Float>()) { acc, y ->
+                if (acc.isEmpty() || y - acc.last() > ROW_TOLERANCE_PX) acc.add(y)
+                acc
+            }
+            val third = rows.getOrNull(2) ?: return emptySet()
+            return ys.filter { it.second >= third - ROW_TOLERANCE_PX }.mapTo(HashSet()) { it.first }
+        }
         fun scrollHome(pager: Any, from: Int, scroll: java.lang.reflect.Method) {
             val choreographer = android.view.Choreographer.getInstance()
             var start = -1L
@@ -262,7 +287,8 @@ object AospQuickSettingsHook : Hook {
                     val fraction = m.second.invoke(pager) as Float
                     collapseFrom = if (kotlin.math.abs(fraction) < 0.01f) page else 0
                     if (collapseFrom > 0) {
-                        ctx.log("QS collapse from page $collapseFrom")
+                        lowerRowTiles = lowerRows()
+                        ctx.log("QS collapse from page $collapseFrom (${lowerRowTiles.size} tiles below the first two rows stay)")
                         scrollHome(pager, collapseFrom, m.third)
                     }
                 }
@@ -278,6 +304,27 @@ object AospQuickSettingsHook : Hook {
         }
         // The paginated grid returns to its first page whenever this turns true. Reads snapshot
         // state (the transition), so it updates as the shade opens and closes.
+        if (paging != null) runCatching { installLowerRowsStay(ctx, lambda = ::lambda, tileCoords = tileCoords) { layerScope, spec ->
+            // graphicsLayer block of a QS-scene tile: reads the transition and the pager (snapshot
+            // state), so it re-runs as the pager scrolls and once the collapse ends.
+            var dx = 0f
+            val pager = paging.qsPager
+            val scope = sceneScope
+            if (pager != null && scope != null) runCatching {
+                val state = getTransitionState.invoke(getLayoutState.invoke(scope))
+                val m = pagerMethods ?: return@runCatching
+                val position = (m.first.invoke(pager) as Int) + (m.second.invoke(pager) as Float)
+                val collapsing = transitionClass.isInstance(state) &&
+                    getFromContent.invoke(state) == getContentKey.invoke(scope) && getToContent.invoke(state) == shadeScene
+                if (collapsing && collapseFrom > 0 && spec in lowerRowTiles) {
+                    val info = pager.javaClass.getMethod("getLayoutInfo").invoke(pager)!!
+                    val stride = (info.javaClass.getMethod("getPageSize").invoke(info) as Int) +
+                        (info.javaClass.getMethod("getPageSpacing").invoke(info) as Int)
+                    dx = (position - collapseFrom) * stride
+                }
+            }
+            setTranslationX.invoke(layerScope, dx)
+        } }.onFailure { ctx.logError("QS collapse: lower rows scroll with the pager", it) }
         val qsListening = lambda(function0, "QsListening") { qsAlpha() > 0f }
         // The pager dots aren't shared with the shade: fade them out over the first half of
         // QS → shade (and in over the second half of shade → QS) instead of leaving them behind.
@@ -1002,6 +1049,89 @@ object AospQuickSettingsHook : Hook {
         paging = Paging(tileGrid, ::build)
         paging.drawDots = ::drawDots
         return paging
+    }
+
+    /**
+     * For QS collapsing from a later page: every QS-scene tile gets a modifier that records where it
+     * is (into [tileCoords], by spec) and a graphicsLayer running [layer] (scope, spec) to shift it.
+     * The paginated grid composes all its pages, so the page the collapse starts on stays composed
+     * while the pager scrolls back to the first (HorizontalPager keeps only one page either side).
+     */
+    private fun installLowerRowsStay(
+        ctx: HookContext,
+        lambda: (Class<*>, String, (Array<Any?>?) -> Any?) -> Any,
+        tileCoords: MutableMap<String, Any>,
+        layer: (Any, String) -> Unit,
+    ) {
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val modifierCompanion = modifierClass.getField("Companion").get(null)
+        val then = modifierClass.getMethod("then", modifierClass)
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        val onPositioned = ctx.findClass("androidx.compose.ui.layout.OnGloballyPositionedModifierKt")
+            .getMethod("onGloballyPositioned", modifierClass, function1)
+        val graphicsLayer = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt")
+            .getMethod("graphicsLayer", modifierClass, function1)
+        val getContentKey = ctx.findClass("com.android.compose.animation.scene.BaseContentScope").getMethod("getContentKey")
+        val shadeScene = ctx.findClass("com.android.systemui.scene.shared.model.Scenes").getField("Shade").get(null)
+        val tileSpecOf = ctx.findClass("com.android.systemui.qs.panels.ui.viewmodel.TileViewModel").getMethod("getSpec")
+        val specString = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec").getMethod("getSpec")
+
+        // Built once per spec from Modifier.Companion: stable, so Compose keeps skipping the tiles.
+        val modifiers = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        fun modifierFor(spec: String): Any = modifiers.getOrPut(spec) {
+            val track = onPositioned.invoke(null, modifierCompanion, lambda(function1, "QsTilePosition") { a ->
+                tileCoords[spec] = a!![0]!!
+                unit
+            })
+            graphicsLayer.invoke(null, track, lambda(function1, "QsTileCollapseShift") { a ->
+                layer(a!![0]!!, spec)
+                unit
+            })
+        }
+        // Tile(contentScope, viewModel, iconOnly, squishiness, scope, bounceable, haptics, modifier,
+        //      isVisible, requestToggleTextFeedback, detailsViewModel, isEditing, composer, changed, changed1, default)
+        val tile = ctx.findClass("$INFINITE_GRID.TileKt").declaredMethods.single { it.name == "Tile" && it.parameterCount == 16 }
+        ctx.module.hook(tile).intercept { chain ->
+            val spec = runCatching {
+                if (getContentKey.invoke(chain.getArg(0)) == shadeScene) null
+                else specString.invoke(tileSpecOf.invoke(chain.getArg(1))) as String
+            }.getOrNull() ?: return@intercept chain.proceed()
+            val ours = modifierFor(spec)
+            val args = chain.args.toTypedArray()
+            // Tile is a ContentScope extension: the receiver takes no default-mask bit, so the
+            // modifier (parameter 7) is bit 6.
+            val mask = args[15] as Int
+            args[7] = if (args[7] == null || mask and (1 shl 6) != 0) ours else then.invoke(args[7], ours)
+            args[15] = mask and (1 shl 6).inv()
+            chain.proceed(args)
+        }
+
+        // HorizontalPager(state, modifier, contentPadding, pageSize, beyondViewportPageCount, …), called
+        // from PaginatedGridLayout.TileGrid.
+        val pager = ctx.findClass("androidx.compose.foundation.pager.PagerKt").declaredMethods
+            .single { it.name.startsWith("HorizontalPager-") && it.parameterCount == 19 }
+        val getPageCount = ctx.findClass("androidx.compose.foundation.pager.PagerState").getMethod("getPageCount")
+        val inGrid = ThreadLocal<Boolean>()
+        val paginated = ctx.findClass("com.android.systemui.qs.panels.ui.compose.PaginatedGridLayout")
+            .declaredMethods.single { it.name == "TileGrid" && it.parameterCount == 7 }
+        ctx.module.hook(paginated).intercept { chain ->
+            val outer = inGrid.get()
+            inGrid.set(true)
+            try {
+                chain.proceed()
+            } finally {
+                inGrid.set(outer)
+            }
+        }
+        ctx.module.hook(pager).intercept { chain ->
+            if (inGrid.get() != true) return@intercept chain.proceed()
+            val args = chain.args.toTypedArray()
+            val pages = runCatching { getPageCount.invoke(args[0]) as Int }.getOrDefault(0)
+            args[4] = maxOf(args[4] as Int, pages - 1)
+            chain.proceed(args)
+        }
+        ctx.log("QS collapse: rows below the first two stay put")
     }
 
     private val inTileLabels = ThreadLocal<Boolean>()
