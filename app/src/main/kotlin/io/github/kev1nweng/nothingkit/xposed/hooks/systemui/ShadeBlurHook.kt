@@ -87,6 +87,7 @@ object ShadeBlurHook : Hook {
 
         runCatching { hookShadeColors(ctx) }.onFailure { ctx.logError("Shade blur: ShadeColors not restored", it) }
         runCatching { hookNotificationRows(ctx) }.onFailure { ctx.logError("Shade blur: notification rows stay opaque", it) }
+        runCatching { hookBrightnessCapsule(ctx) }.onFailure { ctx.logError("Shade blur: brightness slider stays opaque", it) }
 
         var count = 0
         fun deoptimizeAll(cls: Class<*>) {
@@ -175,6 +176,38 @@ object ShadeBlurHook : Hook {
             updateTint.invoke(chain.thisObject)
             result
         }
+    }
+
+    /**
+     * Nothing's brightness slider (`NTBrightnessCapsule`, QS and QQS) fills its track with
+     * `brightness_color_background`: translucent in light mode but the opaque `system_neutral1_800`
+     * in dark, so it was the one solid block in the blurred shade. It gets the tiles' inactive
+     * color instead (`TileDefaults.inactiveTileColors`: `surfaceEffect1`). The capsule is the
+     * color's only user; it is read through Compose's `colorResource`.
+     */
+    private fun hookBrightnessCapsule(ctx: HookContext) {
+        val capsule = ctx.findClass("com.nothing.systemui.brightness.ui.compose.NTBrightnessCapsuleKt")
+        val colorResource = ctx.findClass("androidx.compose.ui.res.ColorResources_androidKt").getMethod(
+            "colorResource", Int::class.javaPrimitiveType, ctx.findClass("androidx.compose.runtime.Composer"), Int::class.javaPrimitiveType,
+        )
+        val effect1 = ctx.findClass("com.android.systemui.common.shared.colors.SurfaceEffectColors")
+            .getDeclaredMethod("surfaceEffect1", Context::class.java)
+        val app = Class.forName("android.app.ActivityThread").getMethod("currentApplication")
+        var id = 0
+        ctx.module.hook(colorResource).intercept { chain ->
+            if (id == 0) {
+                val context = app.invoke(null) as? Context ?: return@intercept chain.proceed()
+                @Suppress("DiscouragedApi")
+                id = context.resources.getIdentifier("brightness_color_background", "color", context.packageName).takeIf { it != 0 } ?: -1
+            }
+            if (chain.getArg(0) != id) return@intercept chain.proceed()
+            chain.proceed()
+            val argb = effect1.invoke(null, app.invoke(null)) as Int
+            // Compose's sRGB Color: ARGB in the upper 32 bits.
+            (argb.toLong() and 0xFFFFFFFFL) shl 32
+        }
+        // colorResource is small enough to be inlined into the capsule.
+        for (m in capsule.declaredMethods) runCatching { ctx.deoptimize(m) }
     }
 
     /** `ColorUtils.compositeColors(foreground, background)`. */
