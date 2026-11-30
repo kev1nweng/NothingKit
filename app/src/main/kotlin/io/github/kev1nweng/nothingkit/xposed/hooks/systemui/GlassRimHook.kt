@@ -57,9 +57,10 @@ object GlassRimHook : Hook {
 
         /**
          * [openBottom]: a square bottom edge is pushed past the bounds (clipped by the element's own
-         * layer), for panels that run off the screen or are revealed from the top.
+         * layer), for panels that run off the screen or are revealed from the top, and the sides fade
+         * out down to [screenBottom] (local px), or the bounds' bottom.
          */
-        fun draw(scope: Any, shape: Any?, openBottom: Boolean = false) {
+        fun draw(scope: Any, shape: Any?, openBottom: Boolean = false, screenBottom: Float = Float.MAX_VALUE) {
             val size = getSize.invoke(scope) as Long
             val w = java.lang.Float.intBitsToFloat((size ushr 32).toInt())
             val h = java.lang.Float.intBitsToFloat(size.toInt())
@@ -86,8 +87,30 @@ object GlassRimHook : Hook {
             } else {
                 radii.fill(0f)
             }
-            if (openBottom && radii[4] == 0f && radii[6] == 0f) b = maxOf(b, h) + 8 * density
-            GlassRim.draw(canvas, density, dark, l, t, r, b, radii)
+            if (!openBottom) {
+                GlassRim.draw(canvas, density, dark, l, t, r, b, radii)
+                return
+            }
+            // Open bottom: the sides fade out from below the top corners to the visible bottom, so
+            // the screen's rounded corners don't cut the rim off.
+            val visibleBottom = minOf(b, h, screenBottom)
+            val fadeStart = t + maxOf(radii[1], radii[3])
+            if (visibleBottom - fadeStart < 1f) return
+            val saved = canvas.saveLayer(l - density, t - density, r + density, visibleBottom, null)
+            val squareBottom = radii[4] == 0f && radii[6] == 0f
+            GlassRim.draw(canvas, density, dark, l, t, r, if (squareBottom) maxOf(b, h) + 8 * density else b, radii)
+            fadePaint.shader = android.graphics.LinearGradient(
+                0f, fadeStart, 0f, visibleBottom,
+                intArrayOf(android.graphics.Color.BLACK, 0x66000000, 0),
+                floatArrayOf(0f, 0.45f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(l - density, t - density, r + density, visibleBottom, fadePaint)
+            canvas.restoreToCount(saved)
+        }
+
+        private val fadePaint = android.graphics.Paint().apply {
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
         }
     }
 
@@ -177,13 +200,32 @@ object GlassRimHook : Hook {
             runCatching { setValue.invoke(stateOf(chain.getArg(2)!!), getShape.invoke(chain.args.last())) }
             result
         }
+        // The scrim's top in the window (its onPlaced reports it to the view model), so the side
+        // fade ends at the screen's bottom: the scrim runs far below it.
+        val tops = java.util.WeakHashMap<Any, Any>()
+        fun topOf(viewModel: Any) = tops.getOrPut(viewModel) { mutableStateOf.invoke(null, null, policy) }
+        runCatching {
+            val vmClass = ctx.findClass("com.android.systemui.statusbar.notification.stack.ui.viewmodel.NotificationsPlaceholderViewModel")
+            val changed = vmClass.declaredMethods.single { it.name == "onScrimBoundsChanged" }
+            val getTop = changed.parameterTypes[0].getMethod("getTop")
+            ctx.module.hook(changed).intercept { chain ->
+                val bounds = chain.getArg(0)
+                runCatching { setValue.invoke(topOf(chain.thisObject!!), bounds?.let { getTop.invoke(it) }) }
+                chain.proceed()
+            }
+        }.onFailure { ctx.logError("Glass rim: notification scrim position unknown, its sides fade to its own bottom", it) }
+        val screenHeight = android.content.res.Resources.getSystem().displayMetrics.heightPixels.toFloat()
+
         // (drawBackground, viewModel, key, f, state, f2, f3, contentScope, …)
         ctx.module.hook(content).intercept { chain ->
             if (chain.getArg(0) != true) return@intercept chain.proceed()
             val scene = chain.getArg(7) ?: return@intercept chain.proceed()
+            val viewModel = chain.getArg(1) ?: return@intercept chain.proceed()
             val shape = stateOf(scene)
+            val top = topOf(viewModel)
             pending.set(drawWithContent.invoke(null, companion, rimLambda(ctx, "NotificationScrimRim") { scope ->
-                rim.draw(scope, getValue.invoke(shape), openBottom = true)
+                val y = getValue.invoke(top) as Float?
+                rim.draw(scope, getValue.invoke(shape), openBottom = true, screenBottom = y?.let { screenHeight - it } ?: Float.MAX_VALUE)
             }))
             try { chain.proceed() } finally { pending.set(null) }
         }
