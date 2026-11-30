@@ -72,8 +72,12 @@ object WidgetAodCrossfadeHook : Hook {
             val snapshot = runCatching { snapshot(view) }
                 .onFailure { ctx.logError("Widget snapshot failed", it) }
                 .getOrNull() ?: return@intercept chain.proceed()
+            val left = (view.left + view.translationX).toInt()
+            val top = (view.top + view.translationY).toInt()
+            // Lucent live blur regions can't be in the snapshot; they fade with it.
+            val blurs = LucentLiveBlurHook.overlayBlurs(view, parent, left, top, windowRect = false)
             val result = chain.proceed()
-            runCatching { crossfade(view, parent, snapshot) }
+            runCatching { crossfade(view, parent, snapshot, blurs) }
                 .onFailure { ctx.logError("Widget crossfade failed", it) }
             result
         }
@@ -116,11 +120,12 @@ object WidgetAodCrossfadeHook : Hook {
         return BitmapDrawable(view.resources, Bitmap.createBitmap(picture))
     }
 
-    private fun crossfade(view: View, parent: ViewGroup, snapshot: BitmapDrawable) {
+    private fun crossfade(view: View, parent: ViewGroup, snapshot: BitmapDrawable, blurs: List<Pair<android.graphics.drawable.Drawable, Int>>) {
         val left = (view.left + view.translationX).toInt()
         val top = (view.top + view.translationY).toInt()
         snapshot.setBounds(left, top, left + view.width, top + view.height)
         val overlay = parent.overlay
+        for ((blur, _) in blurs) overlay.add(blur)
         overlay.add(snapshot)
         opaqueUntil = SystemClock.uptimeMillis() + DURATION_MS + 50
         containerOf(view)?.let { if (it.visibility == View.VISIBLE) it.alpha = 1f }
@@ -131,10 +136,12 @@ object WidgetAodCrossfadeHook : Hook {
                 val e = easeOutExpo(it.animatedFraction)
                 view.alpha = e
                 snapshot.alpha = ((1f - e) * 255).toInt()
+                for ((blur, alpha) in blurs) blur.alpha = ((1f - e) * alpha).toInt()
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     overlay.remove(snapshot)
+                    for ((blur, _) in blurs) overlay.remove(blur)
                     view.alpha = 1f
                     if (running[view] === animation) running.remove(view)
                 }

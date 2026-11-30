@@ -449,6 +449,8 @@ object LockscreenWakeAnimationHook : Hook {
     /** Draws [root] into a bitmap and fades that out on top of it. Main thread. */
     private fun startFadeOut(root: ViewGroup, interpolator: TimeInterpolator) {
         fadeOut?.cancel()
+        // Lucent live blur regions can't be in the snapshot; they fade with it.
+        val blurs = LucentLiveBlurHook.overlayBlurs(root, root, 0, 0, windowRect = true)
         val picture = Picture()
         root.draw(picture.beginRecording(root.width, root.height))
         picture.endRecording()
@@ -456,14 +458,20 @@ object LockscreenWakeAnimationHook : Hook {
             setBounds(0, 0, root.width, root.height)
         }
         val overlay = root.overlay
+        for ((blur, _) in blurs) overlay.add(blur)
         overlay.add(drawable)
         fadeOut = ValueAnimator.ofFloat(1f, 0f).apply {
             duration = FADE_OUT_MS
             this.interpolator = interpolator
-            addUpdateListener { drawable.alpha = ((it.animatedValue as Float) * 255).toInt() }
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                drawable.alpha = (f * 255).toInt()
+                for ((blur, alpha) in blurs) blur.alpha = (f * alpha).toInt()
+            }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     overlay.remove(drawable)
+                    for ((blur, _) in blurs) overlay.remove(blur)
                     if (fadeOut === animation) fadeOut = null
                 }
             })

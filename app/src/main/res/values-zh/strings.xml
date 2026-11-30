@@ -18,6 +18,8 @@
     <string name="feature_lockscreen_wake_animation_summary">亮屏时锁屏元素以 500ms easeOutExpo 上浮并淡入，熄屏时淡出而不是瞬间消失；息屏显示关闭、定时未到和常亮三种模式分别适配，AOD 可见时不淡入淡出</string>
     <string name="feature_lockscreen_widget_aod_crossfade_title">AOD 小组件交叉渐变</string>
     <string name="feature_lockscreen_widget_aod_crossfade_summary">进入或退出息屏显示时，小组件在正常样式和 AOD 样式之间以 500ms easeOutExpo 交叉渐变，而不是瞬间切换</string>
+    <string name="feature_lucent_live_blur_title">Lucent 小组件实时模糊</string>
+    <string name="feature_lucent_live_blur_summary">Lucent 主题下，锁屏小组件实时模糊其后方内容（SurfaceFlinger 模糊），而不是用 Nothing 预先模糊的壁纸图片（可能错位）</string>
     <string name="feature_unlock_zoom_animation_title">解锁放大动画</string>
     <string name="feature_unlock_zoom_animation_summary">解锁时应用或桌面从屏幕中心 80% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果</string>
     <string name="feature_unlock_depth_blur_title">解锁景深模糊</string>

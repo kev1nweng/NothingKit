@@ -94,6 +94,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val LUCENT_LIVE_BLUR = Feature(
+        key = "lucent_live_blur",
+        category = Category.LOCKSCREEN,
+        title = R.string.feature_lucent_live_blur_title,
+        summary = R.string.feature_lucent_live_blur_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val UNLOCK_ZOOM_ANIMATION = Feature(
         key = "unlock_zoom_animation",
         category = Category.LOCKSCREEN,
@@ -334,6 +342,7 @@ object Features {
         LOCKSCREEN_HIDE_NAV_HANDLE,
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
+        LUCENT_LIVE_BLUR,
         UNLOCK_ZOOM_ANIMATION,
         UNLOCK_DEPTH_BLUR,
         UNLOCK_KEEP_WALLPAPER,
