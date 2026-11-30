@@ -286,10 +286,28 @@ object QqsBrightnessHook : Hook {
         val isAttached = coordinates.getMethod("isAttached")
         fun tracker(name: String, record: (Any) -> Unit): Any =
             onPositioned.invoke(null, modifierCompanion, lambda(cl, function1, name) { a -> record(a!![0]!!); unit })
+        val qsScene = scenes.getField("QuickSettings").get(null)
+        val getFromContent = transitionClass.getMethod("getFromContent")
+        val getToContent = transitionClass.getMethod("getToContent")
+
+        /**
+         * Whether [scene] takes part in the newest transition state (read in draw, so the slider
+         * redraws when it changes). Swiping on before QS → Shade settles runs Shade → Gone with
+         * QS → Shade still finishing: both scenes stay composed, and the QS slider, drawn there
+         * for a frame, stayed on screen (its cached display list) until the old transition ended.
+         */
+        fun inNewestState(scene: Any): Boolean = runCatching {
+            val state = getTransitionState.invoke(getLayoutState.invoke(shadeScope ?: return true))
+            if (transitionClass.isInstance(state)) getFromContent.invoke(state) == scene || getToContent.invoke(state) == scene
+            else state!!.javaClass.getMethod("getCurrentScene").invoke(state) == scene
+        }.getOrDefault(true)
+
         fun drawMark(name: String, qs: Boolean): Any =
             drawWithContent.invoke(null, modifierCompanion, lambda(cl, function1, name) { a ->
-                qsSliderDrawn = qs
-                drawContent.invoke(a!![0])
+                if (inNewestState(if (qs) qsScene else shadeScene)) {
+                    qsSliderDrawn = qs
+                    drawContent.invoke(a!![0])
+                }
                 unit
             })
 
