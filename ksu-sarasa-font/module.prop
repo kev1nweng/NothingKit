@@ -2,5 +2,5 @@ id=nothingkit_sarasa_font
 name=Sarasa Gothic SC for Nothing OS
 version=1.0.44
 versionCode=1
-author=kev1nweng
-description=Installs Sarasa Gothic SC (hinted, 1.0.44) into /data/fonts/nothingkit for NothingKit's "更纱黑体 UI" font option. Mounts nothing; Nothing's own fonts are unchanged.
+author=酷安 @ 小翁同学丶
+description=Installs Sarasa Gothic SC (hinted, 1.0.44) into /data/fonts/nothingkit for NothingKit's Sarasa Gothic UI font option. Mounts nothing; Nothing's own fonts are unchanged.
