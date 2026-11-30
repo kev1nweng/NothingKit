@@ -1,6 +1,7 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -14,6 +15,7 @@ import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
+import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
 
 /**
  * Frosted app drawer, layered like [io.github.kev1nweng.nothingkit.xposed.hooks.systemui.ShadeBlurHook]:
@@ -38,6 +40,9 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
  *   outside the list's stretch overscroll) erases the list from [MASK_GAP_DP] above the bar, with a
  *   [FADE_DP] fade above that which fades away as the list's last item reaches it; the pill is
  *   `NTAppsSearchContainerLayout.searchRelativeLayout`'s background, set in `updateSearchBg`.
+ * - With GLASS_RIM on, cards and Essential Search's panels get the glass rim: card drawables are
+ *   marked and rimmed after their own `draw`, along `getOutline`; the Compose panels are found by
+ *   their fill color (the panel colors this hook returns) in `BaseRecordingCanvas.drawRoundRect`.
  */
 object DrawerBlurHook : Hook {
     override val feature = Features.DRAWER_BLUR
@@ -84,7 +89,10 @@ object DrawerBlurHook : Hook {
         // `ta.e.k(Context)` on this build: getDrawable(R.drawable.all_app_icon_container_panel_bg).
         val cards = ctx.dex(DexQueries.DRAWER_CARDS).method("cards")
         ctx.module.hook(cards).intercept { chain ->
-            (chain.proceed() as Drawable?)?.mutate()?.apply { alpha = (CARD_ALPHA * 255).toInt() }
+            (chain.proceed() as Drawable?)?.mutate()?.apply {
+                alpha = (CARD_ALPHA * 255).toInt()
+                rimDrawable(ctx, this)
+            }
         }
 
         // Opaque panels drawn from colors (Essential Search's answer card and result groups, the
@@ -92,8 +100,11 @@ object DrawerBlurHook : Hook {
         runCatching {
             val panels = ctx.dex(DexQueries.SEARCH_CARDS)
             listOf("content", "item").forEach { name ->
-                ctx.module.hook(panels.method(name)).intercept { chain -> withAlpha(chain.proceed() as Int, CARD_ALPHA) }
+                ctx.module.hook(panels.method(name)).intercept { chain ->
+                    withAlpha(chain.proceed() as Int, CARD_ALPHA).also { rimColors.add(it) }
+                }
             }
+            hookPanelRims(ctx)
         }.onFailure { ctx.logError("Search card colors not found; Essential Search cards stay opaque", it) }
 
         // The highlighted (selected / top) search result: Compose `colorResource` →
@@ -196,6 +207,68 @@ object DrawerBlurHook : Hook {
                 canvas.restoreToCount(save)
             }
             null
+        }
+    }
+
+    // Glass rim (with GLASS_RIM on): card drawables are marked and get the rim after
+    // their own draw, along their outline; Essential Search's Compose panels are rounded rects
+    // filled with the panel colors above, so the rim follows each such drawRoundRect.
+    private val rimmed = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Drawable, Boolean>())
+    private val rimColors = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val hookedDraws = mutableSetOf<java.lang.reflect.Method>()
+    private val rimOutline = android.graphics.Outline()
+    private val rimRect = android.graphics.Rect()
+    private val rimRadii = FloatArray(8)
+
+    private fun rimDrawable(ctx: HookContext, drawable: Drawable) {
+        rimmed.add(drawable)
+        val draw = generateSequence<Class<*>>(drawable.javaClass) { it.superclass }
+            .firstNotNullOfOrNull { c -> runCatching { c.getDeclaredMethod("draw", Canvas::class.java) }.getOrNull() } ?: return
+        if (!hookedDraws.add(draw)) return
+        ctx.module.hook(draw).intercept { chain ->
+            val result = chain.proceed()
+            val self = chain.thisObject as Drawable
+            if (GlassRim.enabled && self in rimmed) runCatching { drawableRim(chain.args[0] as Canvas, self) }
+            result
+        }
+    }
+
+    private fun drawableRim(canvas: Canvas, drawable: Drawable) {
+        rimOutline.setEmpty()
+        drawable.getOutline(rimOutline)
+        val radius: Float
+        if (rimOutline.getRect(rimRect)) {
+            radius = rimOutline.radius
+        } else {
+            rimRect.set(drawable.bounds)
+            radius = 0f
+        }
+        if (rimRect.isEmpty) return
+        rimRadii.fill(radius)
+        GlassRim.draw(
+            canvas, Resources.getSystem().displayMetrics.density, GlassRim.isDarkSystem(),
+            rimRect.left.toFloat(), rimRect.top.toFloat(), rimRect.right.toFloat(), rimRect.bottom.toFloat(), rimRadii,
+        )
+    }
+
+    private fun hookPanelRims(ctx: HookContext) {
+        val roundRect = Class.forName("android.graphics.BaseRecordingCanvas").getDeclaredMethod(
+            "drawRoundRect", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Paint::class.java,
+        )
+        val radii = FloatArray(8)
+        ctx.module.hook(roundRect).intercept { chain ->
+            val result = chain.proceed()
+            val paint = chain.args[6] as Paint
+            if (GlassRim.enabled && paint.shader == null && paint.style == Paint.Style.FILL && paint.color in rimColors) {
+                val a = chain.args
+                radii.fill(a[4] as Float)
+                GlassRim.draw(
+                    chain.thisObject as Canvas, Resources.getSystem().displayMetrics.density, GlassRim.isDarkSystem(),
+                    a[0] as Float, a[1] as Float, a[2] as Float, a[3] as Float, radii,
+                )
+            }
+            result
         }
     }
 

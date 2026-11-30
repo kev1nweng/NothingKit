@@ -91,7 +91,7 @@ All of these need Nothing Launcher in the scope.
 | easeOutExpo Quick Settings expand / collapse | QQS ↔ QS settles over 500ms easeOutExpo after a release or tap | |
 | Frosted notification shade | Turns on AOSP's translucent shade and Quick Settings over the window blur | Restart System UI |
 | Blurred notification cards | Heads-up banners and lock screen notifications become translucent over a blur | Frosted shade |
-| Glass rim | A sharpened edge in the style of iOS 27 glass (dark outer hairline, light inner hairline lit at the corners) on blurred cards: notification cards and panel, QS tiles and brightness slider, volume panels, Lucent widgets / folders / search box | The element's own blur feature |
+| Glass rim | A sharpened edge in the style of iOS 27 glass (dark outer hairline, light inner hairline lit at the corners) on blurred cards: notification cards and panel, QS tiles and brightness slider, volume panels, app drawer cards and Essential Search panels, Lucent widgets / folders / search box | The element's own blur feature |
 | Heads-up fly-in | Banners fly in from above (easeOutExpo) and fly back up (easeInExpo), without the clip reveal | |
 | Smooth notification → pop-up window | Dragging a notification into a pop-up window resizes it along one path instead of shrinking, overshooting and shrinking again | |
 
