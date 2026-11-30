@@ -166,6 +166,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val NAV_HANDLE_FOLLOW = Feature(
+        key = "nav_handle_follow",
+        category = Category.NAVIGATION,
+        title = R.string.feature_nav_handle_follow_title,
+        summary = R.string.feature_nav_handle_follow_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val DRAWER_BLUR = Feature(
         key = "drawer_blur",
         category = Category.NAVIGATION,
@@ -326,6 +334,7 @@ object Features {
         BOUNCER_PIN_DOTS_POSITION,
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
+        NAV_HANDLE_FOLLOW,
         LAUNCHER_ANIM_EXPO,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,

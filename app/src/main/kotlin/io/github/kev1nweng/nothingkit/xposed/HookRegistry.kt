@@ -5,6 +5,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBackHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleFollowHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.UnlockDepthBlurLauncherHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
@@ -58,6 +59,7 @@ object HookRegistry {
         BouncerPinDotsPositionHook,
         BouncerSwipeFollowHook,
         NavHandleWidthHook,
+        NavHandleFollowHook,
         LauncherAnimExpoHook,
         BackGestureAospStyleHook,
         AospQuickSettingsHook,

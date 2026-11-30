@@ -35,11 +35,13 @@
     <string name="feature_bouncer_swipe_follow_title">上滑密码界面跟手</string>
     <string name="feature_bouncer_swipe_follow_summary">上滑呼出密码界面时内容随手指 1:1 移动，松手后以 500ms easeOutExpo 收尾</string>
     <string name="feature_nav_handle_aosp_width_title">小白条恢复 AOSP 宽度</string>
+    <string name="feature_nav_handle_follow_title">小白条跟手</string>
+    <string name="feature_nav_handle_follow_summary">导航手势时小白条带阻尼地跟着手指移动，松手后以 easeOutExpo 回位</string>
     <string name="feature_nav_handle_aosp_width_summary">把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上为 108dp）</string>
     <string name="feature_drawer_blur_title">毛玻璃应用抽屉</string>
     <string name="feature_drawer_blur_summary">应用抽屉背景改为半透明并模糊壁纸，分类卡片和搜索结果略微半透明，与毛玻璃通知栏的层级一致</string>
     <string name="feature_drawer_back_title">应用抽屉返回手势</string>
-    <string name="feature_drawer_back_summary">关闭抽屉的预测性返回（拖动时不再跟手缩小），松手后抽屉以 easeOutExpo 快速收起，而不是 Nothing 先慢后快的加速曲线</string>
+    <string name="feature_drawer_back_summary">关闭抽屉的预测性返回（拖动时不再跟手缩小），上滑回桌面时改用更轻的 easeOutExpo 回拉，松手后抽屉以 easeOutExpo 快速收起，而不是 Nothing 先慢后快的加速曲线</string>
     <string name="feature_app_transition_blur_title">应用开闭与多任务模糊</string>
     <string name="feature_app_transition_blur_summary">打开、关闭应用和进入多任务时，桌面壁纸和图标随过渡逐渐模糊（AOSP 的景深模糊），多任务背景为模糊的壁纸</string>
     <string name="feature_launcher_anim_expo_title">应用动画 easeOutExpo</string>

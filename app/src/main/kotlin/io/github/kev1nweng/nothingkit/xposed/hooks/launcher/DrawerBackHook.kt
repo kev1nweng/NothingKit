@@ -15,6 +15,11 @@ import kotlin.math.pow
  *   whole apps view (and the scrim header) 1 → 0.9 about its center while the finger drags; the
  *   close then starts from that shrunken drawer. The progress is dropped, so the drawer stays put
  *   until release (`setupState` resets the scale to 1 anyway).
+ * - Swiping up from the nav bar in the drawer (go home) does the same pull-back:
+ *   `NavBarToHomeTouchController.initCurrentAnimation` adds `getAllAppScale()` 1 → 0.9 to the drag's
+ *   `PendingAnimation` on DecelerateInterpolator(3). It becomes a lighter rubber band instead:
+ *   [PULLBACK_SCALE] on easeOutExpo of the drag (the play fraction is the drag over the screen
+ *   height; Nothing commits home at Decelerate(3) ≥ 0.5, about a ninth of the screen, unchanged).
  * - Release: `AllAppsState.onBackInvoked` → `goToState(NORMAL)`, an atomic ALL_APPS → NORMAL
  *   through `RecentsAtomicAnimationFactory` → `AllAppsSwipeController.applyAllAppsToNormalConfig`.
  *   StateManager's config is still flagged user-controlled there, so Nothing applies its drag
@@ -28,6 +33,7 @@ object DrawerBackHook : Hook {
     override val targets = setOf(Packages.NOTHING_LAUNCHER)
 
     private const val CLOSE_MS = 300L
+    private const val PULLBACK_SCALE = 0.96f
 
     // StateAnimationConfig animation ids.
     private const val ANIM_VERTICAL_PROGRESS = 0
@@ -48,7 +54,42 @@ object DrawerBackHook : Hook {
         val onBackProgressed = controller.getDeclaredMethod("onBackProgressed", state, Float::class.javaPrimitiveType)
         ctx.module.hook(onBackProgressed).intercept { null }
 
+        runCatching { hookHomePullback(ctx, controller) }.onFailure { ctx.logError("Drawer home pull-back hook failed; the drawer still shrinks on swipe home", it) }
+
         runCatching { hookRelease(ctx) }.onFailure { ctx.logError("Drawer back release hook failed; Nothing's close curve kept", it) }
+    }
+
+    /** Set while `NavBarToHomeTouchController.initCurrentAnimation` runs (main thread). */
+    private var inHomePullback = false
+    private var pullbackScale: Any? = null
+
+    private fun hookHomePullback(ctx: HookContext, controller: Class<*>) {
+        val touch = ctx.findClass("com.android.launcher3.uioverrides.touchcontrollers.NavBarToHomeTouchController")
+        val animatedFloat = ctx.findClass("com.android.launcher3.anim.AnimatedFloat")
+        val pending = ctx.findClass("com.android.launcher3.anim.PendingAnimation")
+        val add = pending.getDeclaredMethod(
+            "addAnimatedFloat", animatedFloat, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+            android.animation.TimeInterpolator::class.java,
+        )
+        ctx.module.hook(controller.getDeclaredMethod("getAllAppScale")).intercept { chain ->
+            chain.proceed().also { if (inHomePullback) pullbackScale = it }
+        }
+        ctx.module.hook(add).intercept { chain ->
+            if (!inHomePullback || pullbackScale == null || chain.getArg(0) !== pullbackScale) return@intercept chain.proceed()
+            val args = chain.args.toTypedArray()
+            args[2] = PULLBACK_SCALE
+            args[3] = android.animation.TimeInterpolator { easeOutExpo(it) }
+            chain.proceed(args)
+        }
+        ctx.module.hook(touch.getDeclaredMethod("initCurrentAnimation")).intercept { chain ->
+            inHomePullback = true
+            try {
+                chain.proceed()
+            } finally {
+                inHomePullback = false
+                pullbackScale = null
+            }
+        }
     }
 
     private fun hookRelease(ctx: HookContext) {
