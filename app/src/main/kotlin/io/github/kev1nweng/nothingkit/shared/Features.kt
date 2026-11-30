@@ -99,7 +99,7 @@ object Features {
         category = Category.LOCKSCREEN,
         title = R.string.feature_lucent_live_blur_title,
         summary = R.string.feature_lucent_live_blur_summary,
-        targets = setOf(Packages.SYSTEM_UI),
+        targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
     val UNLOCK_ZOOM_ANIMATION = Feature(

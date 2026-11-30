@@ -38,6 +38,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockDepthBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LucentLiveBlurHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LucentLiveBlurLauncherHook
 
 /**
  * Every hook the module ships. Add new hooks here. A feature may have several hooks
@@ -52,6 +53,7 @@ object HookRegistry {
         LockscreenWakeAnimationHook,
         WidgetAodCrossfadeHook,
         LucentLiveBlurHook,
+        LucentLiveBlurLauncherHook,
         UnlockZoomHook,
         UnlockDepthBlurHook,
         UnlockDepthBlurLauncherHook,

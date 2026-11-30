@@ -1,0 +1,299 @@
+package io.github.kev1nweng.nothingkit.xposed.util
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import android.view.Choreographer
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowManager
+import io.github.kev1nweng.nothingkit.xposed.HookContext
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.util.Collections
+import java.util.WeakHashMap
+
+/**
+ * Nothing's Lucent frosted material (`com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable`)
+ * drawn over a live SurfaceFlinger blur instead of its pre-blurred wallpaper bitmap.
+ *
+ * The bitmap is a wallpaper box-blurred once (`FrostedBackdropProvider`, on wallpaper change),
+ * tinted by a color matrix and cut at the view's `getLocationOnScreen` plus the wallpaper offset /
+ * scale, refreshed only at certain times, so motion it does not see (Compose `graphicsLayer`s,
+ * animations) left the cut-out off the wallpaper behind it. Here a hooked drawable draws a
+ * `BackgroundBlurDrawable` (a SurfaceFlinger blur region, placed by its own RenderNode, so always
+ * aligned and live) under Nothing's own tint: the tint's alpha blend over the blur is the same
+ * formula as Nothing's matrix over the bitmap (its 1.15 saturation is lost).
+ *
+ * Every card widget provider APK (Weather, Card Lab, …) loads its own copy of commBase in a
+ * `CardClassLoader`, so besides the host's own copy ([hookClass]) each copy is hooked when one is
+ * first set as a background ([watchBackgrounds]). The view a drawable is drawn in is the one whose
+ * RenderNode the canvas records (`RecordingCanvas.mNode` → `ViewAnimationHostBridge.mView`): folder
+ * backgrounds and the like are drawn by their owners, not as a background.
+ *
+ * A blur region is composited by SurfaceFlinger under the window, outside the view tree: no
+ * ancestor's alpha reaches it. So before every frame its alpha is re-derived from the frosted
+ * paint, the views up the tree and, across a Compose boundary (`AndroidViewHolder`), every layer
+ * of every `LayoutNode` up to the root (STL element fades are `placeWithLayer` layers on the placed
+ * coordinator). Compose updates its layers while drawing, after that pre-draw read, so every drawn
+ * frame is followed by one more check. `BackgroundBlurDrawable` paints its transparent shape with
+ * SRC, clearing whatever the window drew below it (it punched card-shaped holes into the shade's
+ * scrim): it is switched to SRC_OVER. With window blur off (thermal, battery saver) Nothing's
+ * bitmap is drawn.
+ */
+class LucentBlur(
+    private val ctx: HookContext,
+    /** Whether [frosted] (with its `backdrop`), drawn in [view], gets a live blur. */
+    private val accept: (frosted: Drawable, backdrop: Any?, view: View) -> Boolean,
+    /**
+     * Software canvases (snapshots) can't hold a region. true: draw the tint only (the snapshot's
+     * owner lays [overlayBlurs] under it); false: Nothing's bitmap.
+     */
+    private val softwareTintOnly: Boolean,
+) {
+    private class Access(val backdrop: Field, val clip: Field, val tint: Field, val paint: Field)
+    private class Blur(val viewRoot: Any, val drawable: Drawable, val access: Access, var owner: WeakReference<View>) {
+        var alpha = -1
+        var radius = -1
+    }
+
+    /** Frosted drawable → its blur; main thread. */
+    private val blurs = WeakHashMap<Drawable, Blur>()
+    private val observers = Collections.newSetFromMap(WeakHashMap<ViewTreeObserver, Boolean>())
+    private val hooked = HashSet<Class<*>>()
+    private var radius = -1
+    private var wm: WindowManager? = null
+    private val rect = RectF()
+
+    /** While true (SystemUI: bouncer showing) regions keep their tint but blur nothing. */
+    var suppressed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            for (d in blurs.keys.toList()) d.invalidateSelf()
+        }
+
+    private fun field(c: Class<*>, name: String) = c.getDeclaredField(name).apply { isAccessible = true }
+
+    private val blurClass = ctx.findClass("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
+    private val createBlur = ctx.findClass("android.view.ViewRootImpl").getMethod("createBackgroundBlurDrawable")
+    private val setRadius = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+    private val setCorner = blurClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
+    private val setXfermode = blurClass.getMethod("setXfermode", android.graphics.Xfermode::class.java)
+    private val liveRect = runCatching { field(blurClass, "mRect") }.getOrNull()
+    private val getViewRoot = View::class.java.getMethod("getViewRootImpl")
+    private val canvasNode = runCatching { field(ctx.findClass("android.graphics.RecordingCanvas"), "mNode") }.getOrNull()
+    private val nodeHost = runCatching { field(ctx.findClass("android.graphics.RenderNode"), "mAnimationHost") }.getOrNull()
+    private val hostView = runCatching { field(ctx.findClass("android.view.ViewAnimationHostBridge"), "mView") }.getOrNull()
+    private val composeAlpha: ((View) -> Float)? = runCatching { composeAlphaReader() }
+        .onFailure { ctx.log("Lucent live blur: no Compose layer alpha (${it.javaClass.simpleName})") }.getOrNull()
+
+    private val preDraw = ViewTreeObserver.OnPreDrawListener { runCatching { sync() }; true }
+    private var pending = false
+    private val recheck = Choreographer.FrameCallback { pending = false; runCatching { sync() } }
+    private val onDraw = ViewTreeObserver.OnDrawListener {
+        if (!pending) {
+            pending = true
+            Choreographer.getInstance().postFrameCallback(recheck)
+        }
+    }
+
+    /** Hooks the host's own copy of the drawable class, if it has one. */
+    fun hookClass(name: String = DRAWABLE) {
+        val cls = ctx.findClassOrNull(name) ?: return
+        if (hooked.add(cls)) hookDrawable(cls)
+    }
+
+    /** Hooks each widget provider's copy when one is first set as a background. */
+    fun watchBackgrounds() {
+        ctx.module.hook(View::class.java.getMethod("setBackground", Drawable::class.java)).intercept { chain ->
+            val bg = chain.getArg(0)
+            if (bg != null && bg.javaClass.name == DRAWABLE && hooked.add(bg.javaClass)) {
+                runCatching { hookDrawable(bg.javaClass); ctx.log("Lucent live blur: hooked ${bg.javaClass.classLoader}") }
+                    .onFailure { ctx.logError("Lucent live blur: cannot hook ${bg.javaClass.classLoader}", it) }
+            }
+            chain.proceed()
+        }
+    }
+
+    private fun owner(canvas: Canvas, drawable: Drawable): View? =
+        runCatching { hostView?.get(nodeHost?.get(canvasNode?.get(canvas))) as? View }.getOrNull()
+            ?: drawable.callback as? View
+
+    private fun hookDrawable(frosted: Class<*>) {
+        val access = Access(field(frosted, "backdrop"), field(frosted, "clipRadius"), field(frosted, "tintPaint"), field(frosted, "paint"))
+        ctx.module.hook(frosted.getDeclaredMethod("draw", Canvas::class.java)).intercept { chain ->
+            val self = chain.thisObject as Drawable
+            val handled = runCatching {
+                val canvas = chain.getArg(0) as Canvas
+                val hardware = canvas.isHardwareAccelerated
+                if (!hardware && !softwareTintOnly) return@runCatching false
+                val view = (if (hardware) owner(canvas, self) else self.callback as? View) ?: return@runCatching false
+                if (!accept(self, access.backdrop.get(self), view)) return@runCatching false
+                if (radius < 0) {
+                    val res = view.rootView.resources
+                    val id = res.getIdentifier("notification_background_blur_radius", "dimen", "com.android.systemui")
+                    radius = if (id != 0) res.getDimensionPixelSize(id) else (25 * res.displayMetrics.density).toInt()
+                    wm = view.context.getSystemService(WindowManager::class.java)
+                    ctx.log("Lucent live blur: radius $radius")
+                }
+                if (wm?.isCrossWindowBlurEnabled == false) return@runCatching false
+                val corner = access.clip.getFloat(self)
+                if (hardware) {
+                    val viewRoot = getViewRoot.invoke(view) ?: return@runCatching false
+                    var blur = blurs[self]
+                    if (blur == null || blur.viewRoot !== viewRoot) {
+                        blur = Blur(viewRoot, newBlur(viewRoot), access, WeakReference(view))
+                        blurs[self] = blur
+                    } else if (blur.owner.get() !== view) {
+                        blur.owner = WeakReference(view)
+                    }
+                    if (observers.add(view.viewTreeObserver)) {
+                        view.viewTreeObserver.addOnPreDrawListener(preDraw)
+                        view.viewTreeObserver.addOnDrawListener(onDraw)
+                    }
+                    blur.drawable.bounds = self.bounds
+                    setCorner.invoke(blur.drawable, corner)
+                    apply(self, blur, view)
+                    blur.drawable.draw(canvas)
+                }
+                rect.set(self.bounds)
+                canvas.drawRoundRect(rect, corner, corner, access.tint.get(self) as Paint)
+                true
+            }.onFailure { ctx.logError("Lucent live blur draw failed", it) }.getOrDefault(false)
+            if (handled) null else chain.proceed()
+        }
+    }
+
+    /** SRC_OVER: its own SRC clears what the window drew below it. */
+    private fun newBlur(viewRoot: Any): Drawable = (createBlur.invoke(viewRoot) as Drawable).also {
+        setXfermode.invoke(it, PorterDuffXfermode(PorterDuff.Mode.SRC_OVER))
+    }
+
+    /** Before each frame: regions follow every alpha above them. */
+    private fun sync() {
+        for ((frosted, blur) in blurs.entries.toList()) {
+            val view = blur.owner.get() ?: continue
+            if (!view.isAttachedToWindow) continue
+            if (apply(frosted, blur, view)) frosted.invalidateSelf()
+        }
+    }
+
+    /** Sets the region's alpha / radius; true if they changed. */
+    private fun apply(frosted: Drawable, blur: Blur, view: View): Boolean {
+        val paintAlpha = (blur.access.paint.get(frosted) as Paint).alpha
+        val alpha = (paintAlpha * effectiveAlpha(view)).toInt().coerceIn(0, 255)
+        val r = if (suppressed) 0 else radius
+        if (alpha == blur.alpha && r == blur.radius) return false
+        blur.alpha = alpha
+        blur.radius = r
+        blur.drawable.alpha = alpha
+        setRadius.invoke(blur.drawable, r)
+        return true
+    }
+
+    /** What [view] shows at: view alphas up the tree times every Compose layer above its holder. */
+    private fun effectiveAlpha(view: View): Float {
+        var alpha = 1f
+        var v: View? = view
+        while (v != null) {
+            if (v.visibility != View.VISIBLE) return 0f
+            alpha *= v.alpha * v.transitionAlpha
+            composeAlpha?.let { alpha *= it(v!!) }
+            v = v.parent as? View
+        }
+        return alpha.coerceIn(0f, 1f)
+    }
+
+    /** For an `AndroidViewHolder`, the product of the layer alphas of its LayoutNode and its ancestors; else 1. */
+    private fun composeAlphaReader(): (View) -> Float {
+        val holder = ctx.findClass("androidx.compose.ui.viewinterop.AndroidViewHolder")
+        val getNode = holder.getMethod("getLayoutNode")
+        val node = ctx.findClass("androidx.compose.ui.node.LayoutNode")
+        val getParent = node.getMethod("getParent\$ui")
+        val outer = node.getMethod("getOuterCoordinator\$ui")
+        val inner = node.getMethod("getInnerCoordinator\$ui")
+        val coordinator = ctx.findClass("androidx.compose.ui.node.NodeCoordinator")
+        val wrapped = coordinator.getMethod("getWrapped\$ui")
+        val getLayer = coordinator.getMethod("getLayer")
+        val ownerLayer = ctx.findClass("androidx.compose.ui.platform.GraphicsLayerOwnerLayer")
+        val graphicsLayer = field(ownerLayer, "graphicsLayer")
+        val layerAlpha = ctx.findClass("androidx.compose.ui.graphics.layer.GraphicsLayer").getMethod("getAlpha")
+        return reader@{ v ->
+            if (!holder.isInstance(v)) return@reader 1f
+            var alpha = 1f
+            var n = getNode.invoke(v)
+            while (n != null) {
+                val last = inner.invoke(n)
+                var c = outer.invoke(n)
+                while (c != null) {
+                    val layer = getLayer.invoke(c)
+                    if (ownerLayer.isInstance(layer)) graphicsLayer.get(layer)?.let { alpha *= layerAlpha.invoke(it) as Float }
+                    if (c === last) break
+                    c = wrapped.invoke(c)
+                }
+                n = getParent.invoke(n)
+            }
+            alpha
+        }
+    }
+
+    /**
+     * Blur regions standing in for the live ones under [source] while a snapshot of it (drawn
+     * without them) fades in [host]'s overlay: add them to the overlay below the snapshot, at
+     * `alpha × fade`. [windowRect]: place them where the live regions last were in the window
+     * (host is the window root); else by view offsets from [source], shifted by ([dx], [dy]).
+     * Main thread; empty when nothing is blurred.
+     */
+    fun overlayBlurs(source: View, host: View, dx: Int, dy: Int, windowRect: Boolean): List<Pair<Drawable, Int>> {
+        if (blurs.isEmpty()) return emptyList()
+        return runCatching {
+            val viewRoot = getViewRoot.invoke(host) ?: return emptyList()
+            blurs.entries.mapNotNull { (frosted, blur) ->
+                val view = blur.owner.get() ?: return@mapNotNull null
+                if (blur.alpha <= 0 || blur.radius <= 0 || !view.isAttachedToWindow) return@mapNotNull null
+                val bounds = if (windowRect) {
+                    Rect(liveRect?.get(blur.drawable) as? Rect ?: return@mapNotNull null).takeUnless { it.isEmpty } ?: return@mapNotNull null
+                } else {
+                    var x = 0f
+                    var y = 0f
+                    var v: View? = view
+                    while (v != null && v !== source) {
+                        x += v.left + v.translationX - v.scrollX
+                        y += v.top + v.translationY - v.scrollY
+                        v = v.parent as? View
+                    }
+                    if (v == null) return@mapNotNull null
+                    Rect(frosted.bounds).apply { offset(x.toInt() + dx, y.toInt() + dy) }
+                }
+                val d = newBlur(viewRoot)
+                d.bounds = bounds
+                setCorner.invoke(d, blur.access.clip.getFloat(frosted))
+                setRadius.invoke(d, blur.radius)
+                d.alpha = blur.alpha
+                d to blur.alpha
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        const val DRAWABLE = "com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable"
+
+        /** The activity [context] belongs to, if any. */
+        fun activityOf(context: Context): Activity? {
+            var c: Context? = context
+            while (c != null) {
+                if (c is Activity) return c
+                c = (c as? ContextWrapper)?.baseContext
+            }
+            return null
+        }
+    }
+}

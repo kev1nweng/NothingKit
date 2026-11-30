@@ -19,8 +19,8 @@
     <string name="feature_lockscreen_wake_animation_summary">On wake, lock screen elements rise and fade in over 500ms easeOutExpo; on sleep they fade out instead of vanishing. Tuned separately for AOD off, outside the AOD schedule and always-on; no fade while AOD is visible</string>
     <string name="feature_lockscreen_widget_aod_crossfade_title">AOD widget crossfade</string>
     <string name="feature_lockscreen_widget_aod_crossfade_summary">Widgets crossfade between their normal and AOD styles over 500ms easeOutExpo when entering or leaving the always-on display, instead of switching instantly</string>
-    <string name="feature_lucent_live_blur_title">Lucent widgets: live blur</string>
-    <string name="feature_lucent_live_blur_summary">In the Lucent theme, lockscreen widgets blur what is behind them live (SurfaceFlinger blur) instead of Nothing\'s pre-blurred wallpaper image, which could sit misaligned</string>
+    <string name="feature_lucent_live_blur_title">Lucent: live blur</string>
+    <string name="feature_lucent_live_blur_summary">In the Lucent theme, lockscreen and home screen widgets, folders and the search box blur what is behind them live (SurfaceFlinger blur) instead of Nothing\'s pre-blurred wallpaper image, which could sit misaligned</string>
     <string name="feature_unlock_zoom_animation_title">Unlock zoom animation</string>
     <string name="feature_unlock_zoom_animation_summary">On unlock, the app or home screen zooms from 80% at the center to full screen over 500ms easeOutExpo, replacing the slide-up</string>
     <string name="feature_unlock_depth_blur_title">Unlock depth blur</string>
