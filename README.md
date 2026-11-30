@@ -55,7 +55,7 @@ right. The **Scope** column lists what must be checked in Vector besides System 
 | Unlock depth blur | During the unlock zoom the app or home screen starts blurred and sharpens | Unlock zoom, Nothing Launcher |
 | No black flash on unlock | Keeps the wallpaper behind the lock screen while the home screen is being relaunched (after a theme or system component update) | System framework, reboot |
 | Lock screen media player spacing | Spaces the media player from widgets and notifications on the widget grid's row spacing | |
-| Even lock screen shortcut margins | Flashlight and camera buttons sit as far from the bottom as from the sides | |
+| Even lock screen shortcut margins | Flashlight and camera buttons sit as far from the bottom as from the sides, and disappear with the rest of the lock screen on unlock | |
 | Hide the handle on the lock screen | Hides the gesture handle (the gesture still works) and centers the hint text below the fingerprint sensor | Nothing Launcher |
 
 ### Bouncer

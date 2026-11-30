@@ -12,7 +12,7 @@
     <string name="feature_lockscreen_media_style_title">Lock screen media player spacing</string>
     <string name="feature_lockscreen_media_style_summary">More space between the media player and the widgets above and notifications below, matching the widget grid\'s row spacing; on unlock it disappears with the rest of the lock screen instead of lingering</string>
     <string name="feature_lockscreen_shortcut_spacing_title">Even lock screen shortcut margins</string>
-    <string name="feature_lockscreen_shortcut_spacing_summary">Keeps the flashlight and camera buttons as far from the bottom of the screen as from its sides</string>
+    <string name="feature_lockscreen_shortcut_spacing_summary">Keeps the flashlight and camera buttons as far from the bottom of the screen as from its sides, and hides them with the rest of the lock screen on unlock instead of letting them linger</string>
     <string name="feature_lockscreen_hide_nav_handle_title">Hide the handle on the lock screen</string>
     <string name="feature_lockscreen_hide_nav_handle_summary">Hides the gesture handle on the lock screen (the swipe-up gesture still works) and moves the hint text halfway between the fingerprint sensor and the bottom edge</string>
     <string name="feature_lockscreen_wake_animation_title">Better wake / sleep animations</string>
