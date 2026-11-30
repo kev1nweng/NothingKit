@@ -20,12 +20,16 @@ object LucentLiveBlurLauncherHook : Hook {
     override val feature = Features.LUCENT_LIVE_BLUR
     override val targets = setOf(Packages.NOTHING_LAUNCHER)
 
+    /** Cards whose blur region appears (first draw, after a widget animation's ghost) fade it in. */
+    private const val FADE_IN_MS = 250L
+
     override fun install(ctx: HookContext) {
-        val engine = LucentBlur(ctx, softwareTintOnly = false, accept = { _, _, view ->
+        val engine = LucentBlur(ctx, softwareTintOnly = false, fadeInMs = FADE_IN_MS, accept = { _, _, view ->
             LucentBlur.activityOf(view.context) != null
         })
         engine.hookClass()
         engine.watchBackgrounds()
+        runCatching { engine.watchGhosts() }.onFailure { ctx.logError("Lucent live blur: widget animation ghosts not watched", it) }
         ctx.log("Lucent live blur on")
     }
 }

@@ -57,11 +57,18 @@ class LucentBlur(
      * owner lays [overlayBlurs] under it); false: Nothing's bitmap.
      */
     private val softwareTintOnly: Boolean,
+    /**
+     * > 0: a region fades in over this many ms whenever it appears (new, or after being fully
+     * hidden), instead of the card switching from its bare tint to the blur in one frame.
+     */
+    private val fadeInMs: Long = 0,
 ) {
     private class Access(val backdrop: Field, val clip: Field, val tint: Field, val paint: Field)
     private class Blur(val viewRoot: Any, val drawable: Drawable, val access: Access, var owner: WeakReference<View>) {
         var alpha = -1
         var radius = -1
+        var shown = false
+        var fadeStart = -1L
     }
 
     /** Frosted drawable → its blur; main thread. */
@@ -120,6 +127,30 @@ class LucentBlur(
                     .onFailure { ctx.logError("Lucent live blur: cannot hook ${bg.javaClass.classLoader}", it) }
             }
             chain.proceed()
+        }
+    }
+
+    /**
+     * The launcher's widget open / close animation draws the widget through a `GhostView`; when the
+     * ghost goes away the regions drawn through it are lost, and the card showed its bare tint until
+     * the widget next redrew (~0.4s later, its deferred update). Give those cards new regions now.
+     */
+    fun watchGhosts() {
+        val removeGhost = Class.forName("android.view.GhostView").getMethod("removeGhost", View::class.java)
+        ctx.module.hook(removeGhost).intercept { chain ->
+            val result = chain.proceed()
+            val root = chain.getArg(0) as? View
+            if (root != null) runCatching {
+                for ((frosted, blur) in blurs.entries.toList()) {
+                    var v: View? = blur.owner.get() ?: continue
+                    while (v != null && v !== root) v = v.parent as? View
+                    if (v == null) continue
+                    blurs.remove(frosted)
+                    frosted.invalidateSelf()
+                    blur.owner.get()?.invalidate()
+                }
+            }.onFailure { ctx.logError("Lucent live blur: ghost removal", it) }
+            result
         }
     }
 
@@ -190,7 +221,25 @@ class LucentBlur(
     /** Sets the region's alpha / radius; true if they changed. */
     private fun apply(frosted: Drawable, blur: Blur, view: View): Boolean {
         val paintAlpha = (blur.access.paint.get(frosted) as Paint).alpha
-        val alpha = (paintAlpha * effectiveAlpha(view)).toInt().coerceIn(0, 255)
+        val target = (paintAlpha * effectiveAlpha(view)).toInt().coerceIn(0, 255)
+        var fade = 1f
+        if (fadeInMs > 0) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (target == 0) {
+                blur.shown = false
+                blur.fadeStart = -1
+            } else if (!blur.shown) {
+                blur.shown = true
+                blur.fadeStart = now
+            }
+            if (blur.fadeStart >= 0) {
+                val t = ((now - blur.fadeStart).toFloat() / fadeInMs).coerceIn(0f, 1f)
+                if (t >= 1f) blur.fadeStart = -1
+                // Ease out cubic. Each changed alpha invalidates the card, so frames keep coming.
+                fade = 1f - (1f - t) * (1f - t) * (1f - t)
+            }
+        }
+        val alpha = (target * fade).toInt()
         val r = if (suppressed) 0 else radius
         if (alpha == blur.alpha && r == blur.radius) return false
         blur.alpha = alpha
@@ -200,18 +249,35 @@ class LucentBlur(
         return true
     }
 
-    /** What [view] shows at: view alphas up the tree times every Compose layer above its holder. */
+    /**
+     * What [view] shows at: view alphas up the tree times every Compose layer above its holder.
+     * A view drawn by a `GhostView` (the launcher's widget open / close animation draws the widget
+     * through one in `FloatingWidgetView`, hiding the widget itself with transition visibility) is
+     * followed through its ghost, so its region keeps blurring instead of the card showing its bare
+     * tint until the ghost goes away.
+     */
     private fun effectiveAlpha(view: View): Float {
         var alpha = 1f
         var v: View? = view
         while (v != null) {
+            val ghost = runCatching { ghostView?.get(v) as? View }.getOrNull()
+            if (ghost != null) {
+                alpha *= v.alpha
+                v = ghost
+                continue
+            }
             if (v.visibility != View.VISIBLE) return 0f
             alpha *= v.alpha * v.transitionAlpha
             composeAlpha?.let { alpha *= it(v!!) }
-            v = v.parent as? View
+            val parent = v.parent
+            v = if (overlayGroup?.isInstance(parent) == true) overlayHost?.get(parent) as? View else parent as? View
         }
         return alpha.coerceIn(0f, 1f)
     }
+
+    private val ghostView = runCatching { field(View::class.java, "mGhostView") }.getOrNull()
+    private val overlayGroup = runCatching { Class.forName("android.view.ViewOverlay\$OverlayViewGroup") }.getOrNull()
+    private val overlayHost = overlayGroup?.let { c -> runCatching { field(c, "mHostView") }.getOrNull() }
 
     /** For an `AndroidViewHolder`, the product of the layer alphas of its LayoutNode and its ancestors; else 1. */
     private fun composeAlphaReader(): (View) -> Float {
