@@ -15,12 +15,19 @@ import io.github.kev1nweng.nothingkit.xposed.util.HostResources
  * (The extra bottom space is invisible when there are no notifications below.)
  *
  * Side padding is left alone on purpose: it is AOSP's default for the media card.
+ *
+ * On unlock Nothing hides the rest of the lockscreen at once (`hideByUnlockTransition`, keyguard
+ * going away), but `MediaElementProvider.MediaCarouselElement` hides the media card through an
+ * `AnimatedVisibility` whose exit is a `fadeOut` spring while `isFullyAwake`, so the card stayed
+ * over the unlock animation for a few frames and then faded on its own. While one of those hide
+ * signals is set, `isFullyAwake` reads false there, which makes the exit `ExitTransition.None`.
  */
 object LockscreenMediaStyleHook : Hook {
     override val feature = Features.LOCKSCREEN_MEDIA_STYLE
 
     private const val MEDIA_KT = "com.android.systemui.media.remedia.ui.compose.MediaKt"
     private const val LOCATION = "com.android.systemui.media.remedia.ui.compose.Media\$Location"
+    private const val MEDIA_VIEW_MODEL = "com.android.systemui.keyguard.ui.viewmodel.KeyguardMediaViewModel"
 
     /** Nothing's lockscreen gutter (29px on phones); used as the grid unit. */
     private const val GUTTER_DIMEN = "keyguard_status_view_bottom_margin"
@@ -56,6 +63,25 @@ object LockscreenMediaStyleHook : Hook {
             val args = chain.args.toTypedArray()
             args[modifierIndex] = compose.padding(modifier!!, 0f, gutterDp, 0f, extraBottomDp)
             chain.proceed(args)
+        }
+
+        installUnlockHide(ctx)
+    }
+
+    private fun installUnlockHide(ctx: HookContext) {
+        val vm = ctx.findClassOrNull(MEDIA_VIEW_MODEL)
+        val fullyAwake = vm?.declaredMethods?.singleOrNull { it.name == "isFullyAwake" && it.parameterCount == 0 }
+        val hides = listOf("getHideByUnlockTransition", "isKeyguardGoingAway", "getHideByWakeToGoneTransition")
+            .mapNotNull { name -> vm?.declaredMethods?.singleOrNull { it.name == name && it.parameterCount == 0 } }
+        if (fullyAwake == null || hides.isEmpty()) {
+            ctx.logError("KeyguardMediaViewModel not found; media keeps its unlock fade")
+            return
+        }
+        ctx.module.hook(fullyAwake).intercept { chain ->
+            val awake = chain.proceed()
+            if (awake != true) return@intercept awake
+            val hiding = runCatching { hides.any { it.invoke(chain.thisObject) == true } }.getOrDefault(false)
+            !hiding
         }
     }
 }

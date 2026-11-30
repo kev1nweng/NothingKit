@@ -9,7 +9,7 @@
     <string name="category_font">字体</string>
     <string name="category_debug">调试</string>
     <string name="feature_lockscreen_media_style_title">锁屏媒体播放器样式优化</string>
-    <string name="feature_lockscreen_media_style_summary">加大媒体播放器与上方小组件、下方通知之间的间距，与小组件网格的行距保持一致</string>
+    <string name="feature_lockscreen_media_style_summary">加大媒体播放器与上方小组件、下方通知之间的间距，与小组件网格的行距保持一致；解锁时与锁屏其他内容一起消失，不再残留</string>
     <string name="feature_lockscreen_shortcut_spacing_title">统一锁屏快捷按钮边距</string>
     <string name="feature_lockscreen_shortcut_spacing_summary">让手电筒和相机按钮到屏幕底部的距离与到屏幕两侧的距离相同</string>
     <string name="feature_lockscreen_hide_nav_handle_title">锁屏隐藏小白条</string>
