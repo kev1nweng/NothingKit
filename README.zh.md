@@ -1,0 +1,177 @@
+# NothingKit
+
+[English](README.md) | **简体中文**
+
+对 Nothing OS 5.x 的 UI/UX 改进。这是一个 Xposed 模块，基于现代
+[libxposed](https://github.com/libxposed/api) API（101 / 102），运行在
+[Vector](https://github.com/JingMatrix/Vector)（原 LSPosed JingMatrix 分支）或 LSPosed 2 上。
+
+> 在 Nothing Phone (3) / Nothing OS 5.0（Android 17）上开发和测试。其他 Nothing / CMF 机型或版本可能只有部分功能可用。
+
+- [功能](#功能)
+- [要求](#要求)
+- [安装](#安装)
+- [配套 KernelSU 模块](#配套-kernelsu-模块)
+- [构建](#构建)
+- [开发](#开发)
+
+## 功能
+
+每个功能都有独立开关，每个分类还有总开关；改完后重启对应进程生效（设置页右上角有“重启 SystemUI”）。表中“作用域 / 依赖”一列列出除 SystemUI 之外需要在 Vector 里勾选的作用域和其他前提。
+
+### 锁屏
+
+| 功能 | 说明 | 作用域 / 依赖 |
+| --- | --- | --- |
+| 亮屏 / 熄屏动画优化 | 亮屏时锁屏元素以 500ms easeOutExpo 上浮淡入，熄屏时淡出而不是瞬间消失；AOD 关闭、定时未到和常亮三种模式分别适配 | |
+| AOD 小组件交叉渐变 | 进出息屏显示时，小组件在正常样式和 AOD 样式之间交叉渐变，而不是瞬间切换 | |
+| Lucent 实时模糊 | Lucent 主题下，锁屏和主屏幕的小组件、文件夹、搜索框实时模糊后方内容，而不是用 Nothing 预先模糊（可能错位）的壁纸图片 | Nothing Launcher |
+| 解锁放大动画 | 解锁时应用或桌面从 80% 大小放大到全屏，取代原来的上浮 | |
+| 解锁景深模糊 | 解锁放大时应用或桌面从模糊逐渐变清晰 | 解锁放大动画、Nothing Launcher |
+| 解锁不闪黑 | 桌面在解锁瞬间被重建时（主题或系统组件更新后）保留锁屏后面的壁纸 | 系统框架，需重启 |
+| 锁屏媒体播放器样式优化 | 媒体播放器与上方小组件、下方通知的间距与小组件网格行距一致 | |
+| 统一锁屏快捷按钮边距 | 手电筒和相机按钮到底部的距离与到两侧的距离相同 | |
+| 锁屏隐藏小白条 | 锁屏时隐藏手势导航条（手势不受影响），提示文字移到指纹与底边正中间 | Nothing Launcher |
+
+### 密码界面
+
+| 功能 | 说明 |
+| --- | --- |
+| 上滑密码界面跟手 | 上滑时内容随手指 1:1 移动，松手后以 easeOutExpo 收尾 |
+| 密码键盘样式优化 | 数字键加圆形背景，行列间距统一，键盘不再过宽 |
+| 放大密码界面提示文字 | “输入数字密码”等提示从 14sp 放大到 20sp |
+| 密码圆点紧跟提示文字 | 密码圆点移到提示文字正下方，而不是贴着键盘 |
+| 紧急呼叫与指纹对齐 | 紧急呼叫按钮下移到与屏下指纹同一高度 |
+
+### 导航与桌面
+
+以下功能都需要在作用域里勾选 Nothing Launcher。
+
+| 功能 | 说明 |
+| --- | --- |
+| 小白条恢复 AOSP 宽度 | 手势导航条从 Nothing 的 48dp 恢复到原生 Android 的 108dp |
+| 小白条跟手 | 导航手势时小白条带阻尼地跟着手指移动，松手后以 easeOutExpo 回位 |
+| 返回手势 AOSP 样式 | 边缘返回时加上原生 Android 随手势伸缩、跟随主题色的圆角背景，保留 Nothing 的点阵箭头，按 Pixel 的比例调整（只需 SystemUI） |
+| 应用动画 easeOutExpo | 打开应用、上滑回桌面、多任务（含划掉卡片后的补位）统一为 500ms easeOutExpo，桌面图标缩放到 90%；应用抽屉展开跟随松手速度 |
+| 应用开闭与多任务模糊 | 打开、关闭应用和进入多任务时壁纸和图标逐渐模糊（AOSP 的景深模糊） |
+| 毛玻璃应用抽屉 | 应用抽屉半透明并模糊壁纸，分类卡片和搜索结果略微半透明 |
+| 应用抽屉返回手势 | 去掉预测性返回的缩小，上滑回桌面的回拉更轻，松手后以 easeOutExpo 快速收起 |
+
+### 快捷设置与通知
+
+| 功能 | 说明 | 依赖 |
+| --- | --- | --- |
+| 使用 AOSP 快捷设置 *（实验性）* | 用 Android 17 原生面板替换 Nothing 的磁贴布局：左右翻页，大小磁贴和顺序可在 AOSP 编辑页调整 | |
+| 下拉栏显示亮度条 | 首次下拉时在第一排磁贴下显示亮度条，继续展开时移入完整快捷设置 | AOSP 快捷设置 |
+| 快捷设置展开收起 easeOutExpo | QQS ↔ QS 切换在松手或点击后以 500ms easeOutExpo 完成 | |
+| 毛玻璃通知栏 | 启用 AOSP 原生的半透明通知栏和快捷设置，背景用窗口模糊 | 重启 SystemUI |
+| 通知卡片背景模糊 | 通知横幅和锁屏通知变为半透明并模糊后方内容 | 毛玻璃通知栏 |
+| 通知横幅飞入 | 横幅从屏幕上方飞入（easeOutExpo），收起时飞回（easeInExpo），去掉裁切展开 | |
+| 通知拉成小窗更连贯 | 下拉通知打开小窗时沿一条路径直接变成小窗大小，不再缩小、放大过头再缩回 | |
+
+手机过热或开启省电模式时系统会关闭窗口模糊，此时模糊类功能退回不透明配色。
+
+### 声音与震动
+
+| 功能 | 说明 | 作用域 / 依赖 |
+| --- | --- | --- |
+| 音量条背景模糊 | 音量条面板半透明并模糊后方内容 | |
+| 音量条动画 | 以 easeOutExpo 滑入、easeInExpo 滑出，替换默认的弹簧 | |
+| “使用 AOSP 音效”开关 | 在“声音与振动 → 系统提示音和振动”里加开关，把锁屏、充电、低电量、底座和截屏提示音换成原生 Android 音效，可选替换哪几项 | 设置、[`ksu-aosp-sounds`](ksu-aosp-sounds/)、为 SystemUI 关闭“卸载模块” |
+| 快速连按不丢震动 | 去掉 Nothing 对按键震动的 65ms 节流，快速打字时每次按键都震动 | 系统框架，需重启 |
+
+### 字体
+
+| 功能 | 说明 | 作用域 / 依赖 |
+| --- | --- | --- |
+| “更纱黑体”系统字体 | 在“显示 → 默认字体”里加一个 Sarasa Gothic SC 选项 | 设置、[`ksu-sarasa-font`](ksu-sarasa-font/)，需重启 |
+
+### 调试
+
+| 功能 | 说明 |
+| --- | --- |
+| 注入探针 | SystemUI 启动时写一条日志，确认模块已注入 |
+| 允许截取锁屏密码界面 | 去掉密码界面的防截屏标记，方便调试布局；调试完请关闭 |
+
+## 要求
+
+- 运行 Nothing OS 5.x 的 Nothing 手机（见开头说明）
+- Root 并开启 Zygisk：KernelSU（配套模块需要）或 Magisk
+- Vector 或 LSPosed 2，支持 libxposed API 101 及以上。只支持旧版 `de.robv` API 的 LSPosed **不**兼容
+
+## 安装
+
+1. 从 [Releases](https://github.com/kev1nweng/NothingKit/releases) 下载并安装 APK。
+2. 在 Vector 里启用模块，勾选推荐作用域：SystemUI、Nothing Launcher、设置和系统框架。
+3. 重启手机，然后在 NothingKit 里打开需要的功能。
+
+## 配套 KernelSU 模块
+
+可选，各自配合一个功能使用。KernelSU 3.x 需要元模块（如
+[Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount)）才能挂载模块文件。
+
+| 模块 | 配合 | 说明 |
+| --- | --- | --- |
+| [`ksu-aosp-sounds`](ksu-aosp-sounds/) | “使用 AOSP 音效” | 同时加入 AOSP 的铃声、通知音和闹钟 |
+| [`ksu-sarasa-font`](ksu-sarasa-font/) | “更纱黑体”系统字体 | 选中字体后需重启 |
+| [`ksu-rackdefocus`](ksu-rackdefocus/) | 所有模糊效果 | 通过修补手机自己的 SurfaceFlinger，把系统窗口模糊换成镜头散焦风格。预构建的 zip 只适用于构建时的固件，其他固件请用 `build.sh` 自行构建 |
+
+## 构建
+
+需要 JDK 17+ 和 Android SDK（compileSdk 37.2，缺失时 Gradle 会自动下载）。
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+APK 在 `app/build/outputs/apk/debug/`。Release 包从 `local.properties` 的
+`release.storeFile` / `release.storePassword` / `release.keyAlias` 读取签名密钥，没有时用 debug 密钥。
+
+## 开发
+
+日志在 Vector 管理器的日志页，或者：
+
+```bash
+adb logcat -s NothingKit
+```
+
+安装新版本后重启 SystemUI：
+
+```bash
+adb shell su -c 'killall com.android.systemui'
+```
+
+debug 包可以在锁屏状态下用 adb 切换功能开关：
+
+```bash
+adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key bouncer_message_size --ez enabled true
+```
+
+### 项目结构
+
+```
+app/src/main/
+├── resources/META-INF/xposed/   # 模块元数据：入口类、API 版本、推荐作用域
+└── kotlin/io/github/kev1nweng/nothingkit/
+    ├── shared/                  # 功能定义与偏好键，UI 和 Hook 共用
+    ├── xposed/                  # 注入到目标进程的代码
+    │   ├── NothingKitModule.kt  # 入口：按包名分发、读取开关、安装 Hook
+    │   ├── Hook.kt              # Hook 接口与 HookContext 工具方法
+    │   ├── HookRegistry.kt      # 所有 Hook 的注册表
+    │   ├── dex/                 # 查找 Nothing 混淆代码的 DexKit 查询
+    │   └── hooks/<目标>/         # 具体 Hook，按目标应用分目录
+    └── ui/                      # 模块自身的设置界面（Compose）
+```
+
+设置界面通过 libxposed service 把开关写进框架托管的 remote preferences，Hook 在目标进程里读取同一组偏好。
+
+### 添加一个功能
+
+1. 在 `shared/Features.kt` 里加一个 `Feature`（key 一旦发布就不要改），并加进 `Features.all`；标题和说明同时写进 `res/values` 和 `res/values-zh`。
+2. 在 `xposed/hooks/<目标>/` 下实现 `Hook`；目标代码被混淆时在 `xposed/dex/DexQueries` 里加查询。
+3. 在 `HookRegistry.hooks` 里注册。
+4. 如果目标是新的应用，把包名加进 `META-INF/xposed/scope.list` 和 `Packages`。
+
+## 许可
+
+待定。

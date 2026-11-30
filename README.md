@@ -1,100 +1,187 @@
 # NothingKit
 
-一个面向 Nothing OS 的 Xposed 自定义模块，基于现代 Xposed API（[libxposed](https://github.com/libxposed/api) API 101/102），运行在 [Vector](https://github.com/JingMatrix/Vector)（原 LSPosed JingMatrix 分支）或 LSPosed 2 上。
+**English** | [简体中文](README.zh.md)
 
-> 早期开发中，目前在 Nothing Phone (3) / Nothing OS 5.0 上测试。
+UI/UX improvements for Nothing OS 5.x, as an Xposed module built on the modern
+[libxposed](https://github.com/libxposed/api) API (101 / 102). It runs on
+[Vector](https://github.com/JingMatrix/Vector) (formerly LSPosed's JingMatrix fork) or LSPosed 2.
 
-## 功能
+> Built and tested on Nothing Phone (3) with Nothing OS 5.0 (Android 17). Other Nothing / CMF
+> phones and builds may only partly work.
 
-每个功能都可以在模块设置里单独开关，每个分类还有总开关；改完后重启对应进程生效（设置页右上角有"重启 SystemUI"）。
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Companion KernelSU modules](#companion-kernelsu-modules)
+- [Build](#build)
+- [Development](#development)
 
-**锁屏**
-- 锁屏媒体播放器样式优化：把媒体播放器与上方小组件、下方通知之间的间距都加到与小组件行距一致
-- 统一锁屏快捷按钮边距：手电筒 / 相机按钮到底部的距离与到两侧的距离一致
-- 锁屏隐藏小白条：锁屏时隐藏手势导航条（手势不受影响），底部提示文字移到指纹与屏幕底边正中间。需要作用域同时勾选 SystemUI 和 Nothing Launcher
-- 亮屏 / 熄屏动画优化：亮屏时锁屏元素以 500ms easeOutExpo 上浮并淡入，熄屏时以同样曲线淡出而不是瞬间消失。息屏显示关闭、开启但不在定时时段、全天显示三种情况分别适配；AOD 可见时不做淡入淡出
-- AOD 小组件交叉渐变：进入或退出息屏显示时，小组件在正常样式和 AOD 描边样式之间以 500ms easeOutExpo 交叉渐变，而不是瞬间切换
-- 解锁放大动画：解锁时应用或桌面从屏幕中心 80% 大小以 500ms easeOutExpo 放大到全屏，取代原来的上浮效果；从通知直接进入应用时仍走通知启动动画
+## Features
 
-**密码界面**
-- 放大密码界面提示文字：把“输入数字密码”等提示从 14sp 放大到 20sp
-- 密码键盘样式优化：数字键加上圆形背景，行列间距统一为 20dp，键盘不再过宽
-- 紧急呼叫与指纹对齐：把紧急呼叫按钮下移到与屏下指纹同一高度
-- 密码圆点紧跟提示文字：输入的密码圆点移到“输入数字密码”正下方，不再贴着键盘
-- 上滑密码界面跟手：上滑呼出密码界面时内容随手指 1:1 移动，松手后以 500ms easeOutExpo 收尾
+Every feature has its own switch, and every category has a master switch. Changes apply after
+the affected process restarts; the settings page has a "Restart System UI" action in the top
+right. The **Scope** column lists what must be checked in Vector besides System UI.
 
-**导航**
-- 小白条恢复 AOSP 宽度：把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上 108dp）。作用域需要勾选 Nothing Launcher
-- 应用动画 easeOutExpo：打开应用、上滑回桌面、多任务（松手归位、从多任务打开应用、划掉卡片后其余卡片补位）统一改为 500ms easeOutExpo；桌面图标在打开应用时缩小到 90%（原为 95%）、回桌面时放大，与窗口动画同为 500ms easeOutExpo；应用抽屉展开也用 easeOutExpo，但时长跟随松手速度（180–450ms），过快的甩动会被限速过滤，抽屉、模糊和桌面的淡入淡出贯穿整个过程。收起保留 Nothing 原本的动画。作用域需要勾选 Nothing Launcher
+### Lock screen
 
-- 返回手势 AOSP 样式：边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头
-- 使用 AOSP 快捷设置（实验性）：用 Android 17 原生磁贴网格替换 Nothing 的磁贴布局，窄边距，展开后像 Pixel 一样左右翻页；磁贴使用 Android 17 原生圆角（关闭为胶囊形，开启为圆角矩形）；大/小磁贴和磁贴顺序可在 AOSP 磁贴编辑页里调整，重启 SystemUI 后仍然保留（底栏设置按钮左边的编辑按钮进入）；媒体播放器与磁贴、亮度条使用同样的边距
-- 快捷设置展开收起 easeOutExpo：下拉通知栏后在快捷设置（QQS）和完整快捷设置（QS）之间切换时，松手或点击后的动画改为 500ms easeOutExpo
-- 毛玻璃通知栏：启用 AOSP 原生的半透明通知栏，背景用系统窗口模糊；快捷设置区约 60% 不透明，通知区 80%，通知卡片恢复 AOSP 的半透明样式。手机过热、省电模式下系统会关闭模糊，此时退回不透明配色。需要重启 SystemUI
-- 毛玻璃应用抽屉：应用抽屉背景改为约 60% 不透明并模糊壁纸，与通知栏的快捷设置区同一层级；分类卡片只有图标，用 45% 的浅底，搜索栏 80%；列表在搜索栏上方留出间距并渐隐，滚到底时渐隐消失；Dock 和桌面搜索框随抽屉淡出。作用域需要勾选 Nothing Launcher
-- 应用开闭与多任务模糊：打开应用时桌面壁纸和图标随窗口展开逐渐模糊，回到桌面时逐渐变清晰；多任务背景为模糊的壁纸（AOSP 的景深模糊，Nothing 原本关闭了它）。作用域需要勾选 Nothing Launcher
+| Feature | What it does | Scope / needs |
+| --- | --- | --- |
+| Better wake / sleep animations | Lock screen elements rise and fade in on wake (500ms easeOutExpo) and fade out on sleep instead of vanishing. Tuned for AOD off, outside the AOD schedule and always-on | |
+| AOD widget crossfade | Widgets crossfade between their normal and AOD styles instead of switching instantly | |
+| Lucent: live blur | In the Lucent theme, lock screen and home screen widgets, folders and the search box blur what is behind them live, instead of Nothing's pre-blurred (and sometimes misaligned) wallpaper image | Nothing Launcher |
+| Unlock zoom animation | The app or home screen zooms from 80% to full screen on unlock, replacing the slide-up | |
+| Unlock depth blur | During the unlock zoom the app or home screen starts blurred and sharpens | Unlock zoom, Nothing Launcher |
+| No black flash on unlock | Keeps the wallpaper behind the lock screen while the home screen is being relaunched (after a theme or system component update) | System framework, reboot |
+| Lock screen media player spacing | Spaces the media player from widgets and notifications on the widget grid's row spacing | |
+| Even lock screen shortcut margins | Flashlight and camera buttons sit as far from the bottom as from the sides | |
+| Hide the handle on the lock screen | Hides the gesture handle (the gesture still works) and centers the hint text below the fingerprint sensor | Nothing Launcher |
 
-**声音**
-- “使用 AOSP 音效”开关：在系统设置“声音与振动 → 系统提示音和振动”顶部加一个开关，把锁屏 / 解锁、充电、低电量、底座和截屏提示音换成原生 Android 音效（按键音由 system_server 加载，不在其中）。需要作用域勾选“设置”和 SystemUI，安装 [`ksu-aosp-sounds`](ksu-aosp-sounds/) 模块，并在 KernelSU 里为 SystemUI 关闭“卸载模块”
-- “更纱黑体”系统字体：在系统设置“显示 → 默认字体”里加一个 Sarasa Gothic 选项（Sarasa Gothic SC，带 hinting），选中并重启后作为系统默认字体；Nothing 自己的 Roboto / Geist 两项照常。需要安装 `ksu-sarasa-font` 模块
+### Bouncer
 
-**调试**
-- 注入探针：SystemUI 启动时写日志，确认模块已注入
-- 允许截取锁屏密码界面：去掉密码键盘的防截屏标记，方便调试布局（调试完请关闭）
+| Feature | What it does |
+| --- | --- |
+| Bouncer follows your finger | Swiping up moves the PIN screen 1:1 with your finger, then settles with easeOutExpo |
+| Better PIN pad | Round key backgrounds, even spacing, a narrower pad |
+| Larger bouncer prompt | "Enter PIN" and similar prompts go from 14sp to 20sp |
+| PIN dots under the prompt | Entered PIN dots sit right below the prompt instead of against the keypad |
+| Emergency call aligned with fingerprint | The emergency call button moves down to the fingerprint sensor's height |
 
-## 要求
+### Navigation and launcher
 
-- Nothing / CMF 手机，Nothing OS 4.x（Android 16）或 5.0
-- Magisk 或 KernelSU，并开启 Zygisk
-- Vector / LSPosed 2（需要支持 libxposed API 101 及以上）
-- 旧版 LSPosed（只支持 `de.robv` 旧 API）**不**兼容
+All of these need Nothing Launcher in the scope.
 
-## 构建
+| Feature | What it does |
+| --- | --- |
+| AOSP-width gesture handle | Restores the handle from Nothing's 48dp to stock Android's 108dp |
+| Gesture handle follows your finger | The handle follows navigation gestures on a damped rubber band and eases back on release |
+| AOSP-style back gesture | Adds stock Android's stretchy, theme-colored background to the back gesture, keeping Nothing's dot-matrix arrow, in Pixel's proportions (System UI only) |
+| easeOutExpo app animations | App open, swipe home and recents (including cards closing a gap) run 500ms easeOutExpo, home icons scale to 90%; the app drawer opens at your release speed |
+| Blur for app transitions and recents | Opening and closing apps and entering recents blur the wallpaper and icons (AOSP depth blur) |
+| Frosted app drawer | A translucent app drawer over a blurred wallpaper, with translucent cards and search results |
+| App drawer back gesture | No predictive-back shrink, a lighter pull-back when swiping home, and a quick easeOutExpo close |
 
-需要 JDK 17+ 和 Android SDK（compileSdk 37.2，缺失时 Gradle 会自动下载）。
+### Quick Settings and notifications
+
+| Feature | What it does | Needs |
+| --- | --- | --- |
+| AOSP Quick Settings *(experimental)* | Replaces Nothing's tile layout with Android 17's stock panel: paged grid, large / small tiles and order editable in the AOSP editor | |
+| Brightness slider in the collapsed shade | Shows the brightness slider under the first row of tiles; it moves into full QS as you expand | AOSP Quick Settings |
+| easeOutExpo Quick Settings expand / collapse | QQS ↔ QS settles over 500ms easeOutExpo after a release or tap | |
+| Frosted notification shade | Turns on AOSP's translucent shade and Quick Settings over the window blur | Restart System UI |
+| Blurred notification cards | Heads-up banners and lock screen notifications become translucent over a blur | Frosted shade |
+| Heads-up fly-in | Banners fly in from above (easeOutExpo) and fly back up (easeInExpo), without the clip reveal | |
+| Smooth notification → pop-up window | Dragging a notification into a pop-up window resizes it along one path instead of shrinking, overshooting and shrinking again | |
+
+The system turns window blur off when the phone is hot or in battery saver; the blur features
+then fall back to opaque colors.
+
+### Sound and haptics
+
+| Feature | What it does | Scope / needs |
+| --- | --- | --- |
+| Blurred volume dialog | Translucent volume panels over a blur | |
+| Volume dialog motion | Slides in with easeOutExpo and out with easeInExpo instead of a spring | |
+| "Use AOSP sounds" switch | A switch in Settings → Sound & vibration → System sounds & vibration that swaps the lock, charging, low battery, dock and screenshot sounds for stock Android's, with a choice of which | Settings, [`ksu-aosp-sounds`](ksu-aosp-sounds/), "Umount modules" off for System UI |
+| No lost haptics on fast taps | Removes Nothing's 65ms throttle on key haptics, so fast typing vibrates on every key | System framework, reboot |
+
+### Font
+
+| Feature | What it does | Scope / needs |
+| --- | --- | --- |
+| Sarasa Gothic system font | Adds a Sarasa Gothic SC option to Settings → Display → Default font | Settings, [`ksu-sarasa-font`](ksu-sarasa-font/), reboot |
+
+### Debug
+
+| Feature | What it does |
+| --- | --- |
+| Injection probe | Logs a line when System UI starts, to confirm the module is injected |
+| Allow capturing the bouncer | Clears the bouncer's screenshot protection to help debug layouts; turn it off afterwards |
+
+## Requirements
+
+- A Nothing phone on Nothing OS 5.x (see the note at the top)
+- Root with Zygisk: KernelSU (needed for the companion modules) or Magisk
+- Vector or LSPosed 2 with libxposed API 101 or newer. Old LSPosed builds that only support the
+  legacy `de.robv` API are **not** compatible.
+
+## Install
+
+1. Install the APK from [Releases](https://github.com/kev1nweng/NothingKit/releases).
+2. Enable it in Vector and check the recommended scope: System UI, Nothing Launcher, Settings and
+   System framework.
+3. Reboot, then turn features on in the NothingKit app.
+
+## Companion KernelSU modules
+
+Optional; each one goes with a feature. KernelSU 3.x needs a metamodule (for example
+[Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount)) to mount module files.
+
+| Module | For | Notes |
+| --- | --- | --- |
+| [`ksu-aosp-sounds`](ksu-aosp-sounds/) | "Use AOSP sounds" | Also adds AOSP ringtones, notification sounds and alarms |
+| [`ksu-sarasa-font`](ksu-sarasa-font/) | Sarasa Gothic system font | Reboot after choosing the font |
+| [`ksu-rackdefocus`](ksu-rackdefocus/) | All blur | Replaces SurfaceFlinger's window blur with a lens-defocus blur by patching the phone's own SurfaceFlinger. A prebuilt zip only matches the firmware it was built for; build your own with `build.sh` |
+
+## Build
+
+Needs JDK 17+ and the Android SDK (compileSdk 37.2; Gradle downloads it if missing).
 
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
-APK 在 `app/build/outputs/apk/debug/`。安装后在 Vector 里启用模块，勾选作用域（默认推荐 SystemUI 和 Nothing Launcher），然后重启对应进程：
+The APK lands in `app/build/outputs/apk/debug/`. Release builds read their signing key from
+`release.storeFile` / `release.storePassword` / `release.keyAlias` in `local.properties`, and
+fall back to the debug key.
+
+## Development
+
+Logs are in the Vector manager, or:
 
 ```bash
-adb shell killall com.android.systemui
+adb logcat -s NothingKit
 ```
 
-日志在 Vector 管理器的日志页，或用 `adb logcat -s NothingKit`。
+Restart System UI after installing a new build:
 
-debug 包可以在锁屏状态下用 adb 切换功能开关：
+```bash
+adb shell su -c 'killall com.android.systemui'
+```
+
+Debug builds can flip a feature from adb, even while the phone is locked:
 
 ```bash
 adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key bouncer_message_size --ez enabled true
 ```
 
-## 项目结构
+### Project layout
 
 ```
 app/src/main/
-├── resources/META-INF/xposed/   # 模块元数据：入口类、API 版本、推荐作用域
-├── kotlin/io/github/kev1nweng/nothingkit/
-│   ├── shared/                  # 功能定义（Feature）与偏好键，UI 和 Hook 共用
-│   ├── xposed/                  # 注入到目标进程的代码
-│   │   ├── NothingKitModule.kt  # 入口：按包名分发、读取开关、安装 Hook
-│   │   ├── Hook.kt              # Hook 接口与 HookContext 工具方法
-│   │   ├── HookRegistry.kt      # 所有 Hook 的注册表
-│   │   └── hooks/<目标>/         # 具体 Hook，按目标应用分目录
-│   └── ui/                      # 模块自身的设置界面（Compose）
+├── resources/META-INF/xposed/   # module metadata: entry class, API version, recommended scope
+└── kotlin/io/github/kev1nweng/nothingkit/
+    ├── shared/                  # feature definitions and pref keys, used by both UI and hooks
+    ├── xposed/                  # code injected into target processes
+    │   ├── NothingKitModule.kt  # entry: dispatch by package, read switches, install hooks
+    │   ├── Hook.kt              # Hook interface and HookContext helpers
+    │   ├── HookRegistry.kt      # every hook, registered
+    │   ├── dex/                 # DexKit queries for Nothing's obfuscated code
+    │   └── hooks/<target>/      # hooks, one directory per target app
+    └── ui/                      # the module's own settings app (Compose)
 ```
 
-设置界面通过 libxposed service 把开关写进框架托管的 remote preferences，Hook 端在目标进程里读取同一组偏好。
+The settings app writes switches to framework-managed remote preferences through the libxposed
+service; hooks read the same group in the target process.
 
-## 添加一个功能
+### Adding a feature
 
-1. 在 `shared/Features.kt` 里加一个 `Feature`（key 一旦发布就不要改），并加进 `Features.all`。
-2. 在 `xposed/hooks/<目标>/` 下实现 `Hook`。
-3. 在 `HookRegistry.hooks` 里注册。
-4. 如果目标是新的应用，把包名加进 `META-INF/xposed/scope.list` 和 `Packages`。
+1. Add a `Feature` to `shared/Features.kt` (never rename a key once shipped) and list it in
+   `Features.all`. Titles and summaries go in both `res/values` and `res/values-zh`.
+2. Implement a `Hook` under `xposed/hooks/<target>/`. Obfuscated targets get a query in
+   `xposed/dex/DexQueries`.
+3. Register it in `HookRegistry.hooks`.
+4. For a new target app, add its package to `META-INF/xposed/scope.list` and `Packages`.
 
-## 许可
+## License
 
-待定。
+To be decided.
