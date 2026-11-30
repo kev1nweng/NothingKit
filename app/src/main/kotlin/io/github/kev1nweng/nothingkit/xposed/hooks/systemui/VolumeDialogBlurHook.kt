@@ -11,6 +11,7 @@ import android.view.WindowManager
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
 
 /**
  * Translucent, blurred volume dialog panels.
@@ -78,10 +79,25 @@ object VolumeDialogBlurHook : Hook {
                     // foreground that would erase the background drawn below it.
                     setXfermode.invoke(blur, PorterDuffXfermode(PorterDuff.Mode.SRC_OVER))
                     panel.foreground = blur
+                    // The glass rim goes in the overlay, drawn after the foreground.
+                    val rim = object : Drawable() {
+                        override fun draw(canvas: android.graphics.Canvas) {
+                            val corner = (panel.background as? GradientDrawable)?.cornerRadius ?: 0f
+                            GlassRim.draw(canvas, panel.context, 0f, 0f, bounds.width().toFloat(), bounds.height().toFloat(), corner)
+                        }
+                        override fun setAlpha(alpha: Int) = Unit
+                        override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                        @Deprecated("Deprecated in Java")
+                        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+                    }
+                    if (GlassRim.enabled) panel.overlay.add(rim)
                     var lastCorner = Float.NaN
                     var lastBlurOn: Boolean? = null
                     val sync = ViewTreeObserver.OnPreDrawListener {
                         runCatching {
+                            if (rim.bounds.width() != panel.width || rim.bounds.height() != panel.height) {
+                                rim.setBounds(0, 0, panel.width, panel.height)
+                            }
                             val bg = panel.background as? GradientDrawable
                             val corner = bg?.cornerRadius ?: 0f
                             if (corner != lastCorner) {

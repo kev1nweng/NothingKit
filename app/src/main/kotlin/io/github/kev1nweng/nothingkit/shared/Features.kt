@@ -263,6 +263,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val GLASS_RIM = Feature(
+        key = "glass_rim",
+        category = Category.SHADE,
+        title = R.string.feature_glass_rim_title,
+        summary = R.string.feature_glass_rim_summary,
+        targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
+    )
+
     val HEADS_UP_FLY = Feature(
         key = "heads_up_fly",
         category = Category.SHADE,
@@ -360,6 +368,7 @@ object Features {
         SHADE_QS_EXPO,
         SHADE_BLUR,
         NOTIFICATION_CARD_BLUR,
+        GLASS_RIM,
         HEADS_UP_FLY,
         NOTIFICATION_POPUP_EXPO,
         DRAWER_BLUR,

@@ -34,6 +34,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.HeadsUpFlyHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.NotificationCardBlurHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.GlassRimHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockDepthBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
@@ -72,6 +73,7 @@ object HookRegistry {
         ShadeQsExpoHook,
         NotificationPopUpExpoHook,
         NotificationCardBlurHook,
+        GlassRimHook,
         HeadsUpFlyHook,
         VolumeDialogBlurHook,
         VolumeDialogExpoHook,

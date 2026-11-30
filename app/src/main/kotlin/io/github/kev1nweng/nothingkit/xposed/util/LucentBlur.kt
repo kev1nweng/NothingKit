@@ -166,6 +166,7 @@ class LucentBlur(
                 }
                 rect.set(self.bounds)
                 canvas.drawRoundRect(rect, corner, corner, access.tint.get(self) as Paint)
+                GlassRim.draw(canvas, view.context, rect.left, rect.top, rect.right, rect.bottom, corner)
                 true
             }.onFailure { ctx.logError("Lucent live blur draw failed", it) }.getOrDefault(false)
             if (handled) null else chain.proceed()

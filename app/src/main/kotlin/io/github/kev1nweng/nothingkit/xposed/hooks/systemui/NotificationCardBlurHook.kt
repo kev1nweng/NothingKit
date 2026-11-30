@@ -3,6 +3,7 @@ package io.github.kev1nweng.nothingkit.xposed.hooks.systemui
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
 
 /**
  * Blurs what is behind each notification card, so heads-up banners (and lockscreen
@@ -90,6 +91,8 @@ object NotificationCardBlurHook : Hook {
         val fTint = bg.getDeclaredField("mTintColor").apply { isAccessible = true }
         val setColor = blurClass.getMethod("setColor", Int::class.javaPrimitiveType)
         val colored = java.util.WeakHashMap<Any, Int>()
+        val fRadii = bg.getDeclaredField("mCornerRadii").apply { isAccessible = true }
+        var rimFailed = false
         val draw = bg.getDeclaredMethod("draw", android.graphics.Canvas::class.java, android.graphics.drawable.Drawable::class.java)
         ctx.module.hook(draw).intercept { chain ->
             val drawable = chain.getArg(1)
@@ -103,7 +106,15 @@ object NotificationCardBlurHook : Hook {
                 }
                 apply(view)
             }
-            chain.proceed()
+            val result = chain.proceed()
+            if (GlassRim.enabled && blurClass.isInstance(drawable)) runCatching {
+                val view = chain.thisObject as android.view.View
+                val b = (drawable as android.graphics.drawable.Drawable).bounds
+                val radii = fRadii.get(view) as FloatArray
+                GlassRim.draw(chain.getArg(0) as android.graphics.Canvas, view.context,
+                    b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), radii)
+            }.onFailure { if (!rimFailed) ctx.logError("Glass rim on notification cards failed", it); rimFailed = true }
+            result
         }
         // View alpha is a RenderNode property: changing it does not redraw, so re-apply here.
         val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
