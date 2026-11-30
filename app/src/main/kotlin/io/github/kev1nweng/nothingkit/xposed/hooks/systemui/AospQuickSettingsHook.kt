@@ -5,10 +5,12 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.ExpoSettle
 import io.github.kev1nweng.nothingkit.xposed.util.HostResources
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
+import kotlin.math.pow
 
 /**
  * Nothing's quick settings plug into AOSP 17's QS framework: `PanelsModuleBase` provides
@@ -215,7 +217,62 @@ object AospQuickSettingsHook : Hook {
                 1f
             }
         }
+        // QS → shade from a later page: the QQS tiles are shared with the first page's, which sits
+        // a page or more off screen, so they flew in from the side over the page still showing.
+        // When that transition starts, the pager scrolls back to the first page on its own clock
+        // (ExpoSettle's 500ms easeOutExpo): following the swipe's progress made it as fast as the
+        // fling, and it never settled.
+        var collapseFrom = -1
+        var pagerMethods: Triple<java.lang.reflect.Method, java.lang.reflect.Method, java.lang.reflect.Method>? = null
+        fun scrollHome(pager: Any, from: Int, scroll: java.lang.reflect.Method) {
+            val choreographer = android.view.Choreographer.getInstance()
+            var start = -1L
+            val frame = object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(now: Long) {
+                    if (start < 0) start = now
+                    val t = ((now - start) / 1e6f / ExpoSettle.DURATION_MS).coerceIn(0f, 1f)
+                    val eased = if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / (1f - 2f.pow(-10f))
+                    val position = from * (1f - eased)
+                    val page = kotlin.math.round(position).toInt()
+                    runCatching { scroll.invoke(pager, page, position - page) }
+                        .onFailure { ctx.logError("QS collapse paging failed", it); return }
+                    if (t < 1f) choreographer.postFrameCallback(this)
+                }
+            }
+            choreographer.postFrameCallback(frame)
+        }
+        fun followCollapse() {
+            val pager = paging?.qsPager ?: return
+            val scope = sceneScope ?: return
+            runCatching {
+                val m = pagerMethods ?: Triple(
+                    pager.javaClass.getMethod("getCurrentPage"),
+                    pager.javaClass.getMethod("getCurrentPageOffsetFraction"),
+                    pager.javaClass.getMethod("requestScrollToPage", Int::class.javaPrimitiveType, Float::class.javaPrimitiveType),
+                ).also { pagerMethods = it }
+                val state = getTransitionState.invoke(getLayoutState.invoke(scope))
+                val collapsing = transitionClass.isInstance(state) &&
+                    getFromContent.invoke(state) == getContentKey.invoke(scope) && getToContent.invoke(state) == shadeScene
+                if (!collapsing) {
+                    collapseFrom = -1
+                    return@runCatching
+                }
+                if (collapseFrom < 0) {
+                    val page = m.first.invoke(pager) as Int
+                    val fraction = m.second.invoke(pager) as Float
+                    collapseFrom = if (kotlin.math.abs(fraction) < 0.01f) page else 0
+                    if (collapseFrom > 0) {
+                        ctx.log("QS collapse from page $collapseFrom")
+                        scrollHome(pager, collapseFrom, m.third)
+                    }
+                }
+            }.onFailure {
+                if (!alphaFailureLogged) ctx.logError("QS collapse paging failed", it)
+                alphaFailureLogged = true
+            }
+        }
         val gridAlpha = lambda(function1, "QsGridAlpha") { args ->
+            followCollapse()
             setAlpha.invoke(args!![0], qsAlpha())
             unit
         }
@@ -802,6 +859,9 @@ object AospQuickSettingsHook : Hook {
         /** The split shade grid's pager state, for the dots drawn in its indicator row. */
         @Volatile var splitPager: Any? = null
 
+        /** The portrait QS grid's pager state. */
+        @Volatile var qsPager: Any? = null
+
         /** Draws pager dots for [pager]: `(pager, modifier, composer)`. */
         lateinit var drawDots: (Any, Any, Any) -> Unit
         private val layouts = WeakHashMap<Any, Any?>()
@@ -933,6 +993,7 @@ object AospQuickSettingsHook : Hook {
                 return@intercept null
             }
             if (pager != null && pager === paging.splitPager) return@intercept null
+            paging.qsPager = pager
             drawDots(pager!!, fadingDotsModifier, chain.getArg(5)!!)
             null
         }

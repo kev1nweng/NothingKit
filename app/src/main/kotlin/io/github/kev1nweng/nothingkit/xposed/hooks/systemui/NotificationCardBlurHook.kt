@@ -84,11 +84,23 @@ object NotificationCardBlurHook : Hook {
             setRadius.invoke(drawable, if (bouncerShowing) 0 else radius)
             (drawable as android.graphics.drawable.Drawable).alpha = (fDrawableAlpha.getInt(view) * effectiveAlpha(view)).toInt().coerceIn(0, 255)
         }
+        // AOSP creates the blur drawable only once the view is attached and colors it mNormalColor,
+        // dropping a tint set before that (colorized notifications such as screen recording's red
+        // turned into a pale card under white text): it gets the view's tint here.
+        val fTint = bg.getDeclaredField("mTintColor").apply { isAccessible = true }
+        val setColor = blurClass.getMethod("setColor", Int::class.javaPrimitiveType)
+        val colored = java.util.WeakHashMap<Any, Int>()
         val draw = bg.getDeclaredMethod("draw", android.graphics.Canvas::class.java, android.graphics.drawable.Drawable::class.java)
         ctx.module.hook(draw).intercept { chain ->
-            if (blurClass.isInstance(chain.getArg(1))) runCatching {
+            val drawable = chain.getArg(1)
+            if (blurClass.isInstance(drawable)) runCatching {
                 val view = chain.thisObject as android.view.View
                 backgrounds[view] = Unit
+                val tint = fTint.getInt(view)
+                if (tint != 0 && colored[drawable] != tint) {
+                    colored[drawable] = tint
+                    setColor.invoke(drawable, tint)
+                }
                 apply(view)
             }
             chain.proceed()
