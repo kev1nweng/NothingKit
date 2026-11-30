@@ -8,12 +8,34 @@
 
 > 在 Nothing Phone (3) / Nothing OS 5.0（Android 17）上开发和测试。其他 Nothing / CMF 机型或版本可能只有部分功能可用。
 
+- [截图](#截图)
 - [功能](#功能)
 - [要求](#要求)
 - [安装](#安装)
 - [配套 KernelSU 模块](#配套-kernelsu-模块)
 - [构建](#构建)
 - [开发](#开发)
+
+## 截图
+
+<p align="center">
+  <img src="docs/screenshots/06-lockscreen.jpg" height="400" alt="lockscreen">
+  <img src="docs/screenshots/04-home-lucent-headsup.jpg" height="400" alt="home-lucent-headsup">
+  <img src="docs/screenshots/03-qqs-brightness.jpg" height="400" alt="qqs-brightness">
+  <img src="docs/screenshots/05-aosp-quick-settings.jpg" height="400" alt="aosp-quick-settings">
+</p>
+<p align="center">
+  <img src="docs/screenshots/07-bouncer.jpg" height="400" alt="bouncer">
+  <img src="docs/screenshots/08-app-drawer.jpg" height="400" alt="app-drawer">
+  <img src="docs/screenshots/09-recents.jpg" height="400" alt="recents">
+  <img src="docs/screenshots/10-volume-dialog.jpg" height="400" alt="volume-dialog">
+</p>
+<p align="center">
+  <img src="docs/screenshots/01-settings.jpg" height="400" alt="settings">
+  <img src="docs/screenshots/02-category.jpg" height="400" alt="category">
+  <img src="docs/screenshots/12-aosp-sounds.jpg" height="400" alt="aosp-sounds">
+  <img src="docs/screenshots/11-sarasa-font.jpg" height="400" alt="sarasa-font">
+</p>
 
 ## 功能
 

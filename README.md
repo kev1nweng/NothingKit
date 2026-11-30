@@ -9,12 +9,34 @@ UI/UX improvements for Nothing OS 5.x, as an Xposed module built on the modern
 > Built and tested on Nothing Phone (3) with Nothing OS 5.0 (Android 17). Other Nothing / CMF
 > phones and builds may only partly work.
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Companion KernelSU modules](#companion-kernelsu-modules)
 - [Build](#build)
 - [Development](#development)
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/06-lockscreen.jpg" height="400" alt="lockscreen">
+  <img src="docs/screenshots/04-home-lucent-headsup.jpg" height="400" alt="home-lucent-headsup">
+  <img src="docs/screenshots/03-qqs-brightness.jpg" height="400" alt="qqs-brightness">
+  <img src="docs/screenshots/05-aosp-quick-settings.jpg" height="400" alt="aosp-quick-settings">
+</p>
+<p align="center">
+  <img src="docs/screenshots/07-bouncer.jpg" height="400" alt="bouncer">
+  <img src="docs/screenshots/08-app-drawer.jpg" height="400" alt="app-drawer">
+  <img src="docs/screenshots/09-recents.jpg" height="400" alt="recents">
+  <img src="docs/screenshots/10-volume-dialog.jpg" height="400" alt="volume-dialog">
+</p>
+<p align="center">
+  <img src="docs/screenshots/01-settings.jpg" height="400" alt="settings">
+  <img src="docs/screenshots/02-category.jpg" height="400" alt="category">
+  <img src="docs/screenshots/12-aosp-sounds.jpg" height="400" alt="aosp-sounds">
+  <img src="docs/screenshots/11-sarasa-font.jpg" height="400" alt="sarasa-font">
+</p>
 
 ## Features
 
