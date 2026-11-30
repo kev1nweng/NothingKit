@@ -101,6 +101,7 @@
     <string name="query_search_cards">搜索卡片颜色</string>
     <string name="query_search_mask">搜索栏遮罩</string>
     <string name="query_zoom">桌面缩放弹簧</string>
+    <string name="query_card_slide">最近任务卡片滑入</string>
     <string name="query_spring_holder">异步弹簧引擎</string>
     <string name="query_preference">设置项 API</string>
     <string name="category_main_switch">使用%1$s功能</string>

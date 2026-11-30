@@ -119,6 +119,22 @@ object DexQueries {
     }
 
     /**
+     * Nothing's card slide shaper (`y8.s.a(translation, index, midpoint, offset)`): a static
+     * (float, int, int, float) → float that `RecentsView.updatePageOffsets` applies to every card's
+     * offset translation (on while opening recents from home).
+     */
+    val CARD_SLIDE = DexQuery("launcher.card_slide", Packages.NOTHING_LAUNCHER, R.string.query_card_slide, listOf("shape")) {
+        val update = bridge.findMethod {
+            matcher { declaredClass("com.android.quickstep.views.RecentsView"); name("updatePageOffsets"); paramCount(0) }
+        }.singleOrFail("RecentsView.updatePageOffsets")
+        val shape = update.invokes.filter {
+            it.isMethod && Modifier.isStatic(it.modifiers) && it.returnTypeName == "float" &&
+                it.paramTypeNames == listOf("float", "int", "int", "float")
+        }.distinctBy { it.descriptor }.singleOrFail("card slide shaper")
+        mapOf("shape" to shape.descriptor)
+    }
+
+    /**
      * Async-engine spring holder (`z8.m`, "SpringHolder(key=…)"): its step(long, boolean), its
      * force (a SpringForce copy) with get/set final position, and six floats R8 named in
      * declaration order: pending final, value, velocity, (min visible change), max, min.
@@ -217,7 +233,7 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, PREFERENCE_API)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

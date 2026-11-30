@@ -102,6 +102,7 @@
     <string name="query_search_cards">Search card colors</string>
     <string name="query_search_mask">Search bar mask</string>
     <string name="query_zoom">Home zoom springs</string>
+    <string name="query_card_slide">Recents card slide</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>
     <string name="category_main_switch">Use %1$s features</string>

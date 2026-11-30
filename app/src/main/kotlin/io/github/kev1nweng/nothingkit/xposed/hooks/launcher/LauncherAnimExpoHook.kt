@@ -35,6 +35,13 @@ import kotlin.math.pow
  *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
  *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
  *   cards mid-animation.
+ * - Home → recents (swipe up and hold from home, or the recents key) is an atomic state change
+ *   (NORMAL / HINT_STATE → OVERVIEW, 500ms), configured in
+ *   `RecentsAtomicAnimationFactory.prepareForAtomicAnimation`: it runs [DURATION_MS] with every
+ *   property on easeOutExpo, replacing Nothing's (mostly OvershootInterpolator(1.2)) curves; the
+ *   instant overview fade is kept so the cards' slide in from the side shows. Nothing's extra
+ *   slide shaper (`y8.s.a`, DexQueries.CARD_SLIDE) is bypassed, so the cards move linearly with the
+ *   offset as in AOSP.
  * - With app launches and going home, Nothing's `LauncherContentAnimManager` (`y8.l`) zooms the
  *   workspace and hotseat 1 ↔ 0.95 and fades them 1 ↔ 0.5, each with a `y8.w` pair of androidx
  *   springs (scale stiffness 600, alpha 285: done in ≈250ms, out of step with the window). The
@@ -118,6 +125,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
+        runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
         runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
         if (FILTER_DRAWER_CLOSE) {
@@ -473,6 +481,44 @@ object LauncherAnimExpoHook : Hook {
         ctx.module.hook(setSpring).intercept { chain ->
             buildingReflow?.let { driven[chain.thisObject] = Slot(rebase = false, fixedTarget = it) }
             chain.proceed()
+        }
+    }
+
+    private fun hookHomeToOverview(ctx: HookContext) {
+        // Nothing reshapes the middle card's and its neighbour's slide (offset → translation) with
+        // a PathInterpolator(0.05, 0.7, 0.1, 1) while opening recents from home, so most of the
+        // slide is over in a few frames; AOSP's translation is linear in the offset.
+        runCatching {
+            ctx.module.hook(ctx.dex(DexQueries.CARD_SLIDE).method("shape")).intercept { chain -> chain.getArg(0) }
+        }.onFailure { ctx.logError("Card slide shaper hook failed; recents cards keep Nothing's slide", it) }
+        val state = ctx.findClass("com.android.launcher3.LauncherState")
+        val overview = state.getField("OVERVIEW").get(null)
+        val from = listOf("NORMAL", "HINT_STATE", "HINT_STATE_TWO_BUTTON").mapNotNull { name ->
+            runCatching { state.getField(name).get(null) }.getOrNull()
+        }
+        val config = ctx.findClass("com.android.launcher3.states.StateAnimationConfig")
+        val durationField = config.getField("duration")
+        val interpolators = config.getDeclaredField("mInterpolators").apply { isAccessible = true }
+        val factory = ctx.findClass("com.android.quickstep.util.RecentsAtomicAnimationFactory")
+        val prepare = factory.declaredMethods.single { it.name == "prepareForAtomicAnimation" && it.parameterCount == 3 && !it.isBridge }
+        ctx.module.hook(prepare).intercept { chain ->
+            val result = chain.proceed()
+            val fromState = chain.getArg(0)
+            if (chain.getArg(1) === overview && from.any { it === fromState }) {
+                val cfg = chain.getArg(2)
+                durationField.setLong(cfg, DURATION_MS)
+                @Suppress("UNCHECKED_CAST")
+                val array = interpolators.get(cfg) as Array<Interpolator?>
+                // Nothing's curves here are mostly OvershootInterpolator(1.2), itself front-loaded:
+                // feeding it easeOutExpo time compounds into a ~100ms snap, so properties get the
+                // plain curve instead. Instant ones stay: the overview shows at once (with tasks) so
+                // the cards are seen sliding in (adjacent page offset 1 → 0).
+                for (i in array.indices) {
+                    val orig = array[i]
+                    if (orig == null || orig.getInterpolation(0.01f) < 0.99f) array[i] = EaseOutExpo
+                }
+            }
+            result
         }
     }
 }
