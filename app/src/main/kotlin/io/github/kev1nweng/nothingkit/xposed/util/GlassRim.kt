@@ -61,8 +61,19 @@ object GlassRim {
     fun draw(canvas: Canvas, context: Context, left: Float, top: Float, right: Float, bottom: Float, cornerRadii: FloatArray, alpha: Float = 1f) =
         draw(canvas, context.resources.displayMetrics.density, isDark(context), left, top, right, bottom, cornerRadii, alpha)
 
+    /**
+     * As above, with the inner line's light mapped over [gradTop]..[gradBottom] instead of the
+     * element's own height: cards stacked into one group share one gradient (lit at the group's
+     * top-left and bottom-right corners).
+     */
+    fun draw(canvas: Canvas, context: Context, left: Float, top: Float, right: Float, bottom: Float, cornerRadii: FloatArray, gradTop: Float, gradBottom: Float) =
+        draw(canvas, context.resources.displayMetrics.density, isDark(context), left, top, right, bottom, cornerRadii, 1f, gradTop, gradBottom)
+
     /** As above, for callers without a context (Compose draw scopes). */
-    fun draw(canvas: Canvas, density: Float, dark: Boolean, left: Float, top: Float, right: Float, bottom: Float, cornerRadii: FloatArray, alpha: Float = 1f) {
+    fun draw(
+        canvas: Canvas, density: Float, dark: Boolean, left: Float, top: Float, right: Float, bottom: Float, cornerRadii: FloatArray,
+        alpha: Float = 1f, gradTop: Float = top, gradBottom: Float = bottom,
+    ) {
         if (!enabled || right - left <= 0f || bottom - top <= 0f) return
         val width = WIDTH_DP * density
         val style = if (dark) this.dark else light
@@ -74,8 +85,8 @@ object GlassRim {
         stroke(canvas, left, top, right, bottom, cornerRadii, width / 2, outerPaint)
 
         innerPaint.strokeWidth = width
-        matrix.setScale((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f))
-        matrix.postTranslate(left, top)
+        matrix.setScale((right - left).coerceAtLeast(1f), (gradBottom - gradTop).coerceAtLeast(1f))
+        matrix.postTranslate(left, gradTop)
         style.inner.setLocalMatrix(matrix)
         innerPaint.shader = style.inner
         innerPaint.alpha = a

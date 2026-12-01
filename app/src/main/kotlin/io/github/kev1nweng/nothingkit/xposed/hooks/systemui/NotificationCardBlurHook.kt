@@ -58,6 +58,82 @@ object NotificationCardBlurHook : Hook {
     }
 
     /**
+     * Glass rim of stacked cards: rows touching each other (the inner corners flattened) share
+     * one gradient over the whole group, kept per background view in its own coordinates as the
+     * gradient's top and bottom. Each row's group edge is lerped by its corner roundness from its
+     * neighbour's (top edge = previous row's group top when the top corners are flat, its own top
+     * when they are round), so rows joining or leaving a group (roundness animating) and rows
+     * sliding in or out move the shared gradient smoothly. Rows move by translation, which redraws
+     * nothing, so this runs before every frame of the shade window and redraws rows whose
+     * gradient moved.
+     */
+    private val groupGradient = java.util.WeakHashMap<android.view.View, FloatArray>()
+    private val watchedStacks = java.util.WeakHashMap<android.view.View, Unit>()
+    private var rimGroups: ((android.view.View) -> Unit)? = null
+    private var anvClass: Class<*>? = null
+
+    private fun anvRows(ctx: HookContext): Class<*> =
+        anvClass ?: ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView").also { anvClass = it }
+
+    private fun watchStack(stackView: android.view.View) {
+        if (stackView in watchedStacks || rimGroups == null || stackView.javaClass.name.let { !it.endsWith("NotificationStackScrollLayout") }) return
+        watchedStacks[stackView] = Unit
+        stackView.viewTreeObserver.addOnPreDrawListener {
+            if (GlassRim.enabled) runCatching { rimGroups?.invoke(stackView) }
+            true
+        }
+    }
+
+    private class RowRim(val bg: android.view.View, val top: Float, val bottom: Float, val topRound: Float, val bottomRound: Float)
+
+    private fun updateGroups(stackView: android.view.View, anv: Class<*>, fDrawable: java.lang.reflect.Field, fRadii: java.lang.reflect.Field) {
+        val group = stackView as? android.view.ViewGroup ?: return
+        val fNormal = anvNormalField ?: anv.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }.also { anvNormalField = it }
+        val rows = ArrayList<RowRim>()
+        var maxRadius = 1f
+        val raw = ArrayList<Pair<android.view.View, FloatArray>>()
+        for (i in 0 until group.childCount) {
+            val row = group.getChildAt(i)
+            if (!anv.isInstance(row) || row.visibility != android.view.View.VISIBLE) continue
+            val bg = fNormal.get(row) as? android.view.View ?: continue
+            if (bg !in backgrounds) continue
+            val drawable = fDrawable.get(bg) as? android.graphics.drawable.Drawable ?: continue
+            val b = drawable.bounds
+            if (b.height() <= 0) continue
+            val radii = fRadii.get(bg) as FloatArray
+            for (r in radii) if (r > maxRadius) maxRadius = r
+            val offset = row.y + bg.y
+            raw += bg to floatArrayOf(offset + b.top, offset + b.bottom, radii[0], radii[4])
+        }
+        for ((bg, v) in raw) rows += RowRim(bg, v[0], v[1], (v[2] / maxRadius).coerceIn(0f, 1f), (v[3] / maxRadius).coerceIn(0f, 1f))
+        rows.sortBy { it.top }
+        val n = rows.size
+        val gTop = FloatArray(n)
+        val gBottom = FloatArray(n)
+        for (i in 0 until n) {
+            val r = rows[i]
+            gTop[i] = if (i == 0) r.top else gTop[i - 1] + (r.top - gTop[i - 1]) * r.topRound
+        }
+        for (i in n - 1 downTo 0) {
+            val r = rows[i]
+            gBottom[i] = if (i == n - 1) r.bottom else gBottom[i + 1] + (r.bottom - gBottom[i + 1]) * r.bottomRound
+        }
+        for (i in 0 until n) {
+            val r = rows[i]
+            val offset = r.top - (fDrawable.get(r.bg) as android.graphics.drawable.Drawable).bounds.top
+            val top = gTop[i] - offset
+            val bottom = gBottom[i] - offset
+            val old = groupGradient[r.bg]
+            if (old == null || kotlin.math.abs(old[0] - top) > 0.5f || kotlin.math.abs(old[1] - bottom) > 0.5f) {
+                groupGradient[r.bg] = floatArrayOf(top, bottom)
+                r.bg.invalidate()
+            }
+        }
+    }
+
+    private var anvNormalField: java.lang.reflect.Field? = null
+
+    /**
      * Each card's blur is a SurfaceFlinger blur region of the whole shade window, applied under it
      * at the drawable's own alpha: the lockscreen content fading or sliding away under the bouncer
      * does not reach it, so blurred rectangles showed through the bouncer. While the bouncer shows
@@ -111,11 +187,15 @@ object NotificationCardBlurHook : Hook {
                 val view = chain.thisObject as android.view.View
                 val b = (drawable as android.graphics.drawable.Drawable).bounds
                 val radii = fRadii.get(view) as FloatArray
+                (view.parent?.parent as? android.view.View)?.let { watchStack(it) }
+                val g = groupGradient[view]
                 GlassRim.draw(chain.getArg(0) as android.graphics.Canvas, view.context,
-                    b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), radii)
+                    b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), radii,
+                    g?.get(0) ?: b.top.toFloat(), g?.get(1) ?: b.bottom.toFloat())
             }.onFailure { if (!rimFailed) ctx.logError("Glass rim on notification cards failed", it); rimFailed = true }
             result
         }
+        rimGroups = { stackView -> updateGroups(stackView, anvRows(ctx), fDrawable, fRadii) }
         // View alpha is a RenderNode property: changing it does not redraw, so re-apply here.
         val anv = ctx.findClass("com.android.systemui.statusbar.notification.row.ActivatableNotificationView")
         val fNormal = anv.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }
