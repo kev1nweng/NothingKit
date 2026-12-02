@@ -107,7 +107,7 @@
 
 | 功能 | 说明 | 作用域 / 依赖 |
 | --- | --- | --- |
-| “更纱黑体”系统字体 | 在“显示 → 默认字体”里加一个 Sarasa Gothic SC 选项 | 设置、[`ksu-sarasa-font`](ksu-sarasa-font/)，需重启 |
+| 自定义系统字体 | 在“显示 → 默认字体”里加两个选项：更纱黑体（Sarasa Gothic SC）和素笺（Geist Serif + 思源宋体） | 设置、[`ksu-sarasa-font`](ksu-sarasa-font/)，需重启 |
 
 ### 调试
 
@@ -136,7 +136,7 @@
 | 模块 | 配合 | 说明 |
 | --- | --- | --- |
 | [`ksu-aosp-sounds`](ksu-aosp-sounds/) | “使用 AOSP 音效” | 同时加入 AOSP 的铃声、通知音和闹钟 |
-| [`ksu-sarasa-font`](ksu-sarasa-font/) | “更纱黑体”系统字体 | 选中字体后需重启 |
+| [`ksu-sarasa-font`](ksu-sarasa-font/) | 自定义系统字体 | 选中字体后需重启 |
 | [`ksu-rackdefocus`](ksu-rackdefocus/) | 所有模糊效果 | 通过修补手机自己的 SurfaceFlinger，把系统窗口模糊换成镜头散焦风格。预构建的 zip 只适用于构建时的固件，其他固件请用 `build.sh` 自行构建 |
 
 ## 构建

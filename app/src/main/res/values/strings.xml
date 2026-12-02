@@ -75,8 +75,8 @@
     <string name="feature_aosp_ui_sounds_summary">Adds a switch under Settings → Sound &amp; vibration → System sounds &amp; vibration that swaps the lock, charging, low battery, dock and screenshot sounds for stock Android ones, plus a row to choose which of them. Needs the ksu-aosp-sounds module, with \"Umount modules\" off for System UI</string>
     <string name="feature_haptic_no_throttle_title">No lost haptics on fast taps</string>
     <string name="feature_haptic_no_throttle_summary">Removes Nothing\'s 65ms throttle on key haptics, so every key press vibrates when typing or tapping fast instead of some being silently dropped. Restart the phone to apply</string>
-    <string name="feature_sarasa_font_title">Sarasa Gothic system font</string>
-    <string name="feature_sarasa_font_summary">Adds a Sarasa Gothic SC option under Settings → Display → Default font; pick it and restart to use it as the system font. Needs the ksu-sarasa-font module</string>
+    <string name="feature_sarasa_font_title">Custom system fonts</string>
+    <string name="feature_sarasa_font_summary">Adds two options under Settings → Display → Default font: Sarasa Gothic (Sarasa Gothic SC for everything) and Vellum (Geist Serif for Latin, Noto Serif SC for Chinese). Pick one and restart. Needs the ksu-sarasa-font module</string>
     <string name="feature_debug_probe_title">Injection probe</string>
     <string name="feature_debug_probe_summary">Logs a line when System UI starts, to confirm the module is injected</string>
     <string name="feature_debug_allow_secure_capture_title">Allow capturing the bouncer</string>

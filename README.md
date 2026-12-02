@@ -111,7 +111,7 @@ then fall back to opaque colors.
 
 | Feature | What it does | Scope / needs |
 | --- | --- | --- |
-| Sarasa Gothic system font | Adds a Sarasa Gothic SC option to Settings → Display → Default font | Settings, [`ksu-sarasa-font`](ksu-sarasa-font/), reboot |
+| Custom system fonts | Adds two options to Settings → Display → Default font: Sarasa Gothic (Sarasa Gothic SC) and Vellum (Geist Serif + Noto Serif SC) | Settings, [`ksu-sarasa-font`](ksu-sarasa-font/), reboot |
 
 ### Debug
 
@@ -142,7 +142,7 @@ Optional; each one goes with a feature. KernelSU 3.x needs a metamodule (for exa
 | Module | For | Notes |
 | --- | --- | --- |
 | [`ksu-aosp-sounds`](ksu-aosp-sounds/) | "Use AOSP sounds" | Also adds AOSP ringtones, notification sounds and alarms |
-| [`ksu-sarasa-font`](ksu-sarasa-font/) | Sarasa Gothic system font | Reboot after choosing the font |
+| [`ksu-sarasa-font`](ksu-sarasa-font/) | Custom system fonts | Reboot after choosing a font |
 | [`ksu-rackdefocus`](ksu-rackdefocus/) | All blur | Replaces SurfaceFlinger's window blur with a lens-defocus blur by patching the phone's own SurfaceFlinger. A prebuilt zip only matches the firmware it was built for; build your own with `build.sh` |
 
 ## Build
