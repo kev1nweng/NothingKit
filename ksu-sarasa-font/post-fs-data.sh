@@ -73,8 +73,11 @@ function emit(fonts,    n, i, f, stem, w, it, list) {
     for (i = 1; i <= n; i++) {
         f = list[i]; if (f == "") continue
         stem = f; sub(/.*\//, "", stem); sub(/\.ttf$/, "", stem)
+        # A variable font: one entry per weight with the axis pinned. Left to supportedAxes alone,
+        # the fallback rendered at the default instance of the file (Noto Serif SC: wght 200).
         if (stem ~ /-VF$/) {
-            printf "    <font weight=\"400\" style=\"normal\" supportedAxes=\"wght\">../..%s</font>\n", f
+            for (w = 200; w <= 900; w += 100)
+                printf "    <font weight=\"%d\" style=\"normal\">../..%s<axis tag=\"wght\" stylevalue=\"%d\"/></font>\n", w, f, w
             continue
         }
         w = weight(stem); it = (stem ~ /Italic$/)
