@@ -117,9 +117,9 @@
     <string name="category_restart_hint">Restart the affected process after changing a switch</string>
     <string name="category_off_hint">Off: none of this category\'s features take effect</string>
     <string name="back">Back</string>
-    <string name="restart_systemui">Restart System UI</string>
-    <string name="restart_systemui_done">System UI restarted</string>
-    <string name="restart_systemui_failed">Restart failed: root access needed</string>
+    <string name="restart_scope">Restart scope</string>
+    <string name="restart_scope_done">System UI, launcher and Settings restarted. System framework changes need a reboot</string>
+    <string name="restart_scope_failed">Restart failed: root access needed</string>
     <string name="status_active">Active</string>
     <string name="status_inactive">Not active</string>
     <string name="status_active_summary">Enabled in Vector / LSPosed 2</string>

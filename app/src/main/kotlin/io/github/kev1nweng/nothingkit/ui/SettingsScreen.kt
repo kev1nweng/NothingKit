@@ -199,10 +199,10 @@ private fun SettingsScaffold(title: String, onBack: (() -> Unit)?, content: Lazy
                 actions = {
                     TextButton(onClick = {
                         scope.launch {
-                            val ok = RootShell.restart(Packages.SYSTEM_UI)
-                            snackbar.showSnackbar(context.getString(if (ok) R.string.restart_systemui_done else R.string.restart_systemui_failed))
+                            val ok = RootShell.restart(Packages.APPS)
+                            snackbar.showSnackbar(context.getString(if (ok) R.string.restart_scope_done else R.string.restart_scope_failed))
                         }
-                    }) { Text(stringResource(R.string.restart_systemui)) }
+                    }) { Text(stringResource(R.string.restart_scope)) }
                 },
                 scrollBehavior = scrollBehavior,
             )

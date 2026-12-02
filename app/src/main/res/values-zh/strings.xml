@@ -116,9 +116,9 @@
     <string name="category_restart_hint">修改开关后需重启对应进程才会生效</string>
     <string name="category_off_hint">已关闭，此分类下的功能都不会生效</string>
     <string name="back">返回</string>
-    <string name="restart_systemui">重启 SystemUI</string>
-    <string name="restart_systemui_done">已重启 SystemUI</string>
-    <string name="restart_systemui_failed">重启失败：需要 root 授权</string>
+    <string name="restart_scope">重启作用域</string>
+    <string name="restart_scope_done">已重启 SystemUI、桌面和设置；系统框架的改动需重启手机</string>
+    <string name="restart_scope_failed">重启失败：需要 root 授权</string>
     <string name="status_active">已激活</string>
     <string name="status_inactive">未激活</string>
     <string name="status_active_summary">模块已在 Vector / LSPosed 2 中启用</string>

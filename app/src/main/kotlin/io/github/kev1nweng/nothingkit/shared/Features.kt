@@ -46,6 +46,9 @@ object Packages {
 
     /** system_server; the libxposed scope name of the system framework. */
     const val SYSTEM = "system"
+
+    /** The scope's app processes, which the app's restart button kills (system_server needs a reboot). */
+    val APPS = listOf(SYSTEM_UI, NOTHING_LAUNCHER, SETTINGS)
 }
 
 object ModulePrefs {

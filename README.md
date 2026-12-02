@@ -41,8 +41,8 @@ UI/UX improvements for Nothing OS 5.x, as an Xposed module built on the modern
 ## Features
 
 Every feature has its own switch, and every category has a master switch. Changes apply after
-the affected process restarts; the settings page has a "Restart System UI" action in the top
-right. The **Scope** column lists what must be checked in Vector besides System UI.
+the affected process restarts; the settings page has a "Restart scope" action in the top right
+(restarts System UI, the launcher and Settings; system framework features need a reboot). The **Scope** column lists what must be checked in Vector besides System UI.
 
 ### Lock screen
 
