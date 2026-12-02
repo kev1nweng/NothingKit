@@ -692,6 +692,10 @@ object AospQuickSettingsHook : Hook {
      * of large tiles are wrapped so membership is decided by the spec string, as in AOSP.
      */
     private fun installLargeTiles(ctx: HookContext) {
+        // The getters below are small: once SystemUI is compiled (background dexopt), their
+        // callers inline them and the expanded grid draws every tile as an icon.
+        runCatching { ctx.deoptimizeCallers(ctx.dex(io.github.kev1nweng.nothingkit.xposed.dex.DexQueries.QS_LARGE_TILES)) }
+            .onFailure { ctx.logError("Large-tile getter callers not deoptimized", it) }
         val tileSpec = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec")
         val getSpec = tileSpec.getMethod("getSpec")
         fun wrap(set: Any?): Any? = if (set is Set<*> && set !is SpecSet) SpecSet(set, getSpec) else set

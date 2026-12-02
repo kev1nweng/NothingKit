@@ -37,19 +37,44 @@ class DexQuery(
 class DexEnv(val bridge: DexKitBridge, private val resources: (rClass: String, type: String, name: String) -> Int) {
     fun resourceId(rClass: String, type: String, name: String): Int =
         resources(rClass, type, name).also { check(it != 0) { "resource $type/$name not found" } }
+
+    /**
+     * Every method of the app that calls one of [methods] (dex descriptors), as one output that
+     * [DexResults.executables] reads back. Hooks on small methods deoptimize these: once the
+     * background dexopt compiles the app (speed-profile), ART inlines small callees into their
+     * callers and those calls skip the hook.
+     */
+    fun callersOf(methods: Collection<String>): String {
+        check(methods.isNotEmpty()) { "no methods to find callers of" }
+        return methods.flatMap { d -> bridge.getMethodData(d)?.callers ?: error("$d not found") }
+            .filter { it.name != "<clinit>" }
+            .map { it.descriptor }.distinct().sorted().joinToString(LIST_SEPARATOR)
+    }
+
+    companion object {
+        /** Separates the descriptors of a list output. */
+        const val LIST_SEPARATOR = "\n"
+    }
 }
 
 /** Resolved results of one query in the hooked process. */
-class DexResults(private val query: DexQuery, private val found: Map<String, String>, private val classLoader: ClassLoader) {
+class DexResults(val query: DexQuery, private val found: Map<String, String>, private val classLoader: ClassLoader) {
     /** Resolves [name] whatever its kind (method, field or class). */
     fun resolve(name: String): Any {
         val d = descriptor(name)
         return when {
+            "(" in d || d.isEmpty() -> executables(name)
             "->" !in d -> type(name)
-            "(" in d -> method(name)
             else -> field(name)
         }
     }
+
+    /** A method or constructor output, or a list of them ([DexEnv.callersOf]). */
+    fun executables(name: String): List<java.lang.reflect.Executable> =
+        descriptor(name).split(DexEnv.LIST_SEPARATOR).filter { it.isNotEmpty() }.map { d ->
+            val m = DexMethod(d)
+            if (m.isConstructor) m.getConstructorInstance(classLoader) else m.getMethodInstance(classLoader)
+        }
 
     private fun descriptor(name: String) = found[name] ?: error("${query.id}.$name not in results")
     fun method(name: String): java.lang.reflect.Method =

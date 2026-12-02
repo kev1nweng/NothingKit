@@ -39,7 +39,7 @@ object DexQueries {
     }
 
     /** Drawer category cards (`ta.e.k(Context)`): getDrawable(R.drawable.all_app_icon_container_panel_bg). */
-    val DRAWER_CARDS = DexQuery("launcher.drawer_cards", Packages.NOTHING_LAUNCHER, R.string.query_drawer_cards, listOf("cards")) {
+    val DRAWER_CARDS = DexQuery("launcher.drawer_cards", Packages.NOTHING_LAUNCHER, R.string.query_drawer_cards, listOf("cards", "callers")) {
         val id = resourceId("com.android.launcher3.R", "drawable", "all_app_icon_container_panel_bg")
         val byNumber = bridge.findMethod {
             matcher { paramTypes("android.content.Context"); returnType("android.graphics.drawable.Drawable"); usingNumbers(id) }
@@ -51,7 +51,7 @@ object DexQueries {
             }
         }
         val cards = (byNumber + byField).distinctBy { it.descriptor }.singleOrFail("drawer card background")
-        mapOf("cards" to cards.descriptor)
+        mapOf("cards" to cards.descriptor, "callers" to callersOf(listOf(cards.descriptor)))
     }
 
     /**
@@ -60,7 +60,7 @@ object DexQueries {
      * (`ta.e.e`, search item groups, `all_search_item_color`). Both are `(Context) → int` methods
      * using those color ids.
      */
-    val SEARCH_CARDS = DexQuery("launcher.search_cards", Packages.NOTHING_LAUNCHER, R.string.query_search_cards, listOf("content", "item")) {
+    val SEARCH_CARDS = DexQuery("launcher.search_cards", Packages.NOTHING_LAUNCHER, R.string.query_search_cards, listOf("content", "item", "callers")) {
         fun colorGetter(vararg names: String, what: String): String {
             val ids = names.map { resourceId("com.android.launcher3.R", "color", it) }
             val byNumber = bridge.findMethod {
@@ -74,13 +74,28 @@ object DexQueries {
             }
             return (byNumber + byField).distinctBy { it.descriptor }.singleOrFail(what).descriptor
         }
-        mapOf(
-            "content" to colorGetter(
-                "color_all_apps_content_background_color", "color_all_apps_content_background_color_in_icon_pack",
-                what = "content background color",
-            ),
-            "item" to colorGetter("all_search_item_color", "nt_all_apps_content_background_color", what = "search item color"),
+        val content = colorGetter(
+            "color_all_apps_content_background_color", "color_all_apps_content_background_color_in_icon_pack",
+            what = "content background color",
         )
+        val item = colorGetter("all_search_item_color", "nt_all_apps_content_background_color", what = "search item color")
+        mapOf("content" to content, "item" to item, "callers" to callersOf(listOf(content, item)))
+    }
+
+    /**
+     * Callers of the large-tile getters AospQuickSettingsHook wraps (SystemUI, not obfuscated):
+     * small enough that a speed-profile compile inlines them, after which the expanded grid
+     * drew every tile as an icon.
+     */
+    val QS_LARGE_TILES = DexQuery("systemui.qs_large_tiles", Packages.SYSTEM_UI, R.string.query_qs_large_tiles, listOf("callers")) {
+        val getters = listOf(
+            "com.android.systemui.qs.panels.ui.viewmodel.DynamicIconTilesViewModel" to "getLargeTilesState",
+            "com.android.systemui.qs.panels.ui.viewmodel.QuickQuickSettingsViewModel" to "getLargeTiles",
+            "com.android.systemui.qs.panels.domain.interactor.IconTilesInteractor" to "isIconTile",
+            "com.android.systemui.qs.panels.data.repository.QSPreferencesRepository" to "getLargeTilesSpecs",
+            "com.android.systemui.qs.panels.data.repository.DefaultLargeTilesRepository" to "getDefaultLargeTiles",
+        ).flatMap { (cls, name) -> bridge.findMethod { matcher { declaredClass(cls); name(name) } } }
+        mapOf("callers" to callersOf(getters.map { it.descriptor }))
     }
 
     /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
@@ -233,7 +248,7 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

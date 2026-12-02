@@ -87,7 +87,10 @@ object DrawerBlurHook : Hook {
 
         // Cards.
         // `ta.e.k(Context)` on this build: getDrawable(R.drawable.all_app_icon_container_panel_bg).
-        val cards = ctx.dex(DexQueries.DRAWER_CARDS).method("cards")
+        val cardResults = ctx.dex(DexQueries.DRAWER_CARDS)
+        val cards = cardResults.method("cards")
+        runCatching { ctx.deoptimizeCallers(cardResults) }
+            .onFailure { ctx.logError("Drawer card callers not deoptimized", it) }
         ctx.module.hook(cards).intercept { chain ->
             (chain.proceed() as Drawable?)?.mutate()?.apply {
                 alpha = (CARD_ALPHA * 255).toInt()
@@ -99,6 +102,8 @@ object DrawerBlurHook : Hook {
         // drawer list's panels): the cards' alpha. Optional: older builds may not have them.
         runCatching {
             val panels = ctx.dex(DexQueries.SEARCH_CARDS)
+            runCatching { ctx.deoptimizeCallers(panels) }
+                .onFailure { ctx.logError("Search card color callers not deoptimized", it) }
             listOf("content", "item").forEach { name ->
                 ctx.module.hook(panels.method(name)).intercept { chain ->
                     withAlpha(chain.proceed() as Int, CARD_ALPHA).also { rimColors.add(it) }

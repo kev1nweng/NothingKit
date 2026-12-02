@@ -26,7 +26,10 @@ object DexInit {
     fun reason(context: Context, prefs: SharedPreferences): Int? {
         val stale = DexQueries.all.map { it.packageName }.distinct().filter { pkg ->
             val apk = info(context, pkg)?.sourceDir ?: return@filter false
-            !DexCache.isCurrent(prefs, pkg, apk)
+            // Also stale when a query (new, or with new outputs) has neither results nor an error.
+            !DexCache.isCurrent(prefs, pkg, apk) || DexQueries.all.any {
+                it.packageName == pkg && DexCache.read(prefs, it, apk) == null && DexCache.error(prefs, it) == null
+            }
         }
         if (stale.isEmpty()) return null
         val first = stale.none { DexCache.hasFingerprint(prefs, it) }

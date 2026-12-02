@@ -109,6 +109,16 @@ class HookContext(
         if (!module.deoptimize(executable)) logError("Could not deoptimize $executable")
     }
 
+    /**
+     * Deoptimizes the callers a query found under [output] ([io.github.kev1nweng.nothingkit.xposed.dex.DexEnv.callersOf]),
+     * so hooks on the small methods they call survive a speed-profile compile.
+     */
+    fun deoptimizeCallers(results: DexResults, output: String = "callers") {
+        val callers = results.executables(output)
+        val failed = callers.count { !module.deoptimize(it) }
+        log("${results.query.id}: deoptimized ${callers.size - failed} callers${if (failed > 0) ", $failed failed" else ""}")
+    }
+
     fun log(msg: String) = module.log(Log.INFO, TAG, "[$packageName] $msg")
 
     fun logError(msg: String, tr: Throwable? = null) =
