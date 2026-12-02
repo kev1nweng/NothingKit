@@ -91,6 +91,7 @@ object NotificationCardBlurHook : Hook {
         val fNormal = anvNormalField ?: anv.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }.also { anvNormalField = it }
         val rows = ArrayList<RowRim>()
         var maxRadius = 1f
+        var minRadius = Float.MAX_VALUE
         val raw = ArrayList<Pair<android.view.View, FloatArray>>()
         for (i in 0 until group.childCount) {
             val row = group.getChildAt(i)
@@ -101,11 +102,15 @@ object NotificationCardBlurHook : Hook {
             val b = drawable.bounds
             if (b.height() <= 0) continue
             val radii = fRadii.get(bg) as FloatArray
-            for (r in radii) if (r > maxRadius) maxRadius = r
+            for (r in radii) { if (r > maxRadius) maxRadius = r; if (r < minRadius) minRadius = r }
             val offset = row.y + bg.y
             raw += bg to floatArrayOf(offset + b.top, offset + b.bottom, radii[0], radii[4])
         }
-        for ((bg, v) in raw) rows += RowRim(bg, v[0], v[1], (v[2] / maxRadius).coerceIn(0f, 1f), (v[3] / maxRadius).coerceIn(0f, 1f))
+        // Nothing's joined corners keep a small radius (12px against 48px), so roundness runs from
+        // the smallest radius on screen to the largest.
+        val span = maxRadius - minRadius
+        fun round(r: Float) = if (span < 1f) 1f else ((r - minRadius) / span).coerceIn(0f, 1f)
+        for ((bg, v) in raw) rows += RowRim(bg, v[0], v[1], round(v[2]), round(v[3]))
         rows.sortBy { it.top }
         val n = rows.size
         val gTop = FloatArray(n)
@@ -185,6 +190,9 @@ object NotificationCardBlurHook : Hook {
             val result = chain.proceed()
             if (GlassRim.enabled && blurClass.isInstance(drawable)) runCatching {
                 val view = chain.thisObject as android.view.View
+                // Children of an expanded group sit inside the summary row's card, which draws the
+                // group's rim: their own (square top, inset a pixel) doubled its sides.
+                if (view.parent?.parent?.javaClass?.name?.endsWith("NotificationChildrenContainer") == true) return@runCatching
                 val b = (drawable as android.graphics.drawable.Drawable).bounds
                 val radii = fRadii.get(view) as FloatArray
                 (view.parent?.parent as? android.view.View)?.let { watchStack(it) }
