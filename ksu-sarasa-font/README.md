@@ -3,7 +3,10 @@
 Font files for NothingKit's "Custom system fonts" (自定义系统字体) feature, two choices:
 
 - **Sarasa Gothic** (更纱黑体): [Sarasa Gothic SC](https://github.com/be5invis/Sarasa-Gothic) 1.0.44,
-  hinted TTF, all ten weights, for everything.
+  hinted TTF, all ten weights, for everything. Its curly quotes and middle dot (‘ ’ “ ” · • ‧) are
+  full-width, as CJK text sets them, which left a CJK-wide gap after apostrophes in English
+  (I’ ve); `proportional_quotes.py` copies Sarasa UI SC's proportional ones in, as stock Android
+  draws them (from Roboto). Sarasa UI itself is not used: its digits are tabular.
 - **Vellum** (素笺): [Geist Serif](https://github.com/vercel/geist-font) for Latin letters and digits,
   [Noto Serif SC](https://github.com/google/fonts/tree/main/ofl/notoserifsc) (variable, wght 200–900)
   for Chinese. Geist Serif ships only a Regular; `embolden.py` (FontForge) derives Medium, SemiBold
