@@ -81,6 +81,7 @@ All of these need Nothing Launcher in the scope.
 | Blur for app transitions and recents | Opening and closing apps and entering recents blur the wallpaper and icons (AOSP depth blur) |
 | Frosted app drawer | A translucent app drawer over a blurred wallpaper, with translucent cards and search results |
 | App drawer back gesture | No predictive-back shrink, a lighter pull-back when swiping home, and a quick easeOutExpo close |
+| One-handed reach | Swipe up from the right edge of the home screen to pull the icons toward the bottom-right corner; slide onto one and lift to open it |
 
 ### Quick Settings and notifications
 

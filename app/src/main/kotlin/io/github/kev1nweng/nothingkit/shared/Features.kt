@@ -201,6 +201,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val THUMB_REACH = Feature(
+        key = "thumb_reach",
+        category = Category.NAVIGATION,
+        title = R.string.feature_thumb_reach_title,
+        summary = R.string.feature_thumb_reach_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val APP_TRANSITION_BLUR = Feature(
         key = "app_transition_blur",
         category = Category.NAVIGATION,
@@ -376,6 +384,7 @@ object Features {
         NOTIFICATION_POPUP_EXPO,
         DRAWER_BLUR,
         DRAWER_BACK,
+        THUMB_REACH,
         APP_TRANSITION_BLUR,
         VOLUME_DIALOG_BLUR,
         VOLUME_DIALOG_EXPO,
