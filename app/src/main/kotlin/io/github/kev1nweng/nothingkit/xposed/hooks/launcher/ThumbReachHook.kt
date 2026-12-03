@@ -25,8 +25,8 @@ import kotlin.math.pow
  * the hotseat gather toward the bottom-right corner, within the thumb's reach; slide onto one and
  * lift to open it (a folder opens), lift anywhere else to put them back.
  *
- * Taken in `Launcher.dispatchTouchEvent`, ahead of every touch controller: a down in the right edge
- * strip is held back until the finger shows where it goes. Upward → the gesture is ours (the rest of
+ * Taken in `Launcher.dispatchTouchEvent`, ahead of every touch controller: a down right of the last
+ * icon column's center (at least the right edge strip) is held back until the finger shows where it goes. Upward → the gesture is ours (the rest of
  * the stream never reaches the launcher, so swipe-up-for-drawer doesn't start); sideways, down, a
  * lift or a pause → the held down is replayed and the stream goes on as usual. A down in that strip
  * also starts the system's back gesture, which only triggers on a horizontal drag.
@@ -46,6 +46,7 @@ object ThumbReachHook : Hook {
     private const val HOLD_MS = 280L
     private const val ICON_SCALE = 0.82f
     private const val GAP_DP = 4f
+    private const val EDGE_MARGIN_DP = 16f
     private const val PICK_SCALE = 1.15f
     private const val GATHER_MS = 380L
     private const val RESTORE_MS = 320L
@@ -167,9 +168,11 @@ object ThumbReachHook : Hook {
                 mode = Mode.IDLE
                 val width = activity.window.decorView.width
                 val height = activity.window.decorView.height
-                if (ev.rawX < width - EDGE_DP * density || ev.rawY > height - BOTTOM_EXCLUDE_DP * density ||
-                    ev.rawY < height * 0.2f || !canStart(activity)
-                ) return null
+                if (ev.rawY > height - BOTTOM_EXCLUDE_DP * density || ev.rawY < height * 0.2f) return null
+                // The strip reaches in to the last icon column's center.
+                val edge = width - EDGE_DP * density
+                if (ev.rawX < edge && ev.rawX < (lastColumnX(activity) ?: edge)) return null
+                if (!canStart(activity)) return null
                 mode = Mode.PENDING
                 held = MotionEvent.obtain(ev)
                 pendingReplay = replayRunnable(activity, proceed).also { handler.postDelayed(it, HOLD_MS) }
@@ -190,7 +193,7 @@ object ThumbReachHook : Hook {
                 when {
                     ev.actionMasked == MotionEvent.ACTION_MOVE && -dy > TRIGGER_DP * density && -dy > abs(dx) * 1.2f -> {
                         cancelPending()
-                        if (!canStart(activity) || !gather(activity)) {
+                        if (!canStart(activity) || !gather(activity, ev.rawY)) {
                             replay(proceed)
                             return proceed(ev)
                         }
@@ -251,13 +254,30 @@ object ThumbReachHook : Hook {
         return gatherAnim?.isRunning != true
     }
 
+    /** The rightmost icon center on screen, as laid out (no gather transform). */
+    private fun lastColumnX(activity: Activity): Float? {
+        if (items.isNotEmpty()) return null
+        val loc = IntArray(2)
+        var x: Float? = null
+        for (container in runCatching { containers(activity) }.getOrNull().orEmpty()) {
+            for (i in 0 until container.childCount) {
+                val v = container.getChildAt(i)
+                if (v.visibility != View.VISIBLE || !(bubbleText.isInstance(v) || folderIcon?.isInstance(v) == true)) continue
+                v.getLocationOnScreen(loc)
+                val cx = loc[0] - v.translationX + v.width / 2f
+                if (x == null || cx > x) x = cx
+            }
+        }
+        return x
+    }
+
     private fun containers(activity: Activity): List<ViewGroup> {
         val workspace = getWorkspace.invoke(activity) as ViewGroup
         val page = getPageAt.invoke(workspace, getCurrentPage.invoke(workspace) as Int)
         return listOfNotNull(page, getHotseat.invoke(activity)).mapNotNull { getShortcuts.invoke(it) as? ViewGroup }
     }
 
-    private fun gather(activity: Activity): Boolean {
+    private fun gather(activity: Activity, fingerY: Float): Boolean {
         val list = mutableListOf<Item>()
         val loc = IntArray(2)
         val bounds = Rect()
@@ -312,6 +332,18 @@ object ThumbReachHook : Hook {
             item.cx = ax + (item.ox - ax) * fx
             item.cy = ay + (item.oy - ay) * fy
         }
+        // Centered vertically on the finger where the gesture started, kept between the status bar
+        // and the hotseat.
+        val half = size / 2
+        val top = all.minOf { it.cy } - half
+        val bottom = all.maxOf { it.cy } + half
+        val decor = activity.window.decorView
+        val minTop = (decor.rootWindowInsets?.systemWindowInsetTop ?: 0) + EDGE_MARGIN_DP * density
+        var shift = fingerY - (top + bottom) / 2
+        // Never below where the lowest row (the hotseat) already is: the search bar sits under it.
+        shift = shift.coerceAtMost(0f)
+        shift = shift.coerceAtLeast(minTop - top)
+        for (item in all) item.cy += shift
         for (item in all) {
             item.dx = item.cx - item.ox
             item.dy = item.cy - item.oy
