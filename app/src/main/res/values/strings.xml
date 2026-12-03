@@ -109,6 +109,7 @@
     <string name="query_drawer_cards">Drawer card background</string>
     <string name="query_search_cards">Search card colors</string>
     <string name="query_qs_large_tiles">QS large tiles</string>
+    <string name="query_clock_font">Status bar clock font</string>
     <string name="query_search_mask">Search bar mask</string>
     <string name="query_zoom">Home zoom springs</string>
     <string name="query_card_slide">Recents card slide</string>

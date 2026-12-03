@@ -108,6 +108,7 @@
     <string name="query_drawer_cards">抽屉卡片背景</string>
     <string name="query_search_cards">搜索卡片颜色</string>
     <string name="query_qs_large_tiles">QS 大磁贴</string>
+    <string name="query_clock_font">状态栏时钟字体</string>
     <string name="query_search_mask">搜索栏遮罩</string>
     <string name="query_zoom">桌面缩放弹簧</string>
     <string name="query_card_slide">最近任务卡片滑入</string>

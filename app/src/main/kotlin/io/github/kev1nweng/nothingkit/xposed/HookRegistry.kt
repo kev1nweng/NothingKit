@@ -10,6 +10,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.UnlockDepthBlurLauncherHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.SarasaFontSettingsHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.CustomFontClockHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.HapticThrottleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.UnlockKeepWallpaperHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
@@ -85,6 +86,7 @@ object HookRegistry {
         AospUiSoundsHook,
         HapticThrottleHook,
         SarasaFontSettingsHook,
+        CustomFontClockHook,
         DebugProbeHook,
         AllowSecureCaptureHook,
     )

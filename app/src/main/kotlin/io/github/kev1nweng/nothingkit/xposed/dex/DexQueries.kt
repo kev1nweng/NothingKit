@@ -248,7 +248,30 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES)
+    /**
+     * CustomFontClockHook: `header`, the shade header's `ScalableClock` update lambdas (static, last
+     * parameter a `Clock`, setting `salt` after the typeface), and `callers`, the callers of those and
+     * of `Clock.setTypeface`, which a compiled SystemUI inlines.
+     */
+    val CLOCK_FONT = DexQuery("systemui.clock_font", Packages.SYSTEM_UI, R.string.query_clock_font, listOf("header", "callers")) {
+        val clock = "com.android.systemui.statusbar.policy.Clock"
+        val setTypeface = bridge.findMethod {
+            matcher { declaredClass(clock); name("setTypeface"); paramTypes("android.graphics.Typeface") }
+        }.singleOrFail("Clock.setTypeface")
+        val header = bridge.findMethod {
+            matcher { declaredClass("com.android.systemui.shade.ui.composable.ShadeHeaderKt"); modifiers(Modifier.STATIC) }
+        }.filter { m ->
+            // The call is made on the Clock type, so match it by name rather than by descriptor.
+            m.paramTypeNames.lastOrNull() == clock && m.invokes.any { it.name == "setFontFeatureSettings" }
+        }
+        check(header.isNotEmpty()) { "ShadeHeader clock update not found" }
+        mapOf(
+            "header" to header.map { it.descriptor }.sorted().joinToString(DexEnv.LIST_SEPARATOR),
+            "callers" to callersOf(header.map { it.descriptor } + setTypeface.descriptor),
+        )
+    }
+
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

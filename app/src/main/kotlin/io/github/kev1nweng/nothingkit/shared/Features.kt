@@ -327,7 +327,7 @@ object Features {
         category = Category.FONT,
         title = R.string.feature_sarasa_font_title,
         summary = R.string.feature_sarasa_font_summary,
-        targets = setOf(Packages.SETTINGS),
+        targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
     )
 
     val DEBUG_PROBE = Feature(
