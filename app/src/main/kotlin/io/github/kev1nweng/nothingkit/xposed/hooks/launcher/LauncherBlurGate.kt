@@ -237,14 +237,8 @@ internal object LauncherBlurGate {
         private var anchorParent: String? = null
 
         init {
-            // The launch's floating icon is drawn in the launcher window, under the opening app:
-            // blurred with it, its colors spread around the app window. Not drawn meanwhile.
-            val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
-            val draw = floating.getDeclaredMethod("dispatchDraw", android.graphics.Canvas::class.java)
-            val opening = floating.getDeclaredField("mIsOpening").apply { isAccessible = true }
-            ctx.module.hook(draw).intercept { chain ->
-                if (active && opening.getBoolean(chain.thisObject)) null else chain.proceed()
-            }
+            runCatching { crossfadeLaunchIcon(ctx) }
+                .onFailure { ctx.logError("Launch icon crossfade unavailable", it) }
 
             // Overview's live-tile code clears the override whenever it has no live tile; ours stays.
             ctx.module.hook(setOverride).intercept { chain ->
@@ -253,6 +247,54 @@ internal object LauncherBlurGate {
                 ) null else chain.proceed()
             }
         }
+
+        /**
+         * The launch's floating icon (`FloatingIconView`, the original icon hides as it shows) is
+         * drawn in the launcher window, under the opening app, so it blurs with the home screen:
+         * kept at full alpha under the window for the whole launch (Nothing's `iconAlphaStart`,
+         * 0 only with a splash screen, which then left the icon's spot empty), its colors spread
+         * around the app window, and under the window's fade-in it showed as a blurred ghost.
+         * While the blur is on the one layer it crossfades with the window instead: alpha
+         * 1 − the window's alpha (`SpringAnimRunner.getWindowAlpha`, open mode: 0 → 1 over the
+         * first 15% of the spring, asked by `onUpdate` just before `updateParallelSurface` moves
+         * the icon), so it is gone once the window covers it, before the blur has grown.
+         * (Nothing's async surface icon, `a9.c`, is off in this build: `q9.a.f30356b` is false.)
+         */
+        private fun crossfadeLaunchIcon(ctx: HookContext) {
+            val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
+            val opening = floating.getDeclaredField("mIsOpening").apply { isAccessible = true }
+            val runner = ctx.findClass("com.android.launcher3.remoteanimations.SpringAnimRunner")
+            val mode = runner.getDeclaredField("mode").apply { isAccessible = true }
+            val f = Float::class.javaPrimitiveType
+
+            // A new launch's icon starts opaque, whatever the last window's alpha was.
+            floating.declaredMethods.filter { it.name == "getFloatingIconView" && it.parameterCount == 7 }.forEach {
+                ctx.module.hook(it).intercept { chain ->
+                    if (chain.getArg(6) == true) windowAlpha = 0f
+                    chain.proceed()
+                }
+            }
+            ctx.module.hook(runner.getMethod("getWindowAlpha", f)).intercept { chain ->
+                val result = chain.proceed()
+                if (mode.getInt(chain.thisObject) == OPEN_MODE) windowAlpha = result as Float
+                result
+            }
+            val update = floating.getMethod(
+                "update", f, android.graphics.RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            )
+            ctx.module.hook(update).intercept { chain ->
+                if (!active || !opening.getBoolean(chain.thisObject)) return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[0] = 1f - windowAlpha
+                chain.proceed(args)
+            }
+        }
+
+        /** The opening window's alpha in the current launch; main thread. */
+        private var windowAlpha = 0f
+
+        /** `SpringAnimRunner.mode` of an app opening (its window fades in). */
+        private val OPEN_MODE = 0
 
         /** A replaced anchor, removed once the override has moved off it. */
         private var stale: android.view.SurfaceControl? = null
