@@ -114,14 +114,6 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
-    val UNLOCK_DEPTH_BLUR = Feature(
-        key = "unlock_depth_blur",
-        category = Category.LOCKSCREEN,
-        title = R.string.feature_unlock_depth_blur_title,
-        summary = R.string.feature_unlock_depth_blur_summary,
-        targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
-    )
-
     val UNLOCK_KEEP_WALLPAPER = Feature(
         key = "unlock_keep_wallpaper",
         category = Category.LOCKSCREEN,
@@ -372,7 +364,6 @@ object Features {
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
         LUCENT_LIVE_BLUR,
         UNLOCK_ZOOM_ANIMATION,
-        UNLOCK_DEPTH_BLUR,
         UNLOCK_KEEP_WALLPAPER,
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,

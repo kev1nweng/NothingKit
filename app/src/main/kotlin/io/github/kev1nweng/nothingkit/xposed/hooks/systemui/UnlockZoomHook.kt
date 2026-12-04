@@ -7,7 +7,6 @@ import android.view.SurfaceControl
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
-import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.UnlockDepthBlurLauncherHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import kotlin.math.min
@@ -26,12 +25,6 @@ import kotlin.math.pow
  * skip it). The stock alpha fade is kept. If a drag had already shown the surface (swipe to
  * unlock without a secure lock), it starts from where the drag left it instead. While it runs the
  * surface is reported as still animating, so the keyguard does not hand it back early.
- *
- * With [depthBlur] (its own feature, [UnlockDepthBlurHook]) the surface is also blurred by its
- * zoom depth: an effect layer child of the leash, above its content and cropped to it, with a
- * background blur from [MAX_BLUR_PX] down to 0 as the scale reaches 1, removed when the zoom ends.
- * A background blur also blurs the wallpaper behind a home screen, so for a home target the
- * launcher blurs its own views instead ([UnlockDepthBlurLauncherHook]), told the zoom's start time.
  */
 object UnlockZoomHook : Hook {
     override val feature = Features.UNLOCK_ZOOM_ANIMATION
@@ -39,16 +32,7 @@ object UnlockZoomHook : Hook {
     private const val APPLIER = "com.android.systemui.keyguard.ui.binder.KeyguardSurfaceBehindParamsApplier"
     private const val DURATION_MS = 500f
     private const val MAX_FRAME_MS = 20f
-    private const val ACTIVITY_TYPE_HOME = 2
     private const val START_SCALE = 0.8f
-    const val MAX_BLUR_PX = 120f
-    const val DEPTH_DURATION_MS = DURATION_MS
-
-    /** Set by [UnlockDepthBlurHook]. */
-    @Volatile var depthBlur = false
-
-    /** Depth blur radius for eased zoom progress [e]. */
-    fun depthBlurRadius(e: Float): Float = MAX_BLUR_PX * (1f - e.coerceIn(0f, 1f))
 
     fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
@@ -56,7 +40,6 @@ object UnlockZoomHook : Hook {
         var elapsed = 0f
         var lastFrameMs = 0L
         var progress = 0f
-        var home: Boolean? = null
     }
 
     // All on the applier's animation thread, except the releases.
@@ -66,15 +49,6 @@ object UnlockZoomHook : Hook {
     private var lastTranslationY = 0f
     private val matrix = Matrix()
     private val tmp = FloatArray(9)
-
-    /** The depth blur layer and the leash it belongs to; guarded by [blurLock]. */
-    private var blurLayer: SurfaceControl? = null
-    private val blurLock = Any()
-    private var blurFailed = false
-
-    // Hidden SurfaceControl.Transaction API.
-    private val txRemove by lazy { SurfaceControl.Transaction::class.java.getMethod("remove", SurfaceControl::class.java) }
-    private val txShow by lazy { SurfaceControl.Transaction::class.java.getMethod("show", SurfaceControl::class.java) }
 
     /** Uptime (ms) of the last "wake directly to gone"; 0 when consumed. */
     @Volatile private var wakeToGoneAt = 0L
@@ -90,8 +64,6 @@ object UnlockZoomHook : Hook {
     private const val TRANSIT_WAKE = 11
     private const val TRANSIT_OPEN = 1
     private const val TRANSIT_TO_FRONT = 3
-    private const val ACTIVITY_TYPE_HOME_TASK = 2
-    private var tellLauncherRef: ((Long) -> Unit)? = null
 
     private fun installWakeZoom(
         ctx: HookContext,
@@ -99,7 +71,6 @@ object UnlockZoomHook : Hook {
         defaultHandler: Class<*>,
         setMatrix: Method,
         setCornerRadius: Method,
-        applyBlur: (SurfaceControl.Transaction, SurfaceControl, android.graphics.RectF, Float, Float) -> Unit,
         screenCorner: () -> Float,
     ) {
         val setLockscreenShowing = visibility.declaredMethods.first {
@@ -126,7 +97,6 @@ object UnlockZoomHook : Hook {
         val getTaskInfo = changeClass.getMethod("getTaskInfo")
         val getEndAbsBounds = changeClass.getMethod("getEndAbsBounds")
         val getEndRelOffset = changeClass.getMethod("getEndRelOffset")
-        val getActivityType = android.app.TaskInfo::class.java.getMethod("getActivityType")
         ctx.module.hook(start).intercept { chain ->
             val info = chain.getArg(1)!!
             val at = wakeToGoneAt
@@ -145,7 +115,6 @@ object UnlockZoomHook : Hook {
             val b = getEndAbsBounds.invoke(change) as android.graphics.Rect
             val bounds = android.graphics.RectF(0f, 0f, b.width().toFloat(), b.height().toFloat())
             val offset = getEndRelOffset.invoke(change) as android.graphics.Point
-            val home = getActivityType.invoke(getTaskInfo.invoke(change)) == ACTIVITY_TYPE_HOME_TASK
             val corner = screenCorner()
             val m = Matrix()
             val values = FloatArray(9)
@@ -159,7 +128,6 @@ object UnlockZoomHook : Hook {
                 if (e < 1f) {
                     t.setCrop(leash, crop)
                     setCornerRadius.invoke(t, leash, corner)
-                    if (!home) applyBlur(t, leash, bounds, corner, e)
                 } else {
                     setCornerRadius.invoke(t, leash, 0f)
                 }
@@ -231,7 +199,6 @@ object UnlockZoomHook : Hook {
                             return
                         }
                         started = true
-                        if (home) tellLauncherRef?.invoke(android.os.SystemClock.uptimeMillis())
                     }
                     if (last != 0L) {
                         val scale = ValueAnimator.getDurationScale().takeIf { it > 0f } ?: 1f
@@ -251,7 +218,6 @@ object UnlockZoomHook : Hook {
                     if (done || android.os.SystemClock.uptimeMillis() - begin > WAKE_GIVE_UP_MS) {
                         if (!done) runCatching { SurfaceControl.Transaction().also { frame(it, 1f) }.apply() }
                         ctx.log("Unlock zoom: wake zoom took ${android.os.SystemClock.uptimeMillis() - begin}ms, $frames frames")
-                        removeBlur()
                         zoomDone = true
                         maybeFinish()
                     } else {
@@ -259,16 +225,8 @@ object UnlockZoomHook : Hook {
                     }
                 }
             })
-            ctx.log("Unlock zoom: wake to gone (${if (home) "home" else "app"})")
+            ctx.log("Unlock zoom: wake to gone")
             true
-        }
-    }
-
-    private fun removeBlur() = synchronized(blurLock) {
-        val layer = blurLayer ?: return@synchronized
-        blurLayer = null
-        runCatching {
-            if (layer.isValid) SurfaceControl.Transaction().also { txRemove.invoke(it, layer) }.apply()
         }
     }
 
@@ -309,13 +267,7 @@ object UnlockZoomHook : Hook {
         val tx = SurfaceControl.Transaction::class.java
         val setMatrix = tx.getMethod("setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java)
         val setCornerRadius = tx.getMethod("setCornerRadius", SurfaceControl::class.java, Float::class.javaPrimitiveType)
-        val setBlur = tx.getMethod("setBackgroundBlurRadius", SurfaceControl::class.java, Int::class.javaPrimitiveType)
-        val builder = SurfaceControl.Builder::class.java
-        val setEffectLayer = builder.getMethod("setEffectLayer")
-        val setCallsite = runCatching { builder.getMethod("setCallsite", String::class.java) }.getOrNull()
 
-        val windowConfigField = surfaceClass.getField("windowConfiguration")
-        val getActivityType = windowConfigField.type.getMethod("getActivityType")
         val currentApp = Class.forName("android.app.ActivityThread").getMethod("currentApplication")
 
         // The screen's corner radius: the surface's own (stock) radius only applies inside a crop,
@@ -327,60 +279,6 @@ object UnlockZoomHook : Hook {
                     .getDisplay(android.view.Display.DEFAULT_DISPLAY)
                 display.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
             }.getOrDefault(0f)
-        }
-
-        fun tellLauncher(start: Long) {
-            if (depthBlur) runCatching {
-                val app = currentApp.invoke(null) as android.content.Context
-                app.sendBroadcast(
-                    android.content.Intent(UnlockDepthBlurLauncherHook.ACTION)
-                        .setPackage(io.github.kev1nweng.nothingkit.shared.Packages.NOTHING_LAUNCHER)
-                        .putExtra(UnlockDepthBlurLauncherHook.EXTRA_START, start),
-                )
-            }.onFailure { ctx.logError("Unlock depth blur: launcher not told", it) }
-        }
-
-        /** Home targets: the launcher blurs itself, from the zoom's start (uptime). */
-        fun isHome(a: Anim, surface: Any): Boolean = a.home ?: run {
-            val home = runCatching {
-                getActivityType.invoke(windowConfigField.get(surface)) == ACTIVITY_TYPE_HOME
-            }.getOrDefault(false)
-            a.home = home
-            if (home) tellLauncher(android.os.SystemClock.uptimeMillis() - a.elapsed.toLong())
-            home
-        }
-
-        fun createBlur(leash: SurfaceControl): SurfaceControl? = runCatching {
-            val b = SurfaceControl.Builder().setName("NothingKit unlock depth blur").setParent(leash)
-            setEffectLayer.invoke(b)
-            setCallsite?.invoke(b, "NothingKit.UnlockZoomHook")
-            b.build()
-        }.onFailure {
-            blurFailed = true
-            ctx.logError("Unlock depth blur layer failed", it)
-        }.getOrNull()
-
-        /** Adds the depth blur for zoom progress [e] (eased) to [t]. */
-        fun applyBlur(t: SurfaceControl.Transaction, leash: SurfaceControl, bounds: android.graphics.RectF, corner: Float, e: Float) {
-            if (!depthBlur || blurFailed) return
-            val radius = depthBlurRadius(e).toInt()
-            synchronized(blurLock) blur@{
-                var layer = blurLayer
-                if (radius <= 0) {
-                    if (layer != null && layer.isValid) txRemove.invoke(t, layer)
-                    blurLayer = null
-                    return@blur
-                }
-                if (layer == null || !layer.isValid) {
-                    layer = createBlur(leash) ?: return@blur
-                    blurLayer = layer
-                }
-                t.setLayer(layer, Int.MAX_VALUE)
-                t.setCrop(layer, android.graphics.Rect(0, 0, bounds.width().toInt(), bounds.height().toInt()))
-                setCornerRadius.invoke(t, layer, corner)
-                setBlur.invoke(t, layer, radius)
-                txShow.invoke(t, layer)
-            }
         }
 
         // The lambda and the small private helpers are called from synthetic lambdas and
@@ -422,7 +320,6 @@ object UnlockZoomHook : Hook {
                         .onFailure { ctx.logError("Unlock zoom frame failed", it) }
                     if (a.progress >= 1f && !springRunning(self)) {
                         anim = null
-                        removeBlur()
                         updateIsAnimating.invoke(self)
                     } else {
                         choreographer.postFrameCallback(this)
@@ -439,7 +336,6 @@ object UnlockZoomHook : Hook {
             if (anim != null && target != 0f) {
                 // Retargeted away from fully shown (an unlock that was called off): hand back.
                 anim = null
-                removeBlur()
                 updateIsAnimating.invoke(self)
             } else if (anim == null && !wasRunning && springRunning(self) && target == 0f) {
                 val a = if (lastAlpha > 0.01f) Anim(lastScale, lastTranslationY) else Anim(START_SCALE, 0f)
@@ -454,15 +350,12 @@ object UnlockZoomHook : Hook {
         // animation: SystemUI calls `setLockscreenShowing(false, "can wake directly to gone…")`
         // and WM's following WAKE transition, with the app / home task coming to front, is played
         // by Shell's DefaultTransitionHandler without animation, under the wake light-reveal scrim.
-        // That transition is taken over and zoomed (and blurred) the same way.
+        // That transition is taken over and zoomed the same way.
         val visibility = ctx.findClassOrNull("com.android.systemui.keyguard.WindowManagerLockscreenVisibilityManager")
         val defaultHandler = ctx.findClassOrNull("com.android.wm.shell.transition.DefaultTransitionHandler")
         if (visibility != null && defaultHandler != null) runCatching {
-            installWakeZoom(ctx, visibility, defaultHandler, setMatrix, setCornerRadius, ::applyBlur) { screenCorner }
-                .let {
-                    tellLauncherRef = ::tellLauncher
-                    currentAppRef = { currentApp.invoke(null) }
-                }
+            installWakeZoom(ctx, visibility, defaultHandler, setMatrix, setCornerRadius) { screenCorner }
+            currentAppRef = { currentApp.invoke(null) }
         }.onFailure { ctx.logError("Unlock zoom: wake-to-gone path not hooked", it) }
 
         ctx.module.hook(updateIsAnimating).intercept { chain ->
@@ -474,7 +367,6 @@ object UnlockZoomHook : Hook {
         ctx.module.hook(applier.getDeclaredMethod("notifySurfaceReleased")).intercept { chain ->
             anim = null
             lastAlpha = 0f
-            removeBlur()
             chain.proceed()
         }
 
@@ -513,7 +405,6 @@ object UnlockZoomHook : Hook {
                 val corner = maxOf(cornerRadius.getFloat(self), screenCorner)
                 t.setCrop(leash, android.graphics.Rect(0, 0, bounds.width().toInt(), bounds.height().toInt()))
                 setCornerRadius.invoke(t, leash, corner)
-                if (!isHome(a, surface!!)) applyBlur(t, leash, bounds, corner, e)
                 t.apply()
             } catch (e: Exception) {
                 surfaceReleased.setBoolean(self, true)

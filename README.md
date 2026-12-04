@@ -52,7 +52,6 @@ the affected process restarts; the settings page has a "Restart scope" action in
 | AOD widget crossfade | Widgets crossfade between their normal and AOD styles instead of switching instantly | |
 | Lucent: live blur | In the Lucent theme, lock screen and home screen widgets, folders and the search box blur what is behind them live, instead of Nothing's pre-blurred (and sometimes misaligned) wallpaper image | Nothing Launcher |
 | Unlock zoom animation | The app or home screen zooms from 80% to full screen on unlock, replacing the slide-up | |
-| Unlock depth blur | During the unlock zoom the app or home screen starts blurred and sharpens | Unlock zoom, Nothing Launcher |
 | No black flash on unlock | Keeps the wallpaper behind the lock screen while the home screen is being relaunched (after a theme or system component update) | System framework, reboot |
 | Lock screen media player spacing | Spaces the media player from widgets and notifications on the widget grid's row spacing | |
 | Even lock screen shortcut margins | Flashlight and camera buttons sit as far from the bottom as from the sides, and disappear with the rest of the lock screen on unlock | |
