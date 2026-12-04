@@ -58,6 +58,12 @@ Notes:
   one-layer blur, slow frames spent ≈3 ms in `REThreaded::drawLayers` on the CPU and some hit
   10–13 ms GPU stalls (`CG_Re_gpu`), 13 SF GPU deadline misses in 12 launch/close cycles; on
   Vulkan none (p99 GPU 6.5 → 3.9 ms). The patched SkSL compiles for either backend.
+- A patched boot also sets `ro.surface_flinger.uclamp.min=512` (AOSP's vendor knob: SF's `main()`
+  applies it to every thread, RenderEngine included). WALT kept SF's big cores at 480–633 MHz for
+  its per-frame bursts (low average load); there `composite` averaged 5.1 ms, half of them > 5 ms,
+  and some frames missed 120 Hz's 8.3 ms. With 512, ≈95% of composites ran at ≥ 1.5 GHz:
+  average ≈ 2.8 ms (was ≈ 4.3), composites > 5 ms per 6 launch/close cycles ≈ 270 → ≈ 17. Check
+  with `grep uclamp.min /proc/$(pidof surfaceflinger)/sched`.
 - `/data` is nosuid, which blocks init's SELinux transition into the surfaceflinger domain
   (`execute_no_trans` denied, SF never starts): the bind mount is remounted `suid`, with toybox
   `/system/bin/mount` (busybox's remount fails at post-fs-data).
