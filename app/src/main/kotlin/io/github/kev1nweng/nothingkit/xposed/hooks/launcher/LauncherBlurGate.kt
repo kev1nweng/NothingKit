@@ -25,8 +25,6 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
  *   cards fly out) clears over the whole fall instead. The workspace and hotseat icons are blurred too.
  */
 internal object LauncherBlurGate {
-    /** Max wallpaper / workspace blur radius in px (Nothing's is 90). */
-    private const val MAX_BLUR_PX = 40
     /** Depth with full blur outside the drawer (BACKGROUND_APP and OVERVIEW are 0.7). */
     private const val FULL_BLUR_DEPTH = 0.7f
 
@@ -113,21 +111,6 @@ internal object LauncherBlurGate {
             val manager = getStateManager.invoke(container.get(controller))
             manager != null && (getState.invoke(manager) === allApps || getTarget.invoke(manager) === allApps ||
                 getStable.invoke(manager) === allApps)
-        }
-
-        // Nothing's max_depth_blur_radius_enhanced is 30dp (90px here): its first full-radius frames
-        // going home missed SurfaceFlinger's GPU deadline. Cap it at MAX_BLUR_PX.
-        val maxRadius = generateSequence<Class<*>>(depthController) { it.superclass }
-            .firstNotNullOfOrNull { c -> c.declaredFields.firstOrNull { it.name == "mMaxBlurRadius" } }
-            ?.apply { isAccessible = true }
-        if (maxRadius == null) ctx.logError("mMaxBlurRadius not found; launcher blur keeps its radius")
-        else for (constructor in depthController.declaredConstructors) ctx.module.hook(constructor).intercept { chain ->
-            chain.proceed().also {
-                runCatching {
-                    val radius = maxRadius.getInt(chain.thisObject)
-                    if (radius > MAX_BLUR_PX) maxRadius.setInt(chain.thisObject, MAX_BLUR_PX)
-                }.onFailure { ctx.logError("Launcher blur radius not capped", it) }
-            }
         }
 
         ctx.module.hook(depthController.getDeclaredMethod("shouldBlur")).intercept { chain ->
