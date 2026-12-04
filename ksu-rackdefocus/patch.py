@@ -113,7 +113,7 @@ def fmov_imm(insn):
     return None
 
 
-IMM_1_0, IMM_2_5, IMM_3_0 = 0x70, 0x04, 0x08
+IMM_1_0, IMM_2_5, IMM_3_0, IMM_3_5, IMM_6_0 = 0x70, 0x04, 0x08, 0x0C, 0x18
 
 
 def main():
@@ -227,9 +227,30 @@ def main():
     for at in tiles:
         elf[at:at + 8] = struct.pack("<II", 0x52800001, 0x52800002)
 
+    # 5. SkiaRenderEngine::onActiveDisplaySizeChanged sets Skia's GPU resource cache limit to
+    #    bytesPerPixel × 3.5 × width × height (`fmov sN, #3.5`, then two fmuls): 3.5 full-screen
+    #    surfaces. A frame with two blurs (the launcher's own blur regions under its one-layer
+    #    blur) needs four full-screen snapshots, so the scratch cache thrashed and each frame
+    #    allocated two new images, ≈4 ms each on Vulkan. 3.5 → 6.0.
+    cva, csize = symbol(bytes(elf), b"_ZN7android12renderengine4skia16SkiaRenderEngine26onActiveDisplaySizeChangedE")
+    cbase = vaddr_to_offset(elf, cva)
+    cinsns = [struct.unpack_from("<I", elf, cbase + 4 * i)[0] for i in range(csize // 4)]
+    limits = []
+    for i, insn in enumerate(cinsns):
+        f = fmov_imm(insn)
+        if not f or f[0] != IMM_3_5:
+            continue
+        fmuls = sum(1 for w in cinsns[i + 1:i + 6] if w & 0xFFE0FC00 == 0x1E200800)  # fmul Sd, Sn, Sm
+        if fmuls == 2:
+            limits.append(i)
+    if len(limits) != 1:
+        fail(f"cache limit multiplier: {len(limits)} candidates")
+    struct.pack_into("<I", elf, cbase + 4 * limits[0], (cinsns[limits[0]] & ~(0xFF << 13)) | (IMM_6_0 << 13))
+
     Path(sys.argv[2]).write_bytes(elf)
     print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}, "
-          f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}")
+          f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}, "
+          f"cache limit at {cva + 4 * limits[0]:#x}")
 
 
 main()
