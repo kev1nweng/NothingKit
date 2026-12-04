@@ -1,6 +1,8 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import android.content.res.Resources
+import android.graphics.Rect
+import android.graphics.Region
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -10,7 +12,8 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
-import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.PI
@@ -40,10 +43,17 @@ import kotlin.math.sqrt
  * finger's velocity through the drag curve's slope (capped like the demos at 30 × the distance
  * left), so a flick throws it and it overshoots a little. Grabbing it again interrupts the spring
  * where the handle is. Translation goes through `setTranslationYForSwipe`, which adds the stash
- * offset. The handle's window (the taskbar, `TaskbarActivityContext.mWindowLayoutParams`) is only
- * 24dp tall with the handle near its middle, so it grows by [WINDOW_EXTRA_DP] while a gesture runs
- * (`setTaskbarWindowSize`) and shrinks back once the handle has settled. Every inset it provides
- * has an explicit size (`TaskbarInsetsController.setProviderInsets`), so apps' insets don't change.
+ * offset.
+ *
+ * The handle's window (the taskbar) is only 24dp tall with the handle near its middle, so it is
+ * [WINDOW_EXTRA_DP] taller for good (`getDefaultTaskbarWindowSize`, which every non-fullscreen
+ * size request in a gesture-nav phone goes through). Growing it per gesture cost a synchronous
+ * `relayoutWindow` on the launcher's main thread at every gesture start, 2–13ms while WM was
+ * starting the recents transition, which dropped the gesture's first frames. Every inset the window
+ * provides has an explicit size (`TaskbarInsetsController.setProviderInsets`), so apps' insets
+ * don't change; touches stay out of the extra space ([clipTouchable]): stashed, the window's
+ * touchable region is empty, but with the IME up it takes its whole frame (for the IME's back /
+ * switch buttons), which would cover the keyboard's bottom row.
  */
 object NavHandleFollowHook : Hook {
     override val feature = Features.NAV_HANDLE_FOLLOW
@@ -106,41 +116,39 @@ object NavHandleFollowHook : Hook {
     private var velocity: VelocityTracker? = null
     private var settling: Choreographer.FrameCallback? = null
 
-    /** Taskbar contexts whose window we grew, with the height to restore. */
-    private val grown = WeakHashMap<Any, Int>()
+    private const val TOUCHABLE_INSETS_REGION = 3
 
     override fun install(ctx: HookContext) {
         val controller = ctx.findClass("com.android.launcher3.taskbar.StashedHandleViewController")
         val setLift = controller.getDeclaredMethod("setTranslationYForSwipe", Float::class.javaPrimitiveType)
         val viewField = controller.getDeclaredField("mStashedHandleView").apply { isAccessible = true }
-        val activityRef = controller.getDeclaredField("mActivityRef").apply { isAccessible = true }
         val taskbar = ctx.findClass("com.android.launcher3.taskbar.TaskbarActivityContext")
-        val setWindowSize = taskbar.getMethod("setTaskbarWindowSize", Int::class.javaPrimitiveType)
+        val isPhoneMode = taskbar.getMethod("isPhoneMode")
+        val isThreeButtonNav = taskbar.getMethod("isThreeButtonNav")
+        val isFullscreen = taskbar.getMethod("isTaskbarWindowFullscreen")
         val windowParams = taskbar.getDeclaredField("mWindowLayoutParams").apply { isAccessible = true }
-        fun windowHeight(context: Any) = (windowParams.get(context) as WindowManager.LayoutParams).height
         val extra = (WINDOW_EXTRA_DP * density).toInt()
+        fun grows(context: Any) = isPhoneMode.invoke(context) == true && isThreeButtonNav.invoke(context) != true
 
-        fun growWindows() {
-            handles.forEach { handle ->
-                runCatching {
-                    val context = (activityRef.get(handle) as WeakReference<*>).get() ?: return@runCatching
-                    if (context in grown) return@runCatching
-                    val height = windowHeight(context)
-                    if (height <= 0) return@runCatching // fullscreen / match_parent
-                    grown[context] = height
-                    setWindowSize.invoke(context, height + extra)
-                }.onFailure { ctx.logError("Nav handle follow: window grow failed", it) }
-            }
+        ctx.module.hook(taskbar.getMethod("getDefaultTaskbarWindowSize")).intercept { chain ->
+            val size = chain.proceed() as Int
+            if (size > 0 && runCatching { grows(chain.thisObject) }.getOrDefault(false)) size + extra else size
         }
 
-        fun shrinkWindows() {
-            grown.forEach { (context, height) ->
-                runCatching {
-                    // Only undo our own size; someone else may have resized it since.
-                    if (windowHeight(context) == height + extra) setWindowSize.invoke(context, height)
-                }
-            }
-            grown.clear()
+        val insets = ctx.findClass("com.android.launcher3.taskbar.TaskbarInsetsController")
+        val insetsContext = insets.getDeclaredField("context").apply { isAccessible = true }
+        val insetsInfo = ctx.findClass("android.view.ViewTreeObserver\$InternalInsetsInfo")
+        val touchableMode = insetsInfo.getDeclaredField("mTouchableInsets").apply { isAccessible = true }
+        val setTouchable = insetsInfo.getMethod("setTouchableInsets", Int::class.javaPrimitiveType)
+        val touchableRegion = insetsInfo.getField("touchableRegion")
+        ctx.module.hook(insets.getMethod("updateInsetsTouchability", insetsInfo)).intercept { chain ->
+            val result = chain.proceed()
+            runCatching {
+                val context = insetsContext.get(chain.thisObject)
+                // Fullscreen (drags, overlays) is the display's height: nothing of ours to clip.
+                if (grows(context) && isFullscreen.invoke(context) != true) clipTouchable(chain.getArg(0)!!, windowParams.get(context) as WindowManager.LayoutParams, extra, touchableMode, setTouchable, touchableRegion)
+            }.onFailure { ctx.logError("Nav handle follow: touchable clip failed", it) }
+            result
         }
 
         controller.declaredConstructors.forEach { c ->
@@ -179,10 +187,7 @@ object NavHandleFollowHook : Hook {
             val vx = handoff(tracker?.xVelocity ?: 0f, dragX, width(), SHIFT_DP, offsetX)
             val vy = if (dragY < 0f) handoff(tracker?.yVelocity ?: 0f, dragY, height(), LIFT_DP, offsetY) else 0.0
             tracker?.recycle()
-            if (offsetX == 0f && offsetY == 0f) {
-                shrinkWindows()
-                return
-            }
+            if (offsetX == 0f && offsetY == 0f) return
             val springX = Spring(offsetX.toDouble(), vx)
             val springY = Spring(offsetY.toDouble(), vy)
             var start = -1L
@@ -197,7 +202,6 @@ object NavHandleFollowHook : Hook {
                     if (atRest || t > 2.0) {
                         apply(0f, 0f)
                         settling = null
-                        shrinkWindows()
                     } else {
                         apply(x.toFloat(), y.toFloat())
                         Choreographer.getInstance().postFrameCallback(this)
@@ -235,7 +239,6 @@ object NavHandleFollowHook : Hook {
                             dragY = 0f
                             velocity?.recycle()
                             velocity = VelocityTracker.obtain().also { it.addMovement(event) }
-                            growWindows()
                         }
                     }
                     MotionEvent.ACTION_MOVE -> if (tracking) {
@@ -251,6 +254,23 @@ object NavHandleFollowHook : Hook {
                 }
             }.onFailure { tracking = false; ctx.logError("Nav handle follow failed", it) }
             result
+        }
+    }
+
+    /** Keeps the window's touchable area out of the [extra] px we added on top. */
+    private fun clipTouchable(
+        info: Any, params: WindowManager.LayoutParams, extra: Int,
+        mode: Field, setMode: Method, regionField: Field,
+    ) {
+        val height = params.height
+        if (height <= extra) return
+        val stock = Rect(0, extra, Int.MAX_VALUE / 2, height)
+        val region = regionField.get(info) as Region
+        if (mode.getInt(info) == TOUCHABLE_INSETS_REGION) {
+            region.op(stock, Region.Op.INTERSECT)
+        } else {
+            region.set(stock)
+            setMode.invoke(info, TOUCHABLE_INSETS_REGION)
         }
     }
 }
