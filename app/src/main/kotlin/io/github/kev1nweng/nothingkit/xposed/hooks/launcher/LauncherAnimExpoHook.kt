@@ -180,6 +180,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
         runCatching { hookChangedLaunchTarget(ctx) }.onFailure { ctx.logError("Launch target hook failed", it) }
+        runCatching { hookLaunchAfterHomeFinish(ctx) }.onFailure { ctx.logError("Launch deferral hook failed", it) }
         runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
         if (FILTER_DRAWER_CLOSE) {
             runCatching { hookDrawer(ctx, open = false) }.onFailure { ctx.logError("App drawer close hook failed", it) }
@@ -572,6 +573,78 @@ object LauncherAnimExpoHook : Hook {
             chain.proceed()
         }
     }
+
+    /** Generation of the swipe-home finish being waited on; 0 when none is pending. */
+    private var homeFinishPending = 0
+    private var homeFinishGeneration = 0
+    private val deferredLaunches = ArrayList<() -> Unit>()
+
+    /**
+     * Keeps a launch out of that ≈20ms gap in the first place ([hookChangedLaunchTarget] only fixes
+     * the motion; the wallpaper is hidden for such a launch and home shows on black): from
+     * `RecentsAnimationController.finishController(toHome = true)` until Shell reports the finish
+     * (its `mPendingFinishCallbacks` run), `Launcher.startActivitySafely` returns an empty
+     * `RunnableList` and launches on the next frame after, the way the launcher already defers
+     * launches while it isn't resumed. All on the main thread.
+     */
+    private fun hookLaunchAfterHomeFinish(ctx: HookContext) {
+        val controller = ctx.findClass("com.android.quickstep.RecentsAnimationController")
+        val runnableList = ctx.findClass("com.android.launcher3.util.RunnableList")
+        val add = runnableList.getMethod("add", Runnable::class.java)
+        val executeAllAndDestroy = runnableList.getMethod("executeAllAndDestroy")
+        val pendingCallbacks = controller.getDeclaredField("mPendingFinishCallbacks").apply { isAccessible = true }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+        fun release(generation: Int) {
+            if (homeFinishPending != generation) return
+            homeFinishPending = 0
+            if (deferredLaunches.isEmpty()) return
+            val launches = deferredLaunches.toList()
+            deferredLaunches.clear()
+            // One more frame: Shell reports the finish before WM has applied it everywhere.
+            android.view.Choreographer.getInstance().postFrameCallback { launches.forEach { it() } }
+        }
+
+        controller.declaredMethods.filter {
+            it.name == "finishController" && it.parameterCount == 5 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+        }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                val result = chain.proceed()
+                if (chain.getArg(0) == true) {
+                    runCatching {
+                        val generation = ++homeFinishGeneration
+                        homeFinishPending = generation
+                        main.postDelayed({ release(generation) }, HOME_FINISH_WAIT_MS)
+                        // Runs at once if the controller already finished.
+                        add.invoke(pendingCallbacks.get(chain.thisObject), Runnable { release(generation) })
+                    }.onFailure { ctx.logError("Home finish wait failed", it) }
+                }
+                result
+            }
+        }
+
+        val launcher = ctx.findClass("com.android.launcher3.Launcher")
+        val start = launcher.declaredMethods.single {
+            it.name == "startActivitySafely" && it.parameterCount == 3 && it.returnType == runnableList
+        }
+        ctx.module.hook(start).intercept { chain ->
+            if (homeFinishPending == 0 || chain.getArg(1) == null) return@intercept chain.proceed()
+            val self = chain.thisObject
+            val args = chain.args.toTypedArray()
+            val list = runnableList.getDeclaredConstructor().newInstance()
+            deferredLaunches += {
+                runCatching {
+                    val started = start.invoke(self, *args)
+                    if (started == null) executeAllAndDestroy.invoke(list)
+                    else add.invoke(started, Runnable { executeAllAndDestroy.invoke(list) })
+                }.onFailure { ctx.logError("Deferred launch failed", it) }
+            }
+            ctx.log("Launch tapped while the swipe home is finishing: deferred until WM has it")
+            list
+        }
+    }
+
+    private const val HOME_FINISH_WAIT_MS = 300L
 
     // WindowManager transition / change types and TransitionInfo.FLAG_MOVED_TO_TOP.
     private const val TRANSIT_OPEN = 1
