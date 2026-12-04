@@ -150,5 +150,4 @@
     <string name="refresh_idle_timeout_value">%1$d ms</string>
     <string name="refresh_idle_timeout_hint">即时生效。越短越省电，但不经触摸开始的动画（通知、页面加载）开头会是 60Hz。默认 %1$d ms，原厂 1050 ms</string>
     <string name="pkg_system">系统框架</string>
-    <string name="query_idle_fps">空闲刷新率设置</string>
 </resources>

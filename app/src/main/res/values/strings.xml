@@ -151,5 +151,4 @@
     <string name="refresh_idle_timeout_value">%1$d ms</string>
     <string name="refresh_idle_timeout_hint">Applies at once. Shorter saves a little more power, but animations that start without a touch (notifications, page loads) begin at 60Hz. Default %1$d ms; stock is 1050 ms</string>
     <string name="pkg_system">System framework</string>
-    <string name="query_idle_fps">Idle refresh rate sender</string>
 </resources>
