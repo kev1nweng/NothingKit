@@ -44,6 +44,10 @@ chcon u:object_r:surfaceflinger_exec:s0 $MODDIR/surfaceflinger
 MOUNT=/system/bin/mount
 if $MOUNT --bind $MODDIR/surfaceflinger $TARGET 2>>$LOG && $MOUNT -o remount,bind,suid $TARGET 2>>$LOG; then
     log "mounted"
+    # RenderEngine on Vulkan (Ganesh): on GLES, SF's CPU-side composition (≈3 ms on slow frames)
+    # and 10–13 ms GPU stalls missed the deadline around app launch / home; on Vulkan none did.
+    # Set here so the boot guard above also covers it.
+    setprop debug.renderengine.backend skiavkthreaded
 else
     /system/bin/umount $TARGET 2>/dev/null
     rm -f $STATE/pending

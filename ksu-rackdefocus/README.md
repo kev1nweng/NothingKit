@@ -45,6 +45,11 @@ got that far, or SF restarted) creates `disable` and stays stock. Turn it off wi
 `/data/adb/nk_rackdefocus/log`. Rebooting within a minute of boot completing also disables it.
 
 Notes:
+- A patched boot also sets `debug.renderengine.backend=skiavkthreaded`: RenderEngine on Vulkan
+  (Ganesh) instead of GLES. On GLES, around app launches and going home with the launcher's
+  one-layer blur, slow frames spent ≈3 ms in `REThreaded::drawLayers` on the CPU and some hit
+  10–13 ms GPU stalls (`CG_Re_gpu`), 13 SF GPU deadline misses in 12 launch/close cycles; on
+  Vulkan none (p99 GPU 6.5 → 3.9 ms). The patched SkSL compiles for either backend.
 - `/data` is nosuid, which blocks init's SELinux transition into the surfaceflinger domain
   (`execute_no_trans` denied, SF never starts): the bind mount is remounted `suid`, with toybox
   `/system/bin/mount` (busybox's remount fails at post-fs-data).
