@@ -143,4 +143,12 @@
     <string name="wallpaper_clear">清除</string>
     <string name="wallpaper_saving">正在保存…</string>
     <string name="wallpaper_save_failed">图片保存失败</string>
+    <string name="category_display">显示</string>
+    <string name="feature_refresh_idle_timeout_title">更快降回低刷新率</string>
+    <string name="feature_refresh_idle_timeout_summary">画面静止后更快从 120Hz 降回 60Hz：原厂在最后一帧后等 1050ms，这里改用下方的时长。锁 120Hz 的游戏不受影响。需要重启手机</string>
+    <string name="refresh_idle_timeout_label">静止判定时长</string>
+    <string name="refresh_idle_timeout_value">%1$d ms</string>
+    <string name="refresh_idle_timeout_hint">即时生效。越短越省电，但不经触摸开始的动画（通知、页面加载）开头会是 60Hz。默认 %1$d ms，原厂 1050 ms</string>
+    <string name="pkg_system">系统框架</string>
+    <string name="query_idle_fps">空闲刷新率设置</string>
 </resources>

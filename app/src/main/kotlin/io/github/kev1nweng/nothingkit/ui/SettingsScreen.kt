@@ -36,6 +36,12 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import io.github.kev1nweng.nothingkit.shared.RefreshIdle
+import kotlin.math.roundToInt
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +119,11 @@ private class SettingsStore private constructor(private val prefs: SharedPrefere
     fun set(category: Category, on: Boolean) = write(category.masterKey, on)
     fun set(feature: Feature, on: Boolean) = write(feature.key, on)
 
+    fun getInt(key: String, default: Int): Int = prefs?.getInt(key, default) ?: default
+    fun putInt(key: String, value: Int) {
+        prefs?.edit()?.putInt(key, value)?.apply()
+    }
+
     private fun write(key: String, on: Boolean) {
         values[key] = on
         prefs?.edit()?.putBoolean(key, on)?.apply()
@@ -126,6 +137,7 @@ private fun Category.icon(): Int = when (this) {
     Category.NAVIGATION -> R.drawable.ic_category_navigation
     Category.SHADE -> R.drawable.ic_category_shade
     Category.WALLPAPER -> R.drawable.ic_category_wallpaper
+    Category.DISPLAY -> R.drawable.ic_category_display
     Category.SOUND -> R.drawable.ic_category_sound
     Category.FONT -> R.drawable.ic_category_font
     Category.DEBUG -> R.drawable.ic_category_debug
@@ -170,6 +182,10 @@ private fun CategoryPage(service: XposedService?, category: Category, features: 
         if (category == Category.WALLPAPER) {
             item { Box(Modifier.height(8.dp)) }
             item { DualWallpaperPicker(service, enabled = masterOn && store.isOn(Features.DUAL_WALLPAPER)) }
+        }
+        if (category == Category.DISPLAY) {
+            item { Box(Modifier.height(8.dp)) }
+            item { RefreshIdleSlider(store, enabled = masterOn && store.editable && store.isOn(Features.REFRESH_IDLE_TIMEOUT)) }
         }
         item {
             Text(
@@ -395,5 +411,41 @@ private fun FeatureRow(feature: Feature, store: SettingsStore, enabled: Boolean,
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
             ),
         )
+    }
+}
+
+/** [Features.REFRESH_IDLE_TIMEOUT]'s timeout; system_server picks a change up at once. */
+@Composable
+private fun RefreshIdleSlider(store: SettingsStore, enabled: Boolean) {
+    var ms by remember { mutableFloatStateOf(RefreshIdle.clamp(store.getInt(RefreshIdle.KEY_MS, RefreshIdle.DEFAULT_MS)).toFloat()) }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.refresh_idle_timeout_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+                )
+                Text(
+                    stringResource(R.string.refresh_idle_timeout_value, ms.roundToInt()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f),
+                )
+            }
+            Slider(
+                value = ms,
+                onValueChange = { ms = it },
+                onValueChangeFinished = { store.putInt(RefreshIdle.KEY_MS, ms.roundToInt()) },
+                valueRange = RefreshIdle.MIN_MS.toFloat()..RefreshIdle.MAX_MS.toFloat(),
+                steps = (RefreshIdle.MAX_MS - RefreshIdle.MIN_MS) / RefreshIdle.STEP_MS - 1,
+                enabled = enabled,
+            )
+            Text(
+                stringResource(R.string.refresh_idle_timeout_hint, RefreshIdle.DEFAULT_MS),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
+            )
+        }
     }
 }

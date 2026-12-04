@@ -12,6 +12,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettings
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.SarasaFontSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.CustomFontClockHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.HapticThrottleHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.system.RefreshIdleTimeoutHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.system.UnlockKeepWallpaperHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AllowSecureCaptureHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AospQuickSettingsHook
@@ -85,6 +86,7 @@ object HookRegistry {
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         HapticThrottleHook,
+        RefreshIdleTimeoutHook,
         SarasaFontSettingsHook,
         CustomFontClockHook,
         DebugProbeHook,

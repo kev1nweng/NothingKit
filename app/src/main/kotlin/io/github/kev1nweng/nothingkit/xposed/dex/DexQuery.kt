@@ -20,6 +20,11 @@ class DexQuery(
     @param:androidx.annotation.StringRes val title: Int,
     /** Hook targets this query yields, in grid order. */
     val outputs: List<String>,
+    /**
+     * The dex file to analyze instead of the package's APK: system_server ([io.github.kev1nweng.nothingkit.shared.Packages.SYSTEM])
+     * has no APK, so its queries name the framework jar holding their classes (also the cache key).
+     */
+    val apkPath: String? = null,
     private val find: DexEnv.() -> Map<String, String>,
 ) {
     fun run(env: DexEnv): Map<String, String> {

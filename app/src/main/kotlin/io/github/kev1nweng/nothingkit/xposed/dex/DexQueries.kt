@@ -306,7 +306,25 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+    /**
+     * RefreshIdleTimeoutHook: `setIdle`, `NtRefreshRateController`'s private `(boolean disable, int timeoutMs)`
+     * (`v`) sending SurfaceFlinger's idle fps transaction (2005) from nt-services.jar.
+     */
+    val IDLE_FPS = DexQuery(
+        "system.idle_fps", Packages.SYSTEM, R.string.query_idle_fps, listOf("setIdle"),
+        apkPath = "/system/framework/nt-services.jar",
+    ) {
+        val setIdle = bridge.findMethod {
+            matcher {
+                declaredClass("com.android.server.wm.NtRefreshRateController")
+                paramTypes("boolean", "int"); returnType("void")
+                usingExactStrings("Failed to set idle fps mode")
+            }
+        }.singleOrFail("NtRefreshRateController idle fps setter")
+        mapOf("setIdle" to setIdle.descriptor)
+    }
+
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT, IDLE_FPS)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

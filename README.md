@@ -104,6 +104,12 @@ then fall back to opaque colors.
 | --- | --- | --- |
 | Light / dark wallpapers | Pick a picture for light mode and one for dark mode on the module's Wallpaper page. SystemUI's wallpaper renderer keeps both decoded on the GPU and redraws when the theme changes, without setting the wallpaper through the system (dynamic colors keep following the system wallpaper). A mode with no picture shows the system wallpaper | |
 
+### Display
+
+| Feature | What it does | Scope / needs |
+| --- | --- | --- |
+| Faster refresh rate drop | Drops the screen from 120Hz back to 60Hz sooner once nothing moves: stock waits 1050ms after the last frame, the module's Display page sets 100–1000ms (default 300, applies at once). Games that keep 120Hz are left alone. 60Hz is this panel's lowest real refresh rate | System framework, reboot |
+
 ### Sound and haptics
 
 | Feature | What it does | Scope / needs |

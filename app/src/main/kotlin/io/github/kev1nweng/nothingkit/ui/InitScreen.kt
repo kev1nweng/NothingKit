@@ -84,6 +84,7 @@ private val packageTitles = mapOf(
     Packages.NOTHING_LAUNCHER to R.string.pkg_launcher,
     Packages.SETTINGS to R.string.pkg_settings,
     Packages.SYSTEM_UI to R.string.pkg_systemui,
+    Packages.SYSTEM to R.string.pkg_system,
 )
 
 @Composable

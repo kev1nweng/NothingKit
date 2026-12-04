@@ -144,4 +144,12 @@
     <string name="wallpaper_clear">Clear</string>
     <string name="wallpaper_saving">Saving…</string>
     <string name="wallpaper_save_failed">Could not save the picture</string>
+    <string name="category_display">Display</string>
+    <string name="feature_refresh_idle_timeout_title">Faster refresh rate drop</string>
+    <string name="feature_refresh_idle_timeout_summary">Drops the screen from 120Hz back to 60Hz sooner once nothing moves: stock waits 1050ms after the last frame, this uses the timeout below. Games that keep 120Hz are left alone. Restart the phone to apply</string>
+    <string name="refresh_idle_timeout_label">Idle timeout</string>
+    <string name="refresh_idle_timeout_value">%1$d ms</string>
+    <string name="refresh_idle_timeout_hint">Applies at once. Shorter saves a little more power, but animations that start without a touch (notifications, page loads) begin at 60Hz. Default %1$d ms; stock is 1050 ms</string>
+    <string name="pkg_system">System framework</string>
+    <string name="query_idle_fps">Idle refresh rate sender</string>
 </resources>

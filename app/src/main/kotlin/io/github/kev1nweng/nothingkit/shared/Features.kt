@@ -25,6 +25,7 @@ enum class Category(@param:StringRes val title: Int) {
     NAVIGATION(R.string.category_navigation),
     SHADE(R.string.category_shade),
     WALLPAPER(R.string.category_wallpaper),
+    DISPLAY(R.string.category_display),
     SOUND(R.string.category_sound),
     FONT(R.string.category_font),
     DEBUG(R.string.category_debug),
@@ -50,6 +51,18 @@ object Packages {
 
     /** The scope's app processes, which the app's restart button kills (system_server needs a reboot). */
     val APPS = listOf(SYSTEM_UI, NOTHING_LAUNCHER, SETTINGS)
+}
+
+/** [Features.REFRESH_IDLE_TIMEOUT]: how long the screen stays at its high refresh rate after the last frame. */
+object RefreshIdle {
+    /** Int, milliseconds. Never rename once shipped. */
+    const val KEY_MS = "refresh_idle_timeout_ms"
+    const val DEFAULT_MS = 300
+    const val MIN_MS = 100
+    const val MAX_MS = 1000
+    const val STEP_MS = 50
+
+    fun clamp(ms: Int) = ms.coerceIn(MIN_MS, MAX_MS)
 }
 
 object ModulePrefs {
@@ -315,6 +328,14 @@ object Features {
         targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
     )
 
+    val REFRESH_IDLE_TIMEOUT = Feature(
+        key = "refresh_idle_timeout",
+        category = Category.DISPLAY,
+        title = R.string.feature_refresh_idle_timeout_title,
+        summary = R.string.feature_refresh_idle_timeout_summary,
+        targets = setOf(Packages.SYSTEM),
+    )
+
     val HAPTIC_NO_THROTTLE = Feature(
         key = "haptic_no_throttle",
         category = Category.SOUND,
@@ -390,6 +411,7 @@ object Features {
         VOLUME_DIALOG_EXPO,
         DUAL_WALLPAPER,
         AOSP_UI_SOUNDS,
+        REFRESH_IDLE_TIMEOUT,
         HAPTIC_NO_THROTTLE,
         SARASA_FONT,
         DEBUG_PROBE,

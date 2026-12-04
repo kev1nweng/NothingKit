@@ -56,7 +56,7 @@ class HookContext(
      * made for this exact APK and system build ([DexCache]), else analyzed here and now.
      */
     fun dex(query: DexQuery): DexResults {
-        val apk = applicationInfo?.sourceDir
+        val apk = query.apkPath ?: applicationInfo?.sourceDir
         val cached = if (apk != null) dexPrefs?.let { DexCache.read(it, query, apk) } else null
         if (cached != null) {
             val results = DexResults(query, cached, classLoader)
@@ -64,10 +64,16 @@ class HookContext(
             if (runCatching { query.outputs.forEach { results.resolve(it) } }.isSuccess) return results
             logError("${query.id}: cached results do not resolve, analyzing again")
         }
-        val env = DexEnv(dexKit) { rClass, type, name ->
-            runCatching { findClass("$rClass\$$type").getField(name).getInt(null) }.getOrDefault(0)
+        // A query over one framework jar opens a bridge over just that jar, not the whole class loader.
+        val own = query.apkPath?.let { DexKit.open(it, classLoader) }
+        val found = try {
+            val env = DexEnv(own ?: dexKit) { rClass, type, name ->
+                runCatching { findClass("$rClass\$$type").getField(name).getInt(null) }.getOrDefault(0)
+            }
+            query.run(env)
+        } finally {
+            own?.close()
         }
-        val found = query.run(env)
         log("${query.id}: analyzed in process${if (apk != null && dexPrefs != null) " (no cache for this APK)" else ""}: $found")
         return DexResults(query, found, classLoader)
     }
