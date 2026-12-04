@@ -308,6 +308,15 @@ internal object LauncherBlurGate {
             private set
 
         fun update(controller: Any, wanted: Boolean) {
+            android.os.Trace.beginSection("NothingKit#oneLayerBlur")
+            try {
+                updateTraced(controller, wanted)
+            } finally {
+                android.os.Trace.endSection()
+            }
+        }
+
+        private fun updateTraced(controller: Any, wanted: Boolean) {
             val base = baseField.get(controller) as android.view.SurfaceControl?
             val on = wanted && base != null && base.isValid && !recentsShown(controller)
             val current = overrideField.get(controller)
@@ -371,15 +380,20 @@ internal object LauncherBlurGate {
         private fun anchorFor(base: android.view.SurfaceControl): android.view.SurfaceControl {
             anchor?.let { if (anchorParent == base.toString() && it.isValid) return it }
             stale = anchor
-            val layer = android.view.SurfaceControl.Builder()
-                .setName("NothingKit blur anchor").setParent(base).setHidden(false).build()
-            android.view.SurfaceControl.Transaction().use { t ->
-                t.setLayer(layer, Int.MAX_VALUE)
-                t.apply()
+            android.os.Trace.beginSection("NothingKit#blurAnchor")
+            try {
+                val layer = android.view.SurfaceControl.Builder()
+                    .setName("NothingKit blur anchor").setParent(base).setHidden(false).build()
+                android.view.SurfaceControl.Transaction().use { t ->
+                    t.setLayer(layer, Int.MAX_VALUE)
+                    t.apply()
+                }
+                anchor = layer
+                anchorParent = base.toString()
+                return layer
+            } finally {
+                android.os.Trace.endSection()
             }
-            anchor = layer
-            anchorParent = base.toString()
-            return layer
         }
     }
 }
