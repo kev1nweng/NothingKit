@@ -22,7 +22,9 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
  *   [CLEAR_BY_DEPTH], like AOSP's home reveal (`ScalingWorkspaceRevealAnim`, blur gone in the first
  *   2/3 of 350ms): with Nothing's critically damped spring that is ≈160ms, so home is readable
  *   long before the spring's tail settles. Leaving overview (a ≈180ms linear depth tween while the
- *   cards fly out) clears over the whole fall instead. The workspace and hotseat icons are blurred too.
+ *   cards fly out) clears over the whole fall instead, and so does a depth on the window's tween
+ *   ([depthTweened], [LauncherAnimExpoHook]): its fall is already fast, so the early clear left
+ *   the blur gone in ≈35ms. The workspace and hotseat icons are blurred too.
  */
 internal object LauncherBlurGate {
     /** Depth with full blur outside the drawer (BACKGROUND_APP and OVERVIEW are 0.7). */
@@ -30,6 +32,9 @@ internal object LauncherBlurGate {
 
     /** While depth falls, blur reaches 0 at this depth (half of [FULL_BLUR_DEPTH]). */
     private const val CLEAR_BY_DEPTH = 0.35f
+
+    /** Whether Nothing's depth spring runs the window's tween ([LauncherAnimExpoHook]). */
+    @Volatile var depthTweened = false
 
     /** Last depth mapped outside the drawer and whether it was falling; main thread. */
     private var lastDepth = 0f
@@ -130,6 +135,8 @@ internal object LauncherBlurGate {
         }.toSet()
 
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
+        val unify = runCatching { OneLayerBlur(ctx, depthController) }
+            .onFailure { ctx.logError("One-layer launcher blur unavailable; icons blur on their own", it) }.getOrNull()
         ctx.module.hook(apply).intercept { chain ->
             val outer = applyingDrawer
             val outerOverview = applyingFromOverview
@@ -137,6 +144,10 @@ internal object LauncherBlurGate {
             applyingDrawer = drawer && inDrawer(chain.thisObject)
             applyingFromOverview = stableOf?.invoke(chain.thisObject) === overview
             applyingArrange = statesOf?.invoke(chain.thisObject)?.any { it in arrange } == true
+            if (unify != null && !unify.switching) runCatching {
+                val states = statesOf?.invoke(chain.thisObject).orEmpty()
+                unify.update(chain.thisObject, !applyingDrawer && !applyingArrange && overview !in states)
+            }.onFailure { ctx.logError("One-layer launcher blur failed", it) }
             try {
                 chain.proceed()
             } finally {
@@ -154,7 +165,7 @@ internal object LauncherBlurGate {
             if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
             lastDepth = depth
             // Overview → home is a short linear tween, not the spring's long tail: clear over all of it.
-            val from = if (falling && !applyingFromOverview) CLEAR_BY_DEPTH else 0f
+            val from = if (falling && !applyingFromOverview && !depthTweened) CLEAR_BY_DEPTH else 0f
             ((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f)
         }
 
@@ -162,7 +173,137 @@ internal object LauncherBlurGate {
         val launcher = ctx.findClass("com.android.launcher3.Launcher")
         ctx.module.hook(launcherState.getDeclaredMethod("shouldBlurWorkspace", launcher, launcherState)).intercept { chain ->
             val state = chain.getArg(1)
-            if (state in arrange) false else state !== allApps || chain.proceed() as Boolean
+            if (state in arrange || unify?.active == true) false else state !== allApps || chain.proceed() as Boolean
+        }
+    }
+
+    /**
+     * Blurs the launcher's window content and the wallpaper as one layer: AOSP's "Overview Blur"
+     * surface (`setupBlurSurface`, a child of the launcher's surface placed just below
+     * `mBaseSurfaceOverride`, which then takes the blur instead of the window's background) is
+     * anchored under an empty layer on top of the launcher's own children, so SurfaceFlinger blurs
+     * the icons and the wallpaper together. Off in the drawer, while arranging and around overview
+     * (its cards are drawn in the launcher window and must stay sharp): there the wallpaper
+     * blurs behind the window and the icons with their own `RenderEffect`, as before.
+     */
+    private class OneLayerBlur(ctx: HookContext, depthController: Class<*>) {
+        private val baseField = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
+        private val overrideField = depthController.getDeclaredField("mBaseSurfaceOverride").apply { isAccessible = true }
+        private val setOverride = depthController.getMethod(
+            "setBaseSurfaceOverride", android.view.SurfaceControl::class.java, Boolean::class.javaPrimitiveType,
+        )
+        private val container = depthController.getDeclaredField("mContainer").apply { isAccessible = true }
+        private val overviewPanel = ctx.findClass("com.android.launcher3.Launcher").getMethod("getOverviewPanel")
+
+        private var anchor: android.view.SurfaceControl? = null
+        /**
+         * The window layer the anchor hangs under, by name: ViewRootImpl keeps its SurfaceControl
+         * object and swaps the layer inside it when the window's surface is recreated.
+         */
+        private var anchorParent: String? = null
+
+        init {
+            // The launch's floating icon is drawn in the launcher window, under the opening app:
+            // blurred with it, its colors spread around the app window. Not drawn meanwhile.
+            val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
+            val draw = floating.getDeclaredMethod("dispatchDraw", android.graphics.Canvas::class.java)
+            val opening = floating.getDeclaredField("mIsOpening").apply { isAccessible = true }
+            ctx.module.hook(draw).intercept { chain ->
+                if (active && opening.getBoolean(chain.thisObject)) null else chain.proceed()
+            }
+
+            // Overview's live-tile code clears the override whenever it has no live tile; ours stays.
+            ctx.module.hook(setOverride).intercept { chain ->
+                if (!switching && chain.getArg(0) == null && anchor != null &&
+                    overrideField.get(chain.thisObject) === anchor
+                ) null else chain.proceed()
+            }
+        }
+
+        /** A replaced anchor, removed once the override has moved off it. */
+        private var stale: android.view.SurfaceControl? = null
+
+        /** Whether the blur is on the one layer; main thread. */
+        @Volatile var active = false
+            private set
+
+        /** Set while calling back into the controller (which re-applies the depth). */
+        var switching = false
+            private set
+
+        fun update(controller: Any, wanted: Boolean) {
+            val base = baseField.get(controller) as android.view.SurfaceControl?
+            val on = wanted && base != null && base.isValid && !recentsShown(controller)
+            val current = overrideField.get(controller)
+            val mine = current != null && current === anchor
+            // An override of AOSP's own (overview's live tile) is left alone.
+            if (current != null && !mine) {
+                active = false
+                return
+            }
+            if (on) {
+                val layer = anchorFor(base!!)
+                active = true
+                if (current !== layer) {
+                    if (mine) call(controller, null)
+                    call(controller, layer)
+                }
+                stale?.let { old ->
+                    stale = null
+                    if (old.isValid) android.view.SurfaceControl.Transaction().use { it.reparent(old, null).apply() }
+                    old.release()
+                }
+                watch(controller)
+            } else {
+                // Off first: re-applying the depth asks shouldBlurWorkspace for the icons' blur.
+                active = false
+                if (mine) call(controller, null)
+            }
+        }
+
+        private fun recentsShown(controller: Any): Boolean {
+            val recents = runCatching { overviewPanel.invoke(container.get(controller)) as android.view.View? }.getOrNull()
+            return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f
+        }
+
+        private var watched: android.view.View? = null
+
+        /**
+         * Overview's cards can show without a depth change (a sideways swipe on the handle switches
+         * apps from BACKGROUND_APP): checked every frame, the blur leaves the one layer at once.
+         */
+        private fun watch(controller: Any) {
+            val decor = (container.get(controller) as android.app.Activity).window.decorView
+            if (watched === decor) return
+            watched = decor
+            decor.viewTreeObserver.addOnPreDrawListener {
+                if (active && recentsShown(controller)) update(controller, false)
+                true
+            }
+        }
+
+        private fun call(controller: Any, layer: android.view.SurfaceControl?) {
+            switching = true
+            try {
+                setOverride.invoke(controller, layer, false)
+            } finally {
+                switching = false
+            }
+        }
+
+        /** An empty layer above the launcher window's own children (its buffer). */
+        private fun anchorFor(base: android.view.SurfaceControl): android.view.SurfaceControl {
+            anchor?.let { if (anchorParent == base.toString() && it.isValid) return it }
+            stale = anchor
+            val layer = android.view.SurfaceControl.Builder()
+                .setName("NothingKit blur anchor").setParent(base).setHidden(false).build()
+            android.view.SurfaceControl.Transaction().use { t ->
+                t.setLayer(layer, Int.MAX_VALUE)
+                t.apply()
+            }
+            anchor = layer
+            anchorParent = base.toString()
+            return layer
         }
     }
 }

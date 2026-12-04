@@ -134,6 +134,24 @@ object DexQueries {
     }
 
     /**
+     * Nothing's launch / home depth spring (`y8.j`, held by `LauncherContentAnimManager`): its
+     * (from, to) start, which animates `DepthController.stateDepth` with an androidx spring.
+     */
+    val DEPTH_SPRING = DexQuery(
+        "launcher.depth_spring", Packages.NOTHING_LAUNCHER, R.string.query_depth_spring, listOf("start", "spring"),
+    ) {
+        val start = bridge.findMethod { matcher { paramTypes("float", "float") } }.filter { m ->
+            m.invokes.any { it.className == SPRING_ANIMATION && it.name == "animateToFinalPosition" } &&
+                m.writes().any { it.typeName == SPRING_ANIMATION }
+        }.filter { m ->
+            bridge.findClass { matcher { className(m.className) } }.singleOrNull()
+                ?.fields?.any { it.typeName == "com.android.launcher3.statehandlers.DepthController" } == true
+        }.singleOrFail("depth spring start")
+        val spring = start.writes().filter { it.typeName == SPRING_ANIMATION }.singleOrFail("depth spring field")
+        mapOf("start" to start.descriptor, "spring" to spring.descriptor)
+    }
+
+    /**
      * Nothing's card slide shaper (`y8.s.a(translation, index, midpoint, offset)`): a static
      * (float, int, int, float) → float that `RecentsView.updatePageOffsets` applies to every card's
      * offset translation (on while opening recents from home).
@@ -271,7 +289,7 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

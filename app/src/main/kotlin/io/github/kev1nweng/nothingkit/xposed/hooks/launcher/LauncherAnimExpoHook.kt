@@ -1,6 +1,8 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import android.animation.AnimatorSet
+import android.util.FloatProperty
+import android.view.View
 import android.view.animation.Interpolator
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.Packages
@@ -45,8 +47,8 @@ import kotlin.math.pow
  * - With app launches and going home, Nothing's `LauncherContentAnimManager` (`y8.l`) zooms the
  *   workspace and hotseat 1 ↔ 0.95 and fades them 1 ↔ 0.5, each with a `y8.w` pair of androidx
  *   springs (scale stiffness 600, alpha 285: done in ≈250ms, out of step with the window). The
- *   zoom goes to [WORKSPACE_MIN_SCALE] (AOSP's `ScalingWorkspaceRevealAnim.MIN_SIZE`), and both
- *   springs are driven like the window's, on the same [DURATION_MS] easeOutExpo.
+ *   fade is driven like the window's, on the same [DURATION_MS] easeOutExpo; the zoom follows the
+ *   wallpaper's instead ([WallpaperZoomFollow]), so icons and wallpaper shrink as one picture.
  * - App drawer open/close. While dragging, `updateProgress` is rate-limited ([MAX_DRAG_SPEED]) so a
  *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
  *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
@@ -64,10 +66,6 @@ object LauncherAnimExpoHook : Hook {
     override val targets = setOf(Packages.NOTHING_LAUNCHER)
 
     const val DURATION_MS = 500L
-
-    /** Workspace / hotseat scale behind an open app (Nothing: 0.95). */
-    private const val WORKSPACE_MIN_SCALE = 0.9f
-    private const val NOTHING_MIN_SCALE = 0.95f
 
     private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
@@ -123,6 +121,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
+        runCatching { hookDepthSpring(ctx) }.onFailure { ctx.logError("Depth spring hook failed; wallpaper zoom keeps Nothing's spring", it) }
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
@@ -323,11 +322,31 @@ object LauncherAnimExpoHook : Hook {
             alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
             result
         }
+        // The zoom follows the wallpaper's (the launcher's depth) instead of its own spring.
+        val viewField = fade.declaringClass.declaredFields.first { it.type == View::class.java }.apply { isAccessible = true }
+        WallpaperZoomFollow.install(ctx)
         ctx.module.hook(scale).intercept { chain ->
-            val args = chain.args.toTypedArray()
-            for (i in 0..1) if (args[i] == NOTHING_MIN_SCALE) args[i] = WORKSPACE_MIN_SCALE
-            val result = chain.proceed(args)
-            scaleSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
+            val result = chain.proceed()
+            runCatching {
+                scaleSpring.get(chain.thisObject)?.let { it.javaClass.getMethod("cancel").invoke(it) }
+                val view = viewField.get(chain.thisObject) as View
+                WallpaperZoomFollow.follow(view, chain.getArg(2) as FloatProperty<*>, chain.getArg(1) as Float)
+            }.onFailure { ctx.logError("Workspace zoom not following the wallpaper", it) }
+            result
+        }
+    }
+
+    /**
+     * Nothing's launch / home depth spring (`y8.j`, stiffness 111): the wallpaper zoom, the blur and
+     * (through [WallpaperZoomFollow]) the icons' zoom follow it; it runs the window's tween instead.
+     */
+    private fun hookDepthSpring(ctx: HookContext) {
+        val depth = ctx.dex(DexQueries.DEPTH_SPRING)
+        val spring = depth.field("spring")
+        LauncherBlurGate.depthTweened = true
+        ctx.module.hook(depth.method("start")).intercept { chain ->
+            val result = chain.proceed()
+            spring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false) }
             result
         }
     }

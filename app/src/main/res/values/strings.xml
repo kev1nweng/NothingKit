@@ -114,6 +114,7 @@
     <string name="query_clock_font">Status bar clock font</string>
     <string name="query_search_mask">Search bar mask</string>
     <string name="query_zoom">Home zoom springs</string>
+    <string name="query_depth_spring">Home depth spring</string>
     <string name="query_card_slide">Recents card slide</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>
