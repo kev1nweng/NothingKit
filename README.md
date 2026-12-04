@@ -99,6 +99,12 @@ All of these need Nothing Launcher in the scope.
 The system turns window blur off when the phone is hot or in battery saver; the blur features
 then fall back to opaque colors.
 
+### Wallpaper
+
+| Feature | What it does | Scope / needs |
+| --- | --- | --- |
+| Light / dark wallpapers | Pick a picture for light mode and one for dark mode on the module's Wallpaper page. SystemUI's wallpaper renderer keeps both decoded on the GPU and redraws when the theme changes, without setting the wallpaper through the system (dynamic colors keep following the system wallpaper). A mode with no picture shows the system wallpaper | |
+
 ### Sound and haptics
 
 | Feature | What it does | Scope / needs |

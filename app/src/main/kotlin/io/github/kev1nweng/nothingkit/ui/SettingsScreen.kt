@@ -81,7 +81,7 @@ fun HomeScreen(
 @Composable
 fun CategoryScreen(service: XposedService?, category: Category, onBack: () -> Unit) {
     val store = rememberStore(service)
-    CategoryPage(category, sections[category].orEmpty(), store, onBack)
+    CategoryPage(service, category, sections[category].orEmpty(), store, onBack)
 }
 
 @Composable
@@ -125,6 +125,7 @@ private fun Category.icon(): Int = when (this) {
     Category.BOUNCER -> R.drawable.ic_category_bouncer
     Category.NAVIGATION -> R.drawable.ic_category_navigation
     Category.SHADE -> R.drawable.ic_category_shade
+    Category.WALLPAPER -> R.drawable.ic_category_wallpaper
     Category.SOUND -> R.drawable.ic_category_sound
     Category.FONT -> R.drawable.ic_category_font
     Category.DEBUG -> R.drawable.ic_category_debug
@@ -156,7 +157,7 @@ private fun HomePage(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CategoryPage(category: Category, features: List<Feature>, store: SettingsStore, onBack: () -> Unit) {
+private fun CategoryPage(service: XposedService?, category: Category, features: List<Feature>, store: SettingsStore, onBack: () -> Unit) {
     val masterOn = store.isOn(category)
     SettingsScaffold(title = stringResource(category.title), onBack = onBack) {
         item {
@@ -165,6 +166,10 @@ private fun CategoryPage(category: Category, features: List<Feature>, store: Set
         item { Box(Modifier.height(8.dp)) }
         segmented(features) { feature, shape ->
             FeatureRow(feature, store, enabled = masterOn, shape = shape)
+        }
+        if (category == Category.WALLPAPER) {
+            item { Box(Modifier.height(8.dp)) }
+            item { DualWallpaperPicker(service, enabled = masterOn && store.isOn(Features.DUAL_WALLPAPER)) }
         }
         item {
             Text(

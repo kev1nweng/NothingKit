@@ -136,4 +136,13 @@
     <string name="category_off">已关闭</string>
     <string name="category_none">未开启任何功能</string>
     <string name="category_count">已开启 %1$d / %2$d 项功能</string>
+    <string name="category_wallpaper">壁纸</string>
+    <string name="feature_dual_wallpaper_title">浅色 / 深色壁纸</string>
+    <string name="feature_dual_wallpaper_summary">分别为浅色和深色模式选一张图片。两张图都常驻在 SystemUI 的壁纸渲染器里，切换深浅色时直接重绘另一张，和界面同步换好，不经过系统的设置壁纸接口（动态取色仍跟随系统壁纸）。没选图片的模式显示系统壁纸</string>
+    <string name="wallpaper_light">浅色</string>
+    <string name="wallpaper_dark">深色</string>
+    <string name="wallpaper_pick">点按选择</string>
+    <string name="wallpaper_clear">清除</string>
+    <string name="wallpaper_saving">正在保存…</string>
+    <string name="wallpaper_save_failed">图片保存失败</string>
 </resources>

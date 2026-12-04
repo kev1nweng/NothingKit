@@ -137,4 +137,13 @@
     <string name="category_off">Off</string>
     <string name="category_none">No features on</string>
     <string name="category_count">%1$d / %2$d features on</string>
+    <string name="category_wallpaper">Wallpaper</string>
+    <string name="feature_dual_wallpaper_title">Light / dark wallpapers</string>
+    <string name="feature_dual_wallpaper_summary">Pick one picture for light mode and one for dark mode. Both stay decoded in SystemUI\'s wallpaper renderer and a theme switch just redraws the other one, in step with the UI, without setting the wallpaper through the system (dynamic colors keep following the system wallpaper). A mode without a picture shows the system wallpaper</string>
+    <string name="wallpaper_light">Light</string>
+    <string name="wallpaper_dark">Dark</string>
+    <string name="wallpaper_pick">Tap to pick</string>
+    <string name="wallpaper_clear">Clear</string>
+    <string name="wallpaper_saving">Saving…</string>
+    <string name="wallpaper_save_failed">Could not save the picture</string>
 </resources>

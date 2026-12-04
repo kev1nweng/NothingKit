@@ -24,6 +24,7 @@ enum class Category(@param:StringRes val title: Int) {
     BOUNCER(R.string.category_bouncer),
     NAVIGATION(R.string.category_navigation),
     SHADE(R.string.category_shade),
+    WALLPAPER(R.string.category_wallpaper),
     SOUND(R.string.category_sound),
     FONT(R.string.category_font),
     DEBUG(R.string.category_debug),
@@ -338,6 +339,14 @@ object Features {
         targets = setOf(Packages.SETTINGS, Packages.SYSTEM_UI),
     )
 
+    val DUAL_WALLPAPER = Feature(
+        key = "dual_wallpaper",
+        category = Category.WALLPAPER,
+        title = R.string.feature_dual_wallpaper_title,
+        summary = R.string.feature_dual_wallpaper_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -388,6 +397,7 @@ object Features {
         APP_TRANSITION_BLUR,
         VOLUME_DIALOG_BLUR,
         VOLUME_DIALOG_EXPO,
+        DUAL_WALLPAPER,
         AOSP_UI_SOUNDS,
         HAPTIC_NO_THROTTLE,
         SARASA_FONT,

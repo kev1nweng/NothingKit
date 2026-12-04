@@ -42,6 +42,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LucentLiveBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LucentLiveBlurLauncherHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DualWallpaperHook
 
 /**
  * Every hook the module ships. Add new hooks here. A feature may have several hooks
@@ -84,6 +85,7 @@ object HookRegistry {
         DrawerBackHook,
         ThumbReachHook,
         AppTransitionBlurHook,
+        DualWallpaperHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         HapticThrottleHook,
