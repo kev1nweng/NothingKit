@@ -116,6 +116,7 @@
     <string name="query_zoom">Home zoom springs</string>
     <string name="query_depth_spring">Home depth spring</string>
     <string name="query_card_slide">Recents card slide</string>
+    <string name="query_remote_transition_wrap">Launcher remote transition wrapper</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>
     <string name="category_main_switch">Use %1$s features</string>

@@ -179,6 +179,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
         runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
+        runCatching { hookChangedLaunchTarget(ctx) }.onFailure { ctx.logError("Launch target hook failed", it) }
         runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
         if (FILTER_DRAWER_CLOSE) {
             runCatching { hookDrawer(ctx, open = false) }.onFailure { ctx.logError("App drawer close hook failed", it) }
@@ -522,6 +523,63 @@ object LauncherAnimExpoHook : Hook {
             }
         }
     }
+
+    /**
+     * A tap on an app's icon right as a swipe home from that app finishes (between the launcher
+     * finishing the recents transition and WindowManager committing it, ≈20ms) reaches WM while the
+     * app is still visible: the OPEN transition carries its task as a CHANGE (moved to top) instead
+     * of TO_FRONT, the launcher's transition wrapper (`RemoteAnimationRunnerCompat`, DexQueries
+     * .REMOTE_TRANSITION_WRAP) hands the launch runner no opening app, and the window is left full
+     * screen at once. In an OPEN transition with no opening task, such a fullscreen task is marked
+     * TO_FRONT before the wrapper reads it, so it gets the launch animation.
+     */
+    private fun hookChangedLaunchTarget(ctx: HookContext) {
+        val info = ctx.findClass("android.window.TransitionInfo")
+        val change = ctx.findClass("android.window.TransitionInfo\$Change")
+        val getType = info.getMethod("getType")
+        val getChanges = info.getMethod("getChanges")
+        val getMode = change.getMethod("getMode")
+        val setMode = change.getMethod("setMode", Int::class.javaPrimitiveType)
+        val hasFlags = change.getMethod("hasFlags", Int::class.javaPrimitiveType)
+        val getTaskInfo = change.getMethod("getTaskInfo")
+        val getLeash = change.getMethod("getLeash")
+        val windowingMode = android.app.TaskInfo::class.java.getMethod("getWindowingMode")
+        val activityType = android.app.TaskInfo::class.java.getMethod("getActivityType")
+        val start = ctx.dex(DexQueries.REMOTE_TRANSITION_WRAP).method("start")
+        ctx.module.hook(start).intercept { chain ->
+            runCatching {
+                val transition = chain.getArg(1) ?: return@runCatching
+                if (getType.invoke(transition) != TRANSIT_OPEN) return@runCatching
+                val tasks = (getChanges.invoke(transition) as List<*>).filter { it != null && getTaskInfo.invoke(it) != null }
+                if (tasks.any { getMode.invoke(it) == TRANSIT_OPEN || getMode.invoke(it) == TRANSIT_TO_FRONT }) return@runCatching
+                val moved = tasks.filter {
+                    val task = getTaskInfo.invoke(it) as android.app.TaskInfo
+                    getMode.invoke(it) == TRANSIT_CHANGE && hasFlags.invoke(it, FLAG_MOVED_TO_TOP) == true &&
+                        windowingMode.invoke(task) == WINDOWING_MODE_FULLSCREEN && activityType.invoke(task) == ACTIVITY_TYPE_STANDARD
+                }
+                if (moved.size == 1) {
+                    setMode.invoke(moved[0], TRANSIT_TO_FRONT)
+                    // WM still has the app on top, so the start transaction shows it full screen:
+                    // hide it until the launch's first frame places it on the icon. (The wallpaper
+                    // stays hidden for this launch; home shows on black.)
+                    (chain.getArg(2) as? android.view.SurfaceControl.Transaction)?.let { t ->
+                        (getLeash.invoke(moved[0]) as? android.view.SurfaceControl)?.let { t.setAlpha(it, 0f) }
+                    }
+                    val pkg = (getTaskInfo.invoke(moved[0]) as android.app.TaskInfo).baseIntent.component?.packageName
+                    ctx.log("Launch of $pkg came as a CHANGE (still visible after going home): animating it as opening")
+                }
+            }.onFailure { ctx.logError("Launch target check failed", it) }
+            chain.proceed()
+        }
+    }
+
+    // WindowManager transition / change types and TransitionInfo.FLAG_MOVED_TO_TOP.
+    private const val TRANSIT_OPEN = 1
+    private const val TRANSIT_TO_FRONT = 3
+    private const val TRANSIT_CHANGE = 6
+    private const val FLAG_MOVED_TO_TOP = 1 shl 20
+    private const val WINDOWING_MODE_FULLSCREEN = 1
+    private const val ACTIVITY_TYPE_STANDARD = 1
 
     private fun hookRecentsLaunch(ctx: HookContext) {
         val utils = ctx.findClass("com.android.quickstep.TaskViewUtils")

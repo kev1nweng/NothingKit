@@ -115,6 +115,7 @@
     <string name="query_zoom">桌面缩放弹簧</string>
     <string name="query_depth_spring">桌面景深弹簧</string>
     <string name="query_card_slide">最近任务卡片滑入</string>
+    <string name="query_remote_transition_wrap">桌面远程转场包装</string>
     <string name="query_spring_holder">异步弹簧引擎</string>
     <string name="query_preference">设置项 API</string>
     <string name="category_main_switch">使用%1$s功能</string>

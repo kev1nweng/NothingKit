@@ -168,6 +168,23 @@ object DexQueries {
     }
 
     /**
+     * The launcher's remote transition wrapper (`RemoteAnimationRunnerCompat.wrap`'s stub, `t3.s$a`):
+     * its `startAnimation(IBinder, TransitionInfo, Transaction, IRemoteTransitionFinishedCallback)`
+     * turns a transition into the targets of a launch / close animation.
+     */
+    val REMOTE_TRANSITION_WRAP = DexQuery(
+        "launcher.remote_transition_wrap", Packages.NOTHING_LAUNCHER, R.string.query_remote_transition_wrap, listOf("start"),
+    ) {
+        val stub = bridge.findClass {
+            matcher { usingStrings(listOf("mergeAnimation: isSameTaskSwitch="), StringMatchType.Equals, false) }
+        }.singleOrFail("remote transition wrapper")
+        val start = stub.methods.filter {
+            it.name == "startAnimation" && it.paramTypeNames.getOrNull(1) == "android.window.TransitionInfo"
+        }.singleOrFail("wrapper startAnimation")
+        mapOf("start" to start.descriptor)
+    }
+
+    /**
      * Async-engine spring holder (`z8.m`, "SpringHolder(key=…)"): its step(long, boolean), its
      * force (a SpringForce copy) with get/set final position, and six floats R8 named in
      * declaration order: pending final, value, velocity, (min visible change), max, min.
@@ -289,7 +306,7 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

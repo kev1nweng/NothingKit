@@ -38,6 +38,10 @@ internal object LauncherBlurGate {
 
     /** Last depth mapped outside the drawer and whether it was falling; main thread. */
     private var lastDepth = 0f
+    /** The launcher's depth controller, from its last blur update. */
+    @Volatile
+    private var lastDepthController: java.lang.ref.WeakReference<Any>? = null
+
     private var falling = false
 
     @Volatile private var drawer = false
@@ -137,7 +141,32 @@ internal object LauncherBlurGate {
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
         val unify = runCatching { OneLayerBlur(ctx, depthController) }
             .onFailure { ctx.logError("One-layer launcher blur unavailable; icons blur on their own", it) }.getOrNull()
+        val currentBlur = depthController.getDeclaredField("mCurrentBlur").apply { isAccessible = true }
+        val blurSurface = depthController.getDeclaredField("mBlurSurface").apply { isAccessible = true }
+        val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
+        val setBlurRadius = android.view.SurfaceControl.Transaction::class.java
+            .getMethod("setBackgroundBlurRadius", android.view.SurfaceControl::class.java, Int::class.javaPrimitiveType)
+        fun clearNow(controller: Any) = runCatching {
+            val surface = (blurSurface.get(controller) ?: baseSurface.get(controller)) as? android.view.SurfaceControl
+            if (surface != null && surface.isValid) {
+                android.view.SurfaceControl.Transaction().use { t -> setBlurRadius.invoke(t, surface, 0); t.apply() }
+            }
+        }.onFailure { ctx.logError("Immediate blur clear failed", it) }
+        // Finishing a recents transition back to the app (a swipe home reversed by a tap on the
+        // app's icon, or released back): the shell's finish raises the app above home before the
+        // launcher's next frame, so any blur still on home's layer would cover the app for a frame.
+        ctx.findClass("com.android.quickstep.RecentsAnimationController").declaredMethods
+            .filter { it.name == "finishController" && it.parameterTypes.firstOrNull() == Boolean::class.javaPrimitiveType }
+            .forEach { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    val controller = lastDepthController?.get()
+                    if (chain.getArg(0) == false && controller != null && currentBlur.getInt(controller) > 0) clearNow(controller)
+                    chain.proceed()
+                }
+            }
         ctx.module.hook(apply).intercept { chain ->
+            lastDepthController = java.lang.ref.WeakReference(chain.thisObject)
+            val blurBefore = currentBlur.getInt(chain.thisObject)
             val outer = applyingDrawer
             val outerOverview = applyingFromOverview
             val outerArrange = applyingArrange
@@ -154,6 +183,11 @@ internal object LauncherBlurGate {
                 applyingDrawer = outer
                 applyingFromOverview = outerOverview
                 applyingArrange = outerArrange
+                // Blur cleared: apply it now, not with the launcher's next frame. At the end of a
+                // reversed swipe home (a tap on the app's icon mid-flight) the launcher draws no
+                // more frames, and the shell's finish raised the app while the 0 radius was still
+                // pending: one frame of the app blurred full screen.
+                if (blurBefore > 0 && currentBlur.getInt(chain.thisObject) == 0) clearNow(chain.thisObject)
             }
         }
         val map = depthController.getDeclaredMethod("mapDepthToBlur", Float::class.javaPrimitiveType)
