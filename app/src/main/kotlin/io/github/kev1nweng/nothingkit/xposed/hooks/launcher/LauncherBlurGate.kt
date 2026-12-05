@@ -437,7 +437,12 @@ internal object LauncherBlurGate {
         private fun call(controller: Any, layer: android.view.SurfaceControl?) {
             switching = true
             try {
-                setOverride.invoke(controller, layer, false)
+                // Removing an override, `setBaseSurfaceOverride(null, false)` applies the blur's
+                // move behind the window at once, while the window's buffer still holds the icons
+                // drawn sharp for the one layer: a frame of sharp icons (the home screen showing
+                // under a swipe, [HomePeek], as the cards came). With `true` it goes with the next
+                // frame (`SurfaceTransactionApplier`), the one whose icons have their `RenderEffect`.
+                setOverride.invoke(controller, layer, layer == null)
             } finally {
                 switching = false
             }
