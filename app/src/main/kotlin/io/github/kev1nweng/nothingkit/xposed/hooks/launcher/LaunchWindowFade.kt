@@ -1,9 +1,13 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.view.View
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 
 /**
- * The opening window's fade, mirrored from the closing one.
+ * The opening window's fade and the opening icon's shape, mirrored from closing.
  *
  * `SpringAnimRunner.getWindowAlpha(progress)` closes (mode 1) from 1 to 0 over progress 0–0.85
  * with `AccelerateInterpolator(1.5)`: the app stays visible until its window, shrinking, has
@@ -13,7 +17,18 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * still a capsule much larger than the icon's circle. Opening now runs the closing curve
  * backwards, `alpha(p) = 1 − F((1 − p) / 0.85)` (0 until p = 0.15), so the app appears at the
  * same size and shape it disappears at when closing. [openAlpha] is the last value, for the
- * launch icon's crossfade ([LauncherBlurGate]). Main thread.
+ * launch icon's crossfade ([LauncherBlurGate]).
+ *
+ * The icon's shape: `ClipIconView` clips to a reveal path, the icon's shape morphing into a
+ * rounded rect fixed when the morph is created (`ShapeDelegate.createRevealAnimator(…, mOutline,
+ * mTaskCornerRadius, …)`). Closing creates it at the window's size, so icon and window share one
+ * rounded rect; opening creates it on the first frame, when that rect is the icon's own circle,
+ * and finishes the morph by progress 0.1 (`mapToRange(…, 0, 10)`): from then on the icon stayed
+ * clipped to a circle of its first width, scaled up with the view, while the window it crossfades
+ * with grew into a taller rounded rect with a smaller radius. Opening icons are clipped instead to
+ * the rounded rect the window is cropped to (`mOutline` / `mTaskCornerRadius`, set from the same
+ * rect and `getCornerRadius(progress)`), grown from the icon's resting shape
+ * (`mStartRevealRect`) by the time the window starts to show. Main thread.
  */
 internal object LaunchWindowFade {
     /** `SpringAnimRunner.mode` of an opening app (its window fades in). */
@@ -21,6 +36,9 @@ internal object LaunchWindowFade {
 
     /** Closing's fade ends at this progress (`alphaEndProgress`'s default). */
     private const val CLOSE_FADE_END = 0.85f
+
+    /** The opening window shows from this progress on ([opening] is 0 before). */
+    private const val OPEN_FADE_START = 1f - CLOSE_FADE_END
 
     private val accelerate = android.view.animation.AccelerateInterpolator(1.5f)
 
@@ -41,6 +59,8 @@ internal object LaunchWindowFade {
             openAlpha = alpha
             alpha
         }
+        runCatching { clipOpeningIcon(ctx) }
+            .onFailure { ctx.logError("Opening icon keeps its own clip", it) }
     }
 
     /** Closing's alpha at progress 1 − [p]. */
@@ -50,4 +70,53 @@ internal object LaunchWindowFade {
         if (q <= 0f) return 1f
         return 1f - accelerate.getInterpolation(q / CLOSE_FADE_END)
     }
+
+    private fun clipOpeningIcon(ctx: HookContext) {
+        val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
+        val clipView = ctx.findClass("com.android.launcher3.views.ClipIconView")
+        val wrapper = ctx.findClass("com.android.launcher3.graphics.PathWrapper")
+        fun field(c: Class<*>, name: String) = c.getDeclaredField(name).apply { isAccessible = true }
+        val isOpening = field(floating, "mIsOpening")
+        val clipOf = field(floating, "mClipIconView")
+        val adaptive = field(clipView, "mIsAdaptiveIcon")
+        val outline = field(clipView, "mOutline")
+        val radius = field(clipView, "mTaskCornerRadius")
+        val start = field(clipView, "mStartRevealRect")
+        val clipPath = field(clipView, "mClipPath")
+        val pathOf = wrapper.getMethod("getPath")
+        val newWrapper = wrapper.getDeclaredConstructor()
+        val f = Float::class.javaPrimitiveType
+        val update = floating.getMethod(
+            "update", f, RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        val rect = RectF()
+        var own: Any? = null
+        ctx.module.hook(update).intercept { chain ->
+            val result = chain.proceed()
+            val fiv = chain.thisObject
+            if (!isOpening.getBoolean(fiv)) return@intercept result
+            val cv = clipOf.get(fiv) as? View ?: return@intercept result
+            if (!adaptive.getBoolean(cv)) return@intercept result
+            val out = outline.get(cv) as Rect
+            val from = start.get(cv) as Rect
+            val r = radius.getFloat(cv)
+            val t = ((chain.getArg(2) as Float) / OPEN_FADE_START).coerceIn(0f, 1f)
+            rect.set(
+                lerp(from.left.toFloat(), out.left.toFloat(), t),
+                lerp(from.top.toFloat(), out.top.toFloat(), t),
+                lerp(from.right.toFloat(), out.right.toFloat(), t),
+                lerp(from.bottom.toFloat(), out.bottom.toFloat(), t),
+            )
+            val corner = lerp(minOf(from.width(), from.height()) / 2f, r, t)
+            val holder = own ?: newWrapper.newInstance().also { own = it }
+            val path = pathOf.invoke(holder) as Path
+            path.rewind()
+            path.addRoundRect(rect, corner, corner, Path.Direction.CW)
+            clipPath.set(cv, holder)
+            cv.invalidate()
+            result
+        }
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 }
