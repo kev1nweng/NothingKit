@@ -1,24 +1,42 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.res.Resources
 import android.util.FloatProperty
 import android.view.View
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 
 /**
- * Makes the workspace and hotseat zoom exactly with the wallpaper during Nothing's app launch /
- * going home zoom (`LauncherContentAnimManager`, `y8.l`).
+ * Zooms the workspace and hotseat with the wallpaper during Nothing's app launch / going home zoom
+ * (`LauncherContentAnimManager`, `y8.l`), and the home screen under a swipe ([HomePeek]).
  *
  * The launcher hands its depth to `WallpaperManager.setWallpaperZoomOut`; WindowManager scales the
  * wallpaper window by `lerp(config_wallpaperMinScale, config_wallpaperMaxScale, 1 − zoom)` (1.0 /
  * 1.1 here) about the display center (`WallpaperController.zoomOutToScale`,
  * `WindowState.updateSurfacePosition`), so relative to home the wallpaper is at
  * `scale(zoom) / scale(0)`: 0.936 at BACKGROUND_APP's 0.7. Nothing instead springs the views to
- * 0.95 on their own clock. While its zoom runs, each view's scale (Nothing's property, an index of
- * the multi-scale factory) is set from every zoom the launcher sends, about the display center.
+ * 0.95 on their own clock.
+ *
+ * Away from home (a launch, a swipe's home screen) each view's scale (Nothing's property, an index
+ * of the multi-scale factory) is set from every zoom the launcher sends, about the display center,
+ * at [ICON_DEPTH] × the wallpaper's distance from 1: the icons sit further back than the wallpaper
+ * (0.87 at BACKGROUND_APP), like iOS's home screen behind an app. Following the wallpaper's 6%
+ * alone, going home barely read as a zoom, and most of it was over in the depth's first 100ms
+ * while the window flew home. Going home they come forward on their own [HOME_MS] easeOutCubic
+ * (90% at ≈270ms) from where they are, past the window's landing (95% at 216ms).
  */
 internal object WallpaperZoomFollow {
-    private class Target(val property: FloatProperty<View>, val pivotSet: Boolean, val pivotX: Float, val pivotY: Float)
+    private class Target(val property: FloatProperty<View>, val pivotSet: Boolean, val pivotX: Float, val pivotY: Float) {
+        /** Scale when the zoom toward home started. */
+        var from = 1f
+    }
+
+    /** How much further back than the wallpaper the icons sit (scale distance from 1). */
+    private const val ICON_DEPTH = 2f
+
+    private const val HOME_MS = 500L
 
     /** Views following the wallpaper; main thread. */
     private val targets = HashMap<View, Target>()
@@ -31,6 +49,9 @@ internal object WallpaperZoomFollow {
 
     /** Whether the zoom left 0 since following started (a launch starts at 0). */
     private var zoomedOut = false
+
+    /** The icons coming forward going home. */
+    private var home: ValueAnimator? = null
 
     private val minScale by lazy { systemFloat("config_wallpaperMinScale", 1f) }
     private val maxScale by lazy { systemFloat("config_wallpaperMaxScale", 1.1f) }
@@ -46,6 +67,9 @@ internal object WallpaperZoomFollow {
         return s(zoom.coerceIn(0f, 1f)) / s(0f)
     }
 
+    /** The icons' scale at [zoom]. */
+    private fun iconScaleFor(zoom: Float) = 1f - ICON_DEPTH * (1f - scaleFor(zoom))
+
     fun install(ctx: HookContext) {
         val setZoom = android.app.WallpaperManager::class.java
             .getMethod("setWallpaperZoomOut", android.os.IBinder::class.java, Float::class.javaPrimitiveType)
@@ -60,9 +84,11 @@ internal object WallpaperZoomFollow {
     /** Nothing started zooming [view] toward [target] with [property]: follow the wallpaper instead. */
     @Suppress("UNCHECKED_CAST")
     fun follow(view: View, property: FloatProperty<*>, target: Float) {
+        val wasHome = towardHome
         towardHome = target >= 1f
         if (targets.isEmpty()) zoomedOut = zoom > 0f
-        if (view !in targets) {
+        val fresh = view !in targets
+        if (fresh) {
             targets[view] = Target(property as FloatProperty<View>, view.isPivotSet, view.pivotX, view.pivotY)
             // Display center in the view's own coordinates (layout positions, before transforms).
             var x = 0f
@@ -77,21 +103,71 @@ internal object WallpaperZoomFollow {
             view.pivotX = root.width / 2f - x
             view.pivotY = root.height / 2f - y
         }
-        targets[view]?.property?.setValue(view, scaleFor(zoom))
+        val t = targets[view] ?: return
+        if (towardHome) {
+            // From where it is (mid-zoom), or where the wallpaper puts it (a fresh follow).
+            t.from = if (fresh) iconScaleFor(zoom) else (t.property.get(view) ?: iconScaleFor(zoom))
+            t.property.setValue(view, t.from)
+            // A view joining a running zoom (the hotseat right after the workspace) keeps its clock.
+            if (!wasHome || home == null) startHome()
+        } else {
+            home?.cancel()
+            home = null
+            t.property.setValue(view, iconScaleFor(zoom))
+        }
+    }
+
+    private fun startHome() {
+        home?.cancel()
+        home = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = HOME_MS
+            interpolator = android.view.animation.Interpolator { x -> 1f - (1f - x) * (1f - x) * (1f - x) }
+            addUpdateListener { a ->
+                val p = a.animatedValue as Float
+                for ((view, target) in targets) target.property.setValue(view, target.from + (1f - target.from) * p)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (home !== animation) return
+                    home = null
+                    // Not from inside the animator's own end (re-entered it and overflowed the stack).
+                    if (!cancelled && towardHome) main.post { if (home == null && towardHome) end() }
+                }
+            })
+            start()
+        }
     }
 
     private fun onZoom(z: Float) {
         zoom = z
-        if (targets.isEmpty()) return
-        val scale = scaleFor(z)
+        if (targets.isEmpty() || home != null) return
+        val scale = iconScaleFor(z)
         for ((view, target) in targets) target.property.setValue(view, scale)
         if (z > 0f) zoomedOut = true
-        // Back at home: by Nothing's zoom, or by a gesture that skipped it.
+        // Back at home by a gesture that skipped Nothing's zoom.
         else if (towardHome || zoomedOut) end()
     }
 
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private var ending = false
+
     /** Stops following: scale 1 and the views' own pivots back. */
     fun end() {
+        if (ending) return
+        ending = true
+        try {
+            endInternal()
+        } finally {
+            ending = false
+        }
+    }
+
+    private fun endInternal() {
+        val running = home
+        home = null
+        running?.cancel()
         for ((view, target) in targets) {
             target.property.setValue(view, 1f)
             if (!target.pivotSet) view.resetPivot()
