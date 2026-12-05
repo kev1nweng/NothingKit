@@ -32,6 +32,15 @@ internal object LaunchIconLift {
     /** The floating view drawn here instead of in the launcher window. */
     private var lifted: View? = null
 
+    /**
+     * The anchor / window surface the layer is placed against. The one-layer blur re-creates its
+     * anchor when the window's layer changes (a launch can stop the launcher, whose surface is
+     * then replaced mid-animation): placed relative to a released anchor, the layer vanished
+     * while the launcher window no longer drew the icon.
+     */
+    private var placedAnchor: SurfaceControl? = null
+    private var placedBase: SurfaceControl? = null
+
     /** The lifted view's window root, whose next draw hides the layer again. */
     private var liftRoot: View? = null
 
@@ -72,13 +81,37 @@ internal object LaunchIconLift {
             stop()
             if (!fiv.isAttachedToWindow || !base.isValid || !anchor.isValid) return
             if (!start(fiv, base, anchor)) return
+        } else if (placedAnchor !== anchor || placedBase !== base) {
+            if (!base.isValid || !anchor.isValid) {
+                stop()
+                return
+            }
+            runCatching {
+                val sc = surface ?: return
+                SurfaceControl.Transaction().use { t ->
+                    place(t, sc, base, anchor)
+                    t.apply()
+                }
+            }.onFailure { ctx.logError("Launch icon lift: re-anchoring failed", it) }
         }
         val p = proxy ?: return
         p.alpha = fiv.alpha
         p.invalidate()
     }
 
-    /** Back to the launcher window (the blur left the one layer, or the launch ended). */
+    /** The blur moved to a new [anchor] under [base]: a lifted icon follows it at once. */
+    fun reanchor(base: SurfaceControl, anchor: SurfaceControl) {
+        if (lifted == null) return
+        runCatching {
+            val sc = surface ?: return
+            SurfaceControl.Transaction().use { t ->
+                place(t, sc, base, anchor)
+                t.apply()
+            }
+        }.onFailure { ctx.logError("Launch icon lift: re-anchoring failed", it) }
+    }
+
+        /** Back to the launcher window (the blur left the one layer, or the launch ended). */
     fun stop() {
         val fiv = lifted ?: return
         lifted = null
@@ -111,9 +144,7 @@ internal object LaunchIconLift {
         val view = proxy ?: return false
         // Shown with the layer's first frame of this icon (it still holds the last one's).
         val t = SurfaceControl.Transaction()
-        t.reparent(sc, base)
-        setRelativeLayer.invoke(t, sc, anchor, 1)
-        t.setPosition(sc, 0f, 0f)
+        place(t, sc, base, anchor)
         t.setVisibility(sc, true)
         val attached = view.rootSurfaceControl
         if (attached != null) {
@@ -128,6 +159,14 @@ internal object LaunchIconLift {
         fiv.addOnAttachStateChangeListener(detach)
         true
     }.onFailure { ctx.logError("Launch icon lift failed", it) }.getOrDefault(false)
+
+    private fun place(t: SurfaceControl.Transaction, sc: SurfaceControl, base: SurfaceControl, anchor: SurfaceControl) {
+        t.reparent(sc, base)
+        setRelativeLayer.invoke(t, sc, anchor, 1)
+        t.setPosition(sc, 0f, 0f)
+        placedAnchor = anchor
+        placedBase = base
+    }
 
     private fun ensureHost(fiv: View, w: Int, h: Int) {
         val context = fiv.context

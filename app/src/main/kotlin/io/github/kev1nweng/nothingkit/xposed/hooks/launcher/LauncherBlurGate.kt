@@ -411,6 +411,7 @@ internal object LauncherBlurGate {
                 }
                 anchor = layer
                 anchorParent = base.toString()
+                LaunchIconLift.reanchor(base, layer)
                 return layer
             } finally {
                 android.os.Trace.endSection()
