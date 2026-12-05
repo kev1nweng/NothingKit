@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.view.SurfaceControl
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -21,7 +22,7 @@ import kotlin.math.exp
  * The handoff now carries the launch's motion: the snapshot keeps moving at the launch's last
  * velocity (fitted over its last frames from the layer's `setMatrix` / `setWindowCrop`), decaying
  * like a critically damped spring, while the blend toward the gesture is the release spring from
- * rest ([LauncherAnimExpoHook.Release], 95% there with easeOutExpo) over [LauncherAnimExpoHook.DURATION_MS].
+ * rest ([ReleaseSpring], 95% there with easeOutExpo) over [LauncherAnimExpoHook.DURATION_MS].
  * The blend starts with zero slope, so the window leaves at the launch's speed and settles under
  * the finger. Matrix values per second; main thread except the layer history (locked).
  */
@@ -72,7 +73,7 @@ internal object LaunchHandoff {
         val getData = helper.getMethod("getData", Int::class.javaPrimitiveType)
         val simulator = ctx.findClass("com.android.quickstep.util.TaskViewSimulator")
         val dataField = simulator.getDeclaredField("mTransitionData").apply { isAccessible = true }
-        val release = LauncherAnimExpoHook.Release(0f)
+        val release = ReleaseSpring(0f)
         val totalSec = LauncherAnimExpoHook.DURATION_MS / 1000f
 
         recordLayers(ctx)

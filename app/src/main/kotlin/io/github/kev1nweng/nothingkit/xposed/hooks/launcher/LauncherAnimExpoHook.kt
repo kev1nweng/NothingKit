@@ -9,6 +9,7 @@ import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
+import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
@@ -26,7 +27,7 @@ import kotlin.math.pow
  *   440ms to settle. Each spring's per-frame step `SpringAnimation.updateValueAndVelocity` is
  *   replaced by a timed easeOutExpo toward the spring's current final position. A swipe home is released
  *   with the window's own measured speed ([WindowVelocity]) on a critically damped spring fitted
- *   to easeOutExpo ([Release]). The async variant
+ *   to easeOutExpo ([ReleaseSpring]). The async variant
  *   (obfuscated `z8.j`, its own spring engine with `z8.m` holders) gets the same treatment.
  * - Swipe release to recents or back to the app animates `mCurrentShift` with the duration and
  *   interpolator passed to `animateToProgressInternal` (300ms AccelerateDecelerate); both are replaced.
@@ -59,7 +60,7 @@ import kotlin.math.pow
  *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
  *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
  *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with
- *   the release spring ([Release]) carrying the finger's speed, over [DURATION_MS]. Atomic
+ *   the release spring ([ReleaseSpring]) carrying the finger's speed, over [DURATION_MS]. Atomic
  *   transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. Closing
  *   (ALL_APPS → NORMAL) is only filtered with the internal [FILTER_DRAWER_CLOSE] flag (off). The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
  *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
@@ -113,7 +114,7 @@ object LauncherAnimExpoHook : Hook {
         val rebase: Boolean,
         val soft: Boolean,
         val lead: Boolean,
-        var release: Release? = null,
+        var release: ReleaseSpring? = null,
         /** A crossfade ([crossfade]) instead of the window's curve. */
         val fade: Boolean = false,
     ) {
@@ -135,7 +136,7 @@ object LauncherAnimExpoHook : Hook {
             // moves of the target (the icon tracking the workspace) are just followed.
             if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
                 // From the speed it has (e.g. a window flying home turned back to the app).
-                release = if (elapsed > 0 && abs(target - current) > 1e-3f) Release(velocity / (target - current)) else null
+                release = if (elapsed > 0 && abs(target - current) > 1e-3f) ReleaseSpring(velocity / (target - current)) else null
                 from = current
                 elapsed = 0
             }
@@ -203,66 +204,12 @@ object LauncherAnimExpoHook : Hook {
     /** Longest frame [Timed.lead] shows ahead (a stalled frame isn't skipped twice). */
     private const val MAX_LEAD_MS = 17L
 
-    /** easeOutExpo's decay rate (1/s): its remaining distance is 2^(−10t/T) = e^(−λt). */
-    private val EXPO_RATE = 10f * ln(2f) * 1000f / DURATION_MS
-
-    /**
-     * A motion released with speed: a critically damped spring fitted to easeOutExpo.
-     *
-     * [rate0] is the speed toward the target over the distance left (1/s; negative moving away).
-     * easeOutExpo's remaining distance e^(−λt) is itself a critically damped spring, the one whose
-     * initial speed is λ × the distance: its start speed (≈14 × the distance per second, ≈15 px/ms
-     * for a window flying 1000px home) is fixed whatever the finger did, so a slower release jumped
-     * forward. Released at [u], the spring's remaining distance is (1 + (ω − u)t)e^(−ωt): position
-     * and speed continue the window's. ω is fitted so it is 95% there when easeOutExpo is, at
-     * T95 = ln 20 / λ ≈ 216ms ((1 + (ω − u)T95)e^(−ωT95) = 1/20, solved by Newton's method; exact,
-     * ω = λ, when u = λ): released from rest ω ≈ 1.58λ, 90% there at ≈178ms and 99% at ≈302ms
-     * (easeOutExpo 166 / 332ms). Fitting the settle instead (2^−10 left at [DURATION_MS], ω ≈ 1.34λ:
-     * 90% at ≈210ms) felt slow; fitting the total lag (∫ remaining dt = 1/λ, ω ≈ 2λ: 99% at ≈235ms)
-     * short and abrupt. A faster release (u > λ) is a quicker exponential (ω = u; ω < u would
-     * overshoot). Normalized like easeOutExpo to end at [DURATION_MS].
-     */
-    internal class Release(rate0: Float) {
-        val u = rate0.coerceIn(MIN_RELEASE_RATE, MAX_RELEASE_RATE)
-        val w = if (u >= EXPO_RATE) u else settlingRate(u)
-        private val norm = 1f - remaining(DURATION_MS / 1000f)
-
-        fun remaining(s: Float) = (1f + (w - u) * s) * exp(-w * s)
-
-        /** Share of the way done at [s] seconds. */
-        fun progress(s: Float) = (1f - remaining(s)) / norm
-
-        /** Its rate of change (1/s). */
-        fun rate(s: Float) = (u + w * (w - u) * s) * exp(-w * s) / norm
-    }
-
-    /**
-     * ω (1/s) for which a critically damped spring released at [u] (< λ) has 1/20 of its distance
-     * left when easeOutExpo has (T95 = ln 20 / λ): the root of ln(1 + (ω − u)T95) − ωT95 + ln 20
-     * above λ, by Newton's method from 3λ (the function is concave and negative there, so the
-     * steps fall monotonically onto the root; a few reach float precision).
-     */
-    private fun settlingRate(u: Float): Float {
-        val target = ln(20.0)
-        val t = target / EXPO_RATE
-        var w = 3.0 * EXPO_RATE
-        repeat(12) {
-            val a = 1.0 + (w - u) * t
-            val f = kotlin.math.ln(a) - w * t + target
-            val df = t / a - t
-            val next = w - f / df
-            if (abs(next - w) < 1e-6) return next.toFloat()
-            w = next
-        }
-        return w.toFloat()
-    }
+    /** easeOutExpo's decay rate (1/s). */
+    private val EXPO_RATE = ReleaseSpring.EXPO_RATE
 
     /** The dragged window's speed over the finger's (measured: its center ≈0.37× in a swipe home). */
     private const val WINDOW_FOLLOW = 0.37f
 
-    /** Release rates beyond these are clamped: twice easeOutExpo's start, either way. */
-    private val MAX_RELEASE_RATE = 2f * EXPO_RATE
-    private val MIN_RELEASE_RATE = -2f * EXPO_RATE
 
     /**
      * The finger's velocity (px/ms) of the swipe home being released, while its window springs are
@@ -320,7 +267,7 @@ object LauncherAnimExpoHook : Hook {
     /** The workspace / hotseat views still hidden by the gesture when it is released toward home. */
     private var hiddenAtRelease: List<View> = emptyList()
 
-    /** The released window's shrinking rate ([Release]), for the home screen's springs started with it. */
+    /** The released window's shrinking rate ([ReleaseSpring]), for the home screen's springs started with it. */
     @Volatile
     private var releaseRate = 0f
 
@@ -365,7 +312,7 @@ object LauncherAnimExpoHook : Hook {
             momentum -> releaseRate
             else -> null
         }
-        return Timed(current, target, slot.rebase, soft = rate == null, lead = slot.background, release = rate?.let(::Release))
+        return Timed(current, target, slot.rebase, soft = rate == null, lead = slot.background, release = rate?.let(::ReleaseSpring))
     }
 
     /**
@@ -505,7 +452,7 @@ object LauncherAnimExpoHook : Hook {
         }
 
         // Release: from where the drawer is shown (Nothing adds a frame of finger velocity), the
-        // release spring ([Release]) carrying the finger's speed (`velocity × mProgressMultiplier`
+        // release spring ([ReleaseSpring]) carrying the finger's speed (`velocity × mProgressMultiplier`
         // is progress per ms, as in `onDragEnd`), over [DURATION_MS] like the other releases.
         val multiplier = controller.getDeclaredField("mProgressMultiplier").apply { isAccessible = true }
         val complete = controller.declaredMethods.single { it.name == "updateSwipeCompleteAnimation" }
@@ -520,7 +467,7 @@ object LauncherAnimExpoHook : Hook {
                 val from = start ?: (animator.animatedValue as? Float) ?: 0f
                 // progress per ms, signed like the progress
                 val speed = (chain.getArg(3) as Float) * multiplier.getFloat(self)
-                val r = if (abs(end - from) > 1e-3f) Release(speed * 1000f / (end - from)) else Release(0f)
+                val r = if (abs(end - from) > 1e-3f) ReleaseSpring(speed * 1000f / (end - from)) else ReleaseSpring(0f)
                 val total = DURATION_MS / 1000f
                 animator.apply {
                     setFloatValues(from, end)
@@ -766,7 +713,7 @@ object LauncherAnimExpoHook : Hook {
                     releaseRate = EXPO_RATE
                     momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
                 }
-                val release = if (moving && abs(target - current) > 1e-3f) Release(v / (target - current)) else null
+                val release = if (moving && abs(target - current) > 1e-3f) ReleaseSpring(v / (target - current)) else null
                 Timed(current, target, rebase = true, soft = !moving, lead = false, release = release)
             }
             val (v, vel) = timed.step(current, target, chain.getArg(0) as Long)
@@ -804,7 +751,7 @@ object LauncherAnimExpoHook : Hook {
             if (target in SHIFT_RELEASES && finger != null && abs(to - from) > 1e-3f) runCatching {
                 val length = dragLength.getInt(chain.thisObject).toFloat()
                 if (length > 0f) {
-                    val r = Release(-finger.y / length * 1000f / (to - from))
+                    val r = ReleaseSpring(-finger.y / length * 1000f / (to - from))
                     val total = DURATION_MS / 1000f
                     args[3] = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
                 }
