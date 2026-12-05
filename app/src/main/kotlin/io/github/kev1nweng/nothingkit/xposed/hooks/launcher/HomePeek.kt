@@ -48,6 +48,7 @@ internal object HomePeek {
     var active = false
         private set
 
+
     private var workspaceScale: FloatProperty<*>? = null
     private var hotseatScale: FloatProperty<*>? = null
 

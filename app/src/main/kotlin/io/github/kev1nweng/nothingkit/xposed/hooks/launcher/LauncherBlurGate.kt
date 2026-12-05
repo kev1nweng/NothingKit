@@ -352,7 +352,9 @@ internal object LauncherBlurGate {
 
         private fun updateTraced(controller: Any, wanted: Boolean) {
             val base = baseField.get(controller) as android.view.SurfaceControl?
-            val on = wanted && base != null && base.isValid && !recentsShown(controller)
+            // Not under a swipe from an app ([HomePeek]): the one layer left the icons sharp there
+            // (only the wallpaper blurred), and they turned blurred at once when it went off.
+            val on = wanted && base != null && base.isValid && !recentsShown(controller) && !HomePeek.active
             val current = overrideField.get(controller)
             val mine = current != null && current === anchor
             // An override of AOSP's own (overview's live tile) is left alone.
@@ -429,7 +431,7 @@ internal object LauncherBlurGate {
             if (watched === decor) return
             watched = decor
             decor.viewTreeObserver.addOnPreDrawListener {
-                if (active && recentsShown(controller)) update(controller, false)
+                if (active && (recentsShown(controller) || HomePeek.active)) update(controller, false)
                 true
             }
         }
