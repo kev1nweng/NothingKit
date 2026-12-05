@@ -25,6 +25,9 @@ internal object WindowVelocity {
     private const val WINDOW_MS = 50L
     private const val SAMPLES = 8
 
+    /** Transforms of one layer closer than this belong to the same frame. */
+    private const val SAME_FRAME_NS = 2_000_000L
+
     /** Layers recorded per gesture at most (a handful get transforms while one drags). */
     private const val MAX_LAYERS = 16
 
@@ -77,14 +80,22 @@ internal object WindowVelocity {
                 val crop = chain.getArg(1) as? Rect
                 if (t != null && t.hasMatrix && crop != null && !crop.isEmpty) {
                     val s = t.s[0]
-                    val i = t.head
-                    t.time[i] = System.nanoTime()
+                    val now = System.nanoTime()
+                    // Each frame sets the layer twice, the first time still with the previous
+                    // frame's transform (≈0.2ms apart): a frame keeps its last sample only, or the
+                    // fit reads a frame's motion over no time.
+                    val prev = (t.head + SAMPLES - 1) % SAMPLES
+                    val sameFrame = t.count > 0 && now - t.time[prev] < SAME_FRAME_NS
+                    val i = if (sameFrame) prev else t.head
+                    t.time[i] = now
                     t.left[i] = t.tx[0] + s * crop.left
                     t.top[i] = t.ty[0] + s * crop.top
                     t.right[i] = t.tx[0] + s * crop.right
                     t.bottom[i] = t.ty[0] + s * crop.bottom
-                    t.head = (i + 1) % SAMPLES
-                    if (t.count < SAMPLES) t.count++
+                    if (!sameFrame) {
+                        t.head = (i + 1) % SAMPLES
+                        if (t.count < SAMPLES) t.count++
+                    }
                 }
             }
             chain.proceed()
@@ -103,26 +114,22 @@ internal object WindowVelocity {
     }
 
     /**
-     * The velocity (px/ms) of the left, top, right and bottom edges of the recorded window nearest
-     * to one centered at [centerX] with [width] (the release's start rect, a frame newer than the
-     * last sample: off by its last frame's motion at most), or null if none is close.
+     * The velocity (px/ms) of the left, top, right and bottom edges of the window the gesture
+     * dragged: the recorded layer updated last (with 3 frames at least), or null. Not matched by
+     * position: a fast swipe's release rect is a frame or more past the last sample (and snaps to
+     * the finger), ≈80px off at 15 px/ms.
      */
-    fun velocity(centerX: Float, width: Float): FloatArray? {
+    fun velocity(): FloatArray? {
         var best: Track? = null
-        var bestOff = 0.05f * width + 24f
         for (t in tracks.values) {
             if (t.count < 3) continue
-            val last = (t.head + SAMPLES - 1) % SAMPLES
-            val off = kotlin.math.abs((t.left[last] + t.right[last]) / 2f - centerX) +
-                kotlin.math.abs(t.right[last] - t.left[last] - width)
-            if (off < bestOff) {
-                best = t
-                bestOff = off
-            }
+            if (best == null || newest(t) > newest(best)) best = t
         }
         val t = best ?: return null
         return floatArrayOf(slope(t, t.left), slope(t, t.top), slope(t, t.right), slope(t, t.bottom))
     }
+
+    private fun newest(t: Track) = t.time[(t.head + SAMPLES - 1) % SAMPLES]
 
     /** Least-squares slope (px/ms) of [v] over the samples within [WINDOW_MS] of the newest. */
     private fun slope(t: Track, v: FloatArray): Float {

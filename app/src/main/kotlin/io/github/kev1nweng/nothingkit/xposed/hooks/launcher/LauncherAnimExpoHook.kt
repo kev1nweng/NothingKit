@@ -241,6 +241,9 @@ object LauncherAnimExpoHook : Hook {
         return w.toFloat()
     }
 
+    /** The dragged window's speed over the finger's (measured: its center ≈0.37× in a swipe home). */
+    private const val WINDOW_FOLLOW = 0.37f
+
     /** Release rates beyond these are clamped: twice easeOutExpo's start, either way. */
     private val MAX_RELEASE_RATE = 2f * EXPO_RATE
     private val MIN_RELEASE_RATE = -2f * EXPO_RATE
@@ -583,7 +586,7 @@ object LauncherAnimExpoHook : Hook {
                 fun rate(s: Any, perMs: Float): Float? = distance(s).takeIf { abs(it) >= 1e-3f }?.let { perMs * 1000f / it }
                 val startRect = startRectField.get(chain.thisObject) as android.graphics.RectF
                 val targetRect = targetRectField.get(chain.thisObject) as android.graphics.RectF
-                val window = WindowVelocity.velocity(value.getFloat(springs[0]), startRect.width())
+                val window = WindowVelocity.velocity()
                 if (window != null) {
                     // The window's own edges: center x, the tracked y (top / center / bottom), and
                     // the width, which the scale progress maps linearly to the target's.
@@ -596,11 +599,14 @@ object LauncherAnimExpoHook : Hook {
                     val dw = targetRect.width() - startRect.width()
                     val vs = if (abs(dw) >= 1f) (vr - vl) / dw else 0f
                     val y = rate(springs[1], vy) ?: EXPO_RATE
-                    listOf(rate(springs[0], (vl + vr) / 2f) ?: y, y, rate(springs[2], vs) ?: y)
+                    // The size only ever heads for the icon's: a window still growing back (or a
+                    // misread) would otherwise swell past its release size first.
+                    listOf(rate(springs[0], (vl + vr) / 2f) ?: y, y, (rate(springs[2], vs) ?: 0f).coerceAtLeast(0f))
                 } else {
-                    // Not recorded: the finger's (faster than the window, which follows it scaled).
-                    val y = rate(springs[1], finger.y) ?: EXPO_RATE
-                    listOf(rate(springs[0], finger.x) ?: y, y, y)
+                    // Not recorded: the finger's, scaled by how much slower the window follows it
+                    // (≈0.37); the size from rest (the finger rising says nothing about it).
+                    val y = rate(springs[1], finger.y * WINDOW_FOLLOW) ?: EXPO_RATE
+                    listOf(rate(springs[0], finger.x * WINDOW_FOLLOW) ?: y, y, 0f)
                 }
             }
             if (rates != null) {
