@@ -256,16 +256,14 @@ internal object LauncherBlurGate {
          * 0 only with a splash screen, which then left the icon's spot empty), its colors spread
          * around the app window, and under the window's fade-in it showed as a blurred ghost.
          * While the blur is on the one layer it crossfades with the window instead: alpha
-         * 1 − the window's alpha (`SpringAnimRunner.getWindowAlpha`, open mode: 0 → 1 over the
-         * first 15% of the spring, asked by `onUpdate` just before `updateParallelSurface` moves
-         * the icon), so it is gone once the window covers it, before the blur has grown.
+         * 1 − the window's alpha ([LaunchWindowFade]: the closing fade run backwards, asked by
+         * `onUpdate` before the icon moves), so it hands over to the window at the size and shape
+         * the window hands over to it when closing.
          * (Nothing's async surface icon, `a9.c`, is off in this build: `q9.a.f30356b` is false.)
          */
         private fun crossfadeLaunchIcon(ctx: HookContext) {
             val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
             val opening = floating.getDeclaredField("mIsOpening").apply { isAccessible = true }
-            val runner = ctx.findClass("com.android.launcher3.remoteanimations.SpringAnimRunner")
-            val mode = runner.getDeclaredField("mode").apply { isAccessible = true }
             val f = Float::class.javaPrimitiveType
 
             runCatching { LaunchIconLift.install(ctx, floating) }
@@ -274,17 +272,13 @@ internal object LauncherBlurGate {
             // A new launch's icon starts opaque, whatever the last window's alpha was.
             floating.declaredMethods.filter { it.name == "getFloatingIconView" && it.parameterCount == 7 }.forEach {
                 ctx.module.hook(it).intercept { chain ->
-                    if (chain.getArg(6) == true) windowAlpha = 0f
+                    if (chain.getArg(6) == true) LaunchWindowFade.openAlpha = 0f
                     val result = chain.proceed()
                     (result as? android.view.View)?.let(::lift)
                     result
                 }
             }
-            ctx.module.hook(runner.getMethod("getWindowAlpha", f)).intercept { chain ->
-                val result = chain.proceed()
-                if (mode.getInt(chain.thisObject) == OPEN_MODE) windowAlpha = result as Float
-                result
-            }
+            LaunchWindowFade.install(ctx)
             val update = floating.getMethod(
                 "update", f, android.graphics.RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             )
@@ -293,7 +287,7 @@ internal object LauncherBlurGate {
                     chain.proceed()
                 } else {
                     val args = chain.args.toTypedArray()
-                    args[0] = 1f - windowAlpha
+                    args[0] = 1f - LaunchWindowFade.openAlpha
                     chain.proceed(args)
                 }
                 lift(chain.thisObject as android.view.View)
@@ -310,12 +304,6 @@ internal object LauncherBlurGate {
             val anchor = anchor
             if (active && base != null && anchor != null) LaunchIconLift.follow(fiv, base, anchor) else LaunchIconLift.stop()
         }
-
-        /** The opening window's alpha in the current launch; main thread. */
-        private var windowAlpha = 0f
-
-        /** `SpringAnimRunner.mode` of an app opening (its window fades in). */
-        private val OPEN_MODE = 0
 
         /** A replaced anchor, removed once the override has moved off it. */
         private var stale: android.view.SurfaceControl? = null
