@@ -54,7 +54,7 @@ import kotlin.math.pow
  *   fade is driven like the window's, on the same [DURATION_MS] easeOutExpo; the zoom follows the
  *   wallpaper's instead ([WallpaperZoomFollow]), so icons and wallpaper shrink as one picture.
  *   Transitions that start from rest (app launch, home/back button, recents card tap) ease in
- *   over their first ≈60ms (the shared spring from rest); those carrying a swipe's velocity start moving.
+ *   over their first 40ms ([softExpo]); those carrying a swipe's velocity keep plain easeOutExpo.
  *   What the launcher draws (zoom, fade, depth/blur) is shown a frame ahead to meet the window.
  * - App drawer open/close. While dragging, `updateProgress` is rate-limited ([MAX_DRAG_SPEED]) so a
  *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
@@ -74,23 +74,37 @@ object LauncherAnimExpoHook : Hook {
 
     const val DURATION_MS = 500L
 
-    /**
-     * The window transitions' curve ([ReleaseSpring]): already moving ([MOVING], the gesture's
-     * window) or from rest ([REST], a tap: easeOutExpo started at its top speed, so a launch's
-     * start-up hiccups landed on its biggest steps).
-     */
-    private fun easeOutExpo(t: Float): Float = ReleaseSpring.MOVING.at(t)
+    private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
     private object EaseOutExpo : Interpolator {
         override fun getInterpolation(input: Float) = easeOutExpo(input)
     }
 
+    /**
+     * easeOutExpo starts at its top speed (15% of the way in the first 120Hz frame, 43% in 40ms), so
+     * a launch's start-up hiccups (the display switching to 120Hz, a late first frame) landed on its
+     * biggest steps and the whole screen jumped. Starting from rest, its time instead ramps in over
+     * [SOFT_RAMP] of the duration (speed rising linearly), then runs as easeOutExpo: the same tail,
+     * ≈20ms later. Returns the value and its derivative (per unit time).
+     */
+    private fun softExpo(t: Float): Pair<Float, Float> {
+        val r = SOFT_RAMP
+        val norm = 1f - r / 2f
+        val (w, dw) = if (t < r) t * t / (2f * r) to t / r else t - r / 2f to 1f
+        val u = w / norm
+        if (u >= 1f) return 1f to 0f
+        return easeOutExpo(u) to 10f * ln(2f) * 2f.pow(-10f * u) * dw / norm
+    }
+
+    /** Share of the duration over which [softExpo] ramps up: 40ms of 500. */
+    private const val SOFT_RAMP = 0.08f
+
     private object SoftExpo : Interpolator {
-        override fun getInterpolation(input: Float) = ReleaseSpring.REST.at(input)
+        override fun getInterpolation(input: Float) = if (input >= 1f) 1f else softExpo(input).first
     }
 
     /**
-     * A spring being driven by time instead of physics. [soft]: from rest instead of moving
+     * A spring being driven by time instead of physics. [soft]: [softExpo] instead of easeOutExpo
      * (no momentum to carry). [lead]: shown a frame ahead, for what the launcher draws itself (its
      * buffers reach the screen a frame after the window's transactions, which SystemUI applies).
      */
@@ -149,14 +163,24 @@ object LauncherAnimExpoHook : Hook {
                 velocity = (target - from) * r.rate(sec)
                 return
             }
-            val curve = if (soft) ReleaseSpring.REST else ReleaseSpring.MOVING
-            value = from + (target - from) * curve.at(t)
-            velocity = (target - from) * curve.rateAt(t) * 1000f / DURATION_MS
+            val p: Float
+            val dp: Float
+            if (soft) {
+                val (sp, sdp) = softExpo(t)
+                p = sp
+                dp = sdp
+            } else {
+                p = easeOutExpo(t)
+                dp = TEN_LN2 * 2f.pow(-10f * t)
+            }
+            value = from + (target - from) * p
+            velocity = (target - from) * dp * 1000f / DURATION_MS
         }
 
         val done get() = elapsed >= DURATION_MS
     }
 
+    private val TEN_LN2 = 10f * ln(2f)
 
     /**
      * The home screen's fade (Nothing's `y8.w` alpha spring) runs a smoothstep over this part of
