@@ -114,6 +114,8 @@ object LauncherAnimExpoHook : Hook {
         val soft: Boolean,
         val lead: Boolean,
         var release: Release? = null,
+        /** A crossfade ([crossfade]) instead of the window's curve. */
+        val fade: Boolean = false,
     ) {
         var elapsed = 0L
 
@@ -148,6 +150,12 @@ object LauncherAnimExpoHook : Hook {
                 velocity = 0f
                 return
             }
+            if (fade) {
+                val u = (t / CROSSFADE_PART).coerceAtMost(1f)
+                value = from + (target - from) * u * u * (3f - 2f * u)
+                velocity = if (u >= 1f) 0f else (target - from) * 6f * u * (1f - u) / CROSSFADE_PART * 1000f / DURATION_MS
+                return
+            }
             release?.let { r ->
                 val sec = shown / 1000f
                 value = from + (target - from) * r.progress(sec)
@@ -172,6 +180,13 @@ object LauncherAnimExpoHook : Hook {
     }
 
     private val TEN_LN2 = 10f * ln(2f)
+
+    /**
+     * The home screen's fade (Nothing's `y8.w` alpha spring) runs a smoothstep over this part of
+     * [DURATION_MS]: on the window's easeOutExpo the icons were half in after ≈50ms, a pop rather
+     * than a crossfade with the window flying onto them.
+     */
+    private const val CROSSFADE_PART = 0.7f
 
     private val frameInterval by lazy {
         runCatching { android.view.Choreographer::class.java.getMethod("getFrameIntervalNanos") }.getOrNull()
@@ -254,6 +269,9 @@ object LauncherAnimExpoHook : Hook {
      */
     private var releasing: android.graphics.PointF? = null
 
+    /** The workspace / hotseat views still hidden by the gesture when it is released toward home. */
+    private var hiddenAtRelease: List<View> = emptyList()
+
     /** The released window's shrinking rate ([Release]), for the home screen's springs started with it. */
     @Volatile
     private var releaseRate = 0f
@@ -269,6 +287,9 @@ object LauncherAnimExpoHook : Hook {
         val background: Boolean = false,
         val window: Boolean = false,
         val release: Float? = null,
+        /** Nothing's home-screen fade: a crossfade from [from] (else the spring's value). */
+        val fade: Boolean = false,
+        val from: Float? = null,
     ) {
         var timed: Timed? = null
     }
@@ -284,6 +305,7 @@ object LauncherAnimExpoHook : Hook {
 
     /** The curve for [slot]'s spring on its first step, at [velocity]. */
     private fun newTimed(slot: Slot, current: Float, target: Float, velocity: Float): Timed {
+        if (slot.fade) return Timed(slot.from ?: current, target, rebase = false, soft = false, lead = true, fade = true)
         if (!slot.window && !slot.background) {
             // Recents reflow: the dismiss's own motion carries on.
             return Timed(current, target, slot.rebase, soft = false, lead = false)
@@ -313,6 +335,7 @@ object LauncherAnimExpoHook : Hook {
     override fun install(ctx: HookContext) {
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { LaunchWindowFade.install(ctx) }.onFailure { ctx.logError("Opening window fade unchanged", it) }
+        runCatching { WindowModeTip.install(ctx) }.onFailure { ctx.logError("Small-window tip unchanged", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
         runCatching { hookDepthSpring(ctx) }.onFailure { ctx.logError("Depth spring hook failed; wallpaper zoom keeps Nothing's spring", it) }
@@ -512,14 +535,21 @@ object LauncherAnimExpoHook : Hook {
         val scaleSpring = zoom.field("scaleSpring")
         val fade = zoom.method("fade")
         val scale = zoom.method("scale")
-        // Each call restarts the curve from where the view is.
+        val viewField = fade.declaringClass.declaredFields.first { it.type == View::class.java }.apply { isAccessible = true }
+        // Each call restarts the curve from where the view is. Released toward home, the icons
+        // were hidden for the gesture, but Nothing first sets the home state at once (alpha 1) and
+        // then fades from 0.5 because the alpha is 1: they fade from where the gesture left them.
         ctx.module.hook(fade).intercept { chain ->
+            val view = viewField.get(chain.thisObject) as? View
+            val hidden = view != null && hiddenAtRelease.any { it === view }
             val result = chain.proceed()
-            alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false, background = true) }
+            if (hidden) view!!.alpha = 0f
+            alphaSpring.get(chain.thisObject)?.let {
+                driven[it] = Slot(rebase = false, background = true, fade = true, from = if (hidden) 0f else null)
+            }
             result
         }
         // The zoom follows the wallpaper's (the launcher's depth) instead of its own spring.
-        val viewField = fade.declaringClass.declaredFields.first { it.type == View::class.java }.apply { isAccessible = true }
         WallpaperZoomFollow.install(ctx)
         ctx.module.hook(scale).intercept { chain ->
             val result = chain.proceed()
@@ -709,6 +739,10 @@ object LauncherAnimExpoHook : Hook {
         val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
         // animateToProgressInternal(start, end, duration, interpolator, endTarget, velocity)
         val method = handler.declaredMethods.single { it.name == "animateToProgressInternal" && it.parameterCount == 6 }
+        val container = handler.getDeclaredField("mContainer").apply { isAccessible = true }
+        val launcherClass = ctx.findClass("com.android.launcher3.Launcher")
+        val getWorkspace = launcherClass.getMethod("getWorkspace")
+        val getHotseat = launcherClass.getMethod("getHotseat")
         ctx.module.hook(method).intercept { chain ->
             val args = chain.args.toTypedArray()
             args[2] = DURATION_MS
@@ -716,10 +750,15 @@ object LauncherAnimExpoHook : Hook {
             // Read when the window springs start, after the launcher adjusted it for the orientation.
             releasing = args[5] as? android.graphics.PointF
             WindowVelocity.end()
+            hiddenAtRelease = runCatching {
+                val launcher = container.get(chain.thisObject)
+                listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View).filter { it.alpha == 0f }
+            }.getOrDefault(emptyList())
             try {
                 chain.proceed(args)
             } finally {
                 releasing = null
+                hiddenAtRelease = emptyList()
             }
         }
         runCatching {

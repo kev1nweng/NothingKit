@@ -218,7 +218,7 @@ internal object LauncherBlurGate {
      * `mBaseSurfaceOverride`, which then takes the blur instead of the window's background) is
      * anchored under an empty layer on top of the launcher's own children, so SurfaceFlinger blurs
      * the icons and the wallpaper together. Off in the drawer, while arranging and around overview
-     * (its cards are drawn in the launcher window and must stay sharp): there the wallpaper
+     * (its cards, and the small-window tip, are drawn in the launcher window and must stay sharp): there the wallpaper
      * blurs behind the window and the icons with their own `RenderEffect`, as before.
      */
     private class OneLayerBlur(ctx: HookContext, depthController: Class<*>) {
@@ -369,7 +369,28 @@ internal object LauncherBlurGate {
                 recentsOf = if (recents != null) launcher else null
             }
             val recents = recents
-            return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f
+            return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f ||
+                tipShown(launcher)
+        }
+
+        /**
+         * Nothing's small-window tip (`overview_tip`, in the drag layer under the cards) shows
+         * while a swipe up from an app holds high, before the cards do: on the one layer it was
+         * blurred with the home screen.
+         */
+        private var tipOf: Any? = null
+        private var tip: android.view.View? = null
+
+        private fun tipShown(launcher: Any?): Boolean {
+            if (tipOf !== launcher) {
+                tip = runCatching {
+                    val activity = launcher as android.app.Activity
+                    val id = activity.resources.getIdentifier("overview_tip", "id", activity.packageName)
+                    if (id != 0) activity.findViewById<android.view.View>(id) else null
+                }.getOrNull()
+                tipOf = launcher
+            }
+            return tip?.visibility == android.view.View.VISIBLE
         }
 
         private var watched: android.view.View? = null
