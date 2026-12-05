@@ -170,11 +170,12 @@ internal object LauncherBlurGate {
             val outer = applyingDrawer
             val outerOverview = applyingFromOverview
             val outerArrange = applyingArrange
-            applyingDrawer = drawer && inDrawer(chain.thisObject)
-            applyingFromOverview = stableOf?.invoke(chain.thisObject) === overview
-            applyingArrange = statesOf?.invoke(chain.thisObject)?.any { it in arrange } == true
+            // Called every frame while the depth moves: the state manager is asked once.
+            val states = statesOf?.invoke(chain.thisObject).orEmpty()
+            applyingDrawer = drawer && allApps in states
+            applyingFromOverview = states.getOrNull(2) === overview
+            applyingArrange = states.any { it in arrange }
             if (unify != null && !unify.switching) runCatching {
-                val states = statesOf?.invoke(chain.thisObject).orEmpty()
                 unify.update(chain.thisObject, !applyingDrawer && !applyingArrange && overview !in states)
             }.onFailure { ctx.logError("One-layer launcher blur failed", it) }
             try {
@@ -346,8 +347,17 @@ internal object LauncherBlurGate {
             }
         }
 
+        /** The launcher's RecentsView (one per activity), asked every frame. */
+        private var recentsOf: Any? = null
+        private var recents: android.view.View? = null
+
         private fun recentsShown(controller: Any): Boolean {
-            val recents = runCatching { overviewPanel.invoke(container.get(controller)) as android.view.View? }.getOrNull()
+            val launcher = container.get(controller)
+            if (recentsOf !== launcher) {
+                recents = runCatching { overviewPanel.invoke(launcher) as android.view.View? }.getOrNull()
+                recentsOf = if (recents != null) launcher else null
+            }
+            val recents = recents
             return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f
         }
 

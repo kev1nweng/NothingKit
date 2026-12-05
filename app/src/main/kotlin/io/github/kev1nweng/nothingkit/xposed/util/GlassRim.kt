@@ -96,7 +96,16 @@ object GlassRim {
     private fun stroke(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, cornerRadii: FloatArray, inset: Float, paint: Paint) {
         rect.set(left + inset, top + inset, right - inset, bottom - inset)
         if (rect.width() <= 0f || rect.height() <= 0f) return
-        for (i in 0 until 8) radii[i] = (cornerRadii.getOrElse(i) { 0f } - inset).coerceAtLeast(0f)
+        var uniform = true
+        for (i in 0 until 8) {
+            radii[i] = (cornerRadii.getOrElse(i) { 0f } - inset).coerceAtLeast(0f)
+            if (radii[i] != radii[0]) uniform = false
+        }
+        // One corner radius (most callers): a round rect records far cheaper than a path.
+        if (uniform) {
+            canvas.drawRoundRect(rect, radii[0], radii[0], paint)
+            return
+        }
         path.rewind()
         path.addRoundRect(rect, radii, Path.Direction.CW)
         canvas.drawPath(path, paint)

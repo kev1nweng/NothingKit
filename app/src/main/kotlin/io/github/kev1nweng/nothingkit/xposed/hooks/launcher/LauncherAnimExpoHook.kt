@@ -109,6 +109,16 @@ object LauncherAnimExpoHook : Hook {
 
         /** Advances by [dt] ms toward [target]; returns the new value and velocity (units/s). */
         fun step(current: Float, target: Float, dt: Long): Pair<Float, Float> {
+            stepInto(current, target, dt)
+            return value to velocity
+        }
+
+        /** The last [stepInto]'s value and velocity. */
+        var value = 0f
+        var velocity = 0f
+
+        /** [step] without boxing: the result is in [value] / [velocity]. */
+        fun stepInto(current: Float, target: Float, dt: Long) {
             // A real retarget (e.g. reverseToOpen) restarts the curve from where we are; small
             // moves of the target (the icon tracking the workspace) are just followed.
             if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
@@ -119,13 +129,29 @@ object LauncherAnimExpoHook : Hook {
             elapsed += dt
             val shown = if (lead) elapsed + dt.coerceAtMost(MAX_LEAD_MS) else elapsed
             val t = shown.toFloat() / DURATION_MS
-            if (t >= 1f) return target to 0f
-            val (p, dp) = if (soft) softExpo(t) else easeOutExpo(t) to 10f * ln(2f) * 2f.pow(-10f * t)
-            return from + (target - from) * p to (target - from) * dp * 1000f / DURATION_MS
+            if (t >= 1f) {
+                value = target
+                velocity = 0f
+                return
+            }
+            val p: Float
+            val dp: Float
+            if (soft) {
+                val (sp, sdp) = softExpo(t)
+                p = sp
+                dp = sdp
+            } else {
+                p = easeOutExpo(t)
+                dp = TEN_LN2 * 2f.pow(-10f * t)
+            }
+            value = from + (target - from) * p
+            velocity = (target - from) * dp * 1000f / DURATION_MS
         }
 
         val done get() = elapsed >= DURATION_MS
     }
+
+    private val TEN_LN2 = 10f * ln(2f)
 
     /** Longest frame [Timed.lead] shows ahead (a stalled frame isn't skipped twice). */
     private const val MAX_LEAD_MS = 17L
@@ -435,6 +461,8 @@ object LauncherAnimExpoHook : Hook {
         val forceClass = force.type
         val getFinal = forceClass.getMethod("getFinalPosition")
         val setFinal = forceClass.getMethod("setFinalPosition", Float::class.javaPrimitiveType)
+        // Read every frame: the field (a double in androidx) is cheaper than a reflective call.
+        val finalField = runCatching { forceClass.field("mFinalPosition").takeIf { it.type == Double::class.javaPrimitiveType } }.getOrNull()
         val update = spring.getDeclaredMethod("updateValueAndVelocity", Long::class.javaPrimitiveType)
 
         ctx.module.hook(update).intercept { chain ->
@@ -450,12 +478,12 @@ object LauncherAnimExpoHook : Hook {
                 setFinal.invoke(f, p)
                 pending.setFloat(anim, Float.MAX_VALUE)
             }
-            val target = slot.fixedTarget ?: getFinal.invoke(f) as Float
+            val target = slot.fixedTarget ?: finalField?.getDouble(f)?.toFloat() ?: getFinal.invoke(f) as Float
             val current = value.getFloat(anim)
             val timed = slot.timed ?: newTimed(slot, current, target, velocity.getFloat(anim)).also { slot.timed = it }
-            val (v, vel) = timed.step(current, target, chain.getArg(0) as Long)
-            value.setFloat(anim, v.coerceIn(min.getFloat(anim), max.getFloat(anim)))
-            velocity.setFloat(anim, vel)
+            timed.stepInto(current, target, chain.getArg(0) as Long)
+            value.setFloat(anim, timed.value.coerceIn(min.getFloat(anim), max.getFloat(anim)))
+            velocity.setFloat(anim, timed.velocity)
             if (timed.done) {
                 driven.remove(anim)
                 true

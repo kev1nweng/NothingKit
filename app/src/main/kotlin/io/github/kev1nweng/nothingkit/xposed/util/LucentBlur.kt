@@ -69,6 +69,7 @@ class LucentBlur(
         var radius = -1
         var shown = false
         var fadeStart = -1L
+        var corner = Float.NaN
     }
 
     /** Frosted drawable → its blur; main thread. */
@@ -105,8 +106,14 @@ class LucentBlur(
     private val preDraw = ViewTreeObserver.OnPreDrawListener { runCatching { sync() }; true }
     private var pending = false
     private val recheck = Choreographer.FrameCallback { pending = false; runCatching { sync() } }
+
+    /**
+     * Whether the last [sync] met a Compose holder above a region: only Compose updates alphas
+     * while drawing, so only then is a drawn frame followed by another check.
+     */
+    private var composeAbove = true
     private val onDraw = ViewTreeObserver.OnDrawListener {
-        if (!pending) {
+        if (!pending && composeAbove && blurs.isNotEmpty()) {
             pending = true
             Choreographer.getInstance().postFrameCallback(recheck)
         }
@@ -154,9 +161,16 @@ class LucentBlur(
         }
     }
 
-    private fun owner(canvas: Canvas, drawable: Drawable): View? =
-        runCatching { hostView?.get(nodeHost?.get(canvasNode?.get(canvas))) as? View }.getOrNull()
-            ?: drawable.callback as? View
+    private fun owner(canvas: Canvas, drawable: Drawable): View? {
+        val fromNode = try {
+            canvasNode?.get(canvas)?.let { node -> nodeHost?.get(node) }?.let { host -> hostView?.get(host) } as? View
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        return fromNode ?: drawable.callback as? View
+    }
 
     private fun hookDrawable(frosted: Class<*>) {
         val access = Access(field(frosted, "backdrop"), field(frosted, "clipRadius"), field(frosted, "tintPaint"), field(frosted, "paint"))
@@ -191,8 +205,11 @@ class LucentBlur(
                         view.viewTreeObserver.addOnDrawListener(onDraw)
                     }
                     blur.drawable.bounds = self.bounds
-                    setCorner.invoke(blur.drawable, corner)
-                    apply(self, blur, view)
+                    if (corner != blur.corner) {
+                        setCorner.invoke(blur.drawable, corner)
+                        blur.corner = corner
+                    }
+                    apply(self, blur, view, null)
                     blur.drawable.draw(canvas)
                 }
                 rect.set(self.bounds)
@@ -209,22 +226,46 @@ class LucentBlur(
         setXfermode.invoke(it, PorterDuffXfermode(PorterDuff.Mode.SRC_OVER))
     }
 
+    /** The [sync] pass's clock, or -1 outside one. */
+    private var passNow = -1L
+
+    /** Ancestor → the alpha from it up to the root, for one [sync] pass (cards share ancestors). */
+    private val passAlpha = java.util.IdentityHashMap<View, Float>()
+    private val chain = ArrayList<View>()
+    private val chainAlpha = FloatArray(64)
+
     /** Before each frame: regions follow every alpha above them. */
     private fun sync() {
-        for ((frosted, blur) in blurs.entries.toList()) {
-            val view = blur.owner.get() ?: continue
-            if (!view.isAttachedToWindow) continue
-            if (apply(frosted, blur, view)) frosted.invalidateSelf()
+        if (blurs.isEmpty()) return
+        composeAbove = false
+        passNow = android.os.SystemClock.uptimeMillis()
+        try {
+            // In place (a copy of a WeakHashMap's entries cost more than the walk): nothing here
+            // changes the map, and invalidateSelf only schedules a redraw.
+            val it = blurs.entries.iterator()
+            while (it.hasNext()) {
+                val (frosted, blur) = it.next()
+                val view = blur.owner.get()
+                if (view == null) {
+                    it.remove()
+                    continue
+                }
+                if (!view.isAttachedToWindow) continue
+                if (apply(frosted, blur, view, passAlpha)) frosted.invalidateSelf()
+            }
+        } finally {
+            passAlpha.clear()
+            passNow = -1
         }
     }
 
-    /** Sets the region's alpha / radius; true if they changed. */
-    private fun apply(frosted: Drawable, blur: Blur, view: View): Boolean {
+    /** Sets the region's alpha / radius; true if they changed. [memo]: see [passAlpha]. */
+    private fun apply(frosted: Drawable, blur: Blur, view: View, memo: java.util.IdentityHashMap<View, Float>?): Boolean {
         val paintAlpha = (blur.access.paint.get(frosted) as Paint).alpha
-        val target = (paintAlpha * effectiveAlpha(view)).toInt().coerceIn(0, 255)
+        val target = (paintAlpha * effectiveAlpha(view, memo)).toInt().coerceIn(0, 255)
         var fade = 1f
         if (fadeInMs > 0) {
-            val now = android.os.SystemClock.uptimeMillis()
+            val now = if (passNow >= 0) passNow else android.os.SystemClock.uptimeMillis()
             if (target == 0) {
                 blur.shown = false
                 blur.fadeStart = -1
@@ -256,23 +297,52 @@ class LucentBlur(
      * followed through its ghost, so its region keeps blurring instead of the card showing its bare
      * tint until the ghost goes away.
      */
-    private fun effectiveAlpha(view: View): Float {
-        var alpha = 1f
+    private fun effectiveAlpha(view: View, memo: java.util.IdentityHashMap<View, Float>?): Float {
+        // Walks up until an ancestor already known in this pass, noting each view's own factor,
+        // then fills in the products top-down so the next card under the same ancestors stops early.
+        chain.clear()
+        var above = 1f
         var v: View? = view
+        var n = 0
         while (v != null) {
-            val ghost = runCatching { ghostView?.get(v) as? View }.getOrNull()
-            if (ghost != null) {
-                alpha *= v.alpha
-                v = ghost
-                continue
+            val known = memo?.get(v)
+            if (known != null) {
+                above = known
+                break
             }
-            if (v.visibility != View.VISIBLE) return 0f
-            alpha *= v.alpha * v.transitionAlpha
-            composeAlpha?.let { alpha *= it(v!!) }
-            val parent = v.parent
-            v = if (overlayGroup?.isInstance(parent) == true) overlayHost?.get(parent) as? View else parent as? View
+            var own: Float
+            val ghost = try { ghostView?.get(v) as? View } catch (_: IllegalAccessException) { null }
+            val next: View?
+            if (ghost != null) {
+                own = v.alpha
+                next = ghost
+            } else {
+                own = if (v.visibility != View.VISIBLE) 0f else v.alpha * v.transitionAlpha
+                val compose = composeAlpha
+                if (compose != null && own != 0f) {
+                    val c = compose(v)
+                    if (c != NOT_COMPOSE) {
+                        composeAbove = true
+                        own *= c
+                    }
+                }
+                val parent = v.parent
+                next = if (overlayGroup?.isInstance(parent) == true) overlayHost?.get(parent) as? View else parent as? View
+            }
+            if (n < chainAlpha.size) {
+                chain.add(v)
+                chainAlpha[n++] = own
+            } else {
+                above *= own
+            }
+            v = next
         }
-        return alpha.coerceIn(0f, 1f)
+        for (i in n - 1 downTo 0) {
+            above *= chainAlpha[i]
+            memo?.put(chain[i], above)
+        }
+        chain.clear()
+        return above.coerceIn(0f, 1f)
     }
 
     private val ghostView = runCatching { field(View::class.java, "mGhostView") }.getOrNull()
@@ -294,7 +364,7 @@ class LucentBlur(
         val graphicsLayer = field(ownerLayer, "graphicsLayer")
         val layerAlpha = ctx.findClass("androidx.compose.ui.graphics.layer.GraphicsLayer").getMethod("getAlpha")
         return reader@{ v ->
-            if (!holder.isInstance(v)) return@reader 1f
+            if (!holder.isInstance(v)) return@reader NOT_COMPOSE
             var alpha = 1f
             var n = getNode.invoke(v)
             while (n != null) {
@@ -352,6 +422,9 @@ class LucentBlur(
 
     companion object {
         const val DRAWABLE = "com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable"
+
+        /** [composeAlphaReader]'s answer for a view that isn't an `AndroidViewHolder` (factor 1). */
+        private const val NOT_COMPOSE = -1f
 
         /** The activity [context] belongs to, if any. */
         fun activityOf(context: Context): Activity? {
