@@ -70,7 +70,64 @@ internal object LaunchIconLift {
         ctx.module.hook(floating.getDeclaredMethod("dispatchDraw", Canvas::class.java)).intercept { chain ->
             if (lifted === chain.thisObject && proxyReady && !drawingProxy) null else chain.proceed()
         }
+        runCatching {
+            val finish = floating.declaredMethods.single { it.name == "finish" && it.parameterCount == 1 }
+                .apply { isAccessible = true }
+            ctx.module.hook(finish).intercept { chain ->
+                val fiv = chain.thisObject as View
+                if (finishing || lifted !== fiv || !proxyReady || !land(fiv) { finishNow(finish, fiv, chain.getArg(0)) }) {
+                    chain.proceed()
+                } else {
+                    null
+                }
+            }
+        }.onFailure { ctx.logError("Launch icon lift: landing not synced", it) }
     }
+
+    /** Set while a deferred `FloatingIconView.finish` runs (it then proceeds as usual). */
+    private var finishing = false
+
+    private fun finishNow(finish: java.lang.reflect.Method, fiv: View, dragLayer: Any?) {
+        if (lifted === fiv) {
+            lifted = null
+            proxyReady = false
+            liftRoot = null
+            fiv.removeOnAttachStateChangeListener(detach)
+        }
+        finishing = true
+        try {
+            finish.invoke(fiv, dragLayer)
+        } catch (e: ReflectiveOperationException) {
+            ctx.logError("Launch icon lift: finishing the floating icon failed", e)
+        } finally {
+            finishing = false
+        }
+    }
+
+    /**
+     * The launch ended (`FloatingIconView.finish`, right after the original icon is shown
+     * again): removing the floating view now would make the layer redraw empty, and that frame
+     * could reach the screen before the launcher's frame with the icon back in place (the icon
+     * vanished for a frame). Instead the layer keeps drawing it, is hidden with the launcher's
+     * next frame, and [done] removes the floating view once SurfaceFlinger has applied that.
+     */
+    private fun land(fiv: View, done: () -> Unit): Boolean = runCatching {
+        val sc = surface?.takeIf { it.isValid } ?: return false
+        val root = liftRoot?.takeIf { it.isAttachedToWindow } ?: return false
+        val attached = root.rootSurfaceControl ?: return false
+        var ran = false
+        val run = Runnable {
+            if (ran) return@Runnable
+            ran = true
+            done()
+        }
+        val t = SurfaceControl.Transaction().setVisibility(sc, false)
+        t.addTransactionCommittedListener(fiv.context.mainExecutor) { run.run() }
+        attached.applyTransactionOnDraw(t)
+        root.invalidate()
+        root.postDelayed(run, LAND_TIMEOUT_MS)
+        true
+    }.onFailure { ctx.logError("Launch icon lift: landing failed", it) }.getOrDefault(false)
 
     /**
      * Each frame of a launch while the blur is on the one layer: [fiv] is drawn above [anchor]
@@ -111,7 +168,7 @@ internal object LaunchIconLift {
         }.onFailure { ctx.logError("Launch icon lift: re-anchoring failed", it) }
     }
 
-        /** Back to the launcher window (the blur left the one layer, or the launch ended). */
+    /** Back to the launcher window (the blur left the one layer, or the launch ended). */
     fun stop() {
         val fiv = lifted ?: return
         lifted = null
@@ -243,6 +300,9 @@ internal object LaunchIconLift {
             }
         }
     }
+
+    /** Removes the floating view anyway if the launcher draws no frame to hide the layer with. */
+    private const val LAND_TIMEOUT_MS = 100L
 
     /** `WindowManager.LayoutParams.INPUT_FEATURE_NO_INPUT_CHANNEL` (hidden). */
     private const val INPUT_FEATURE_NO_INPUT_CHANNEL = 1 shl 1
