@@ -214,13 +214,13 @@ object LauncherAnimExpoHook : Hook {
      * initial speed is λ × the distance: its start speed (≈14 × the distance per second, ≈15 px/ms
      * for a window flying 1000px home) is fixed whatever the finger did, so a slower release jumped
      * forward. Released at [u], the spring's remaining distance is (1 + (ω − u)t)e^(−ωt): position
-     * and speed continue the window's. ω is fitted so it settles exactly as easeOutExpo does: at
-     * [DURATION_MS] the same 2^−10 of the distance is left ((1 + (ω − u)T)e^(−ωT) = 2^−10, solved
-     * by Newton's method; exact, ω = λ, when u = λ). Released from rest that is ω ≈ 1.34λ: speed
-     * peaks ≈55ms in at half easeOutExpo's start, 99% there at ≈360ms (easeOutExpo 332ms).
-     * (Fitting the total lag instead, ∫ remaining dt = 1/λ, needed ω ≈ 2λ: 99% there at ≈235ms, which
-     * read as short and abrupt.) A faster release (u > λ) is a quicker exponential (ω = u; ω < u
-     * would overshoot). Normalized like easeOutExpo to end at [DURATION_MS].
+     * and speed continue the window's. ω is fitted so it is 95% there when easeOutExpo is, at
+     * T95 = ln 20 / λ ≈ 216ms ((1 + (ω − u)T95)e^(−ωT95) = 1/20, solved by Newton's method; exact,
+     * ω = λ, when u = λ): released from rest ω ≈ 1.58λ, 90% there at ≈178ms and 99% at ≈302ms
+     * (easeOutExpo 166 / 332ms). Fitting the settle instead (2^−10 left at [DURATION_MS], ω ≈ 1.34λ:
+     * 90% at ≈210ms) felt slow; fitting the total lag (∫ remaining dt = 1/λ, ω ≈ 2λ: 99% at ≈235ms)
+     * short and abrupt. A faster release (u > λ) is a quicker exponential (ω = u; ω < u would
+     * overshoot). Normalized like easeOutExpo to end at [DURATION_MS].
      */
     private class Release(rate0: Float) {
         val u = rate0.coerceIn(MIN_RELEASE_RATE, MAX_RELEASE_RATE)
@@ -237,14 +237,15 @@ object LauncherAnimExpoHook : Hook {
     }
 
     /**
-     * ω (1/s) for which a critically damped spring released at [u] (< λ) has 2^−10 of its distance
-     * left at [DURATION_MS], like easeOutExpo: the root of ln(1 + (ω − u)T) − ωT + 10 ln 2 above λ,
-     * by Newton's method from 1.5λ (it is concave there; a few steps reach float precision).
+     * ω (1/s) for which a critically damped spring released at [u] (< λ) has 1/20 of its distance
+     * left when easeOutExpo has (T95 = ln 20 / λ): the root of ln(1 + (ω − u)T95) − ωT95 + ln 20
+     * above λ, by Newton's method from 3λ (the function is concave and negative there, so the
+     * steps fall monotonically onto the root; a few reach float precision).
      */
     private fun settlingRate(u: Float): Float {
-        val t = DURATION_MS / 1000.0
-        val target = 10.0 * ln(2.0)
-        var w = 1.5 * EXPO_RATE
+        val target = ln(20.0)
+        val t = target / EXPO_RATE
+        var w = 3.0 * EXPO_RATE
         repeat(12) {
             val a = 1.0 + (w - u) * t
             val f = kotlin.math.ln(a) - w * t + target
