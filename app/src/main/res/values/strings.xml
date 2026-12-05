@@ -153,4 +153,6 @@
     <string name="refresh_idle_timeout_value">%1$d ms</string>
     <string name="refresh_idle_timeout_hint">Applies at once. Shorter saves a little more power, but animations that start without a touch (notifications, page loads) begin at 60Hz. Default %1$d ms; stock is 1050 ms</string>
     <string name="pkg_system">System framework</string>
+    <string name="feature_debug_sf_frame_overlay_title">SurfaceFlinger frame overlay</string>
+    <string name="feature_debug_sf_frame_overlay_summary">A floating window with SurfaceFlinger\'s recent frame rate (blue line) and frame times (bars, last 5 s), read from its TimeStats. Turning it on needs a reboot</string>
 </resources>

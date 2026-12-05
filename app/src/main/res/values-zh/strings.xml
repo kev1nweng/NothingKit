@@ -152,4 +152,6 @@
     <string name="refresh_idle_timeout_value">%1$d ms</string>
     <string name="refresh_idle_timeout_hint">即时生效。越短越省电，但不经触摸开始的动画（通知、页面加载）开头会是 60Hz。默认 %1$d ms，原厂 1050 ms</string>
     <string name="pkg_system">系统框架</string>
+    <string name="feature_debug_sf_frame_overlay_title">SurfaceFlinger 帧率浮窗</string>
+    <string name="feature_debug_sf_frame_overlay_summary">浮窗显示 SurfaceFlinger 近期的帧率（蓝线）和帧时间（柱，最近 5 秒），数据来自其 TimeStats。开启需重启</string>
 </resources>

@@ -392,6 +392,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val DEBUG_SF_FRAME_OVERLAY = Feature(
+        key = "debug_sf_frame_overlay",
+        category = Category.DEBUG,
+        title = R.string.feature_debug_sf_frame_overlay_title,
+        summary = R.string.feature_debug_sf_frame_overlay_summary,
+        targets = setOf(Packages.SYSTEM),
+    )
+
     /** Order here is the order shown in the settings screen (grouped by category). */
     val all: List<Feature> = listOf(
         LOCKSCREEN_MEDIA_STYLE,
@@ -433,5 +441,6 @@ object Features {
         SARASA_FONT,
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
+        DEBUG_SF_FRAME_OVERLAY,
     )
 }
