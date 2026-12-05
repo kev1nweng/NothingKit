@@ -270,6 +270,50 @@ object LauncherAnimExpoHook : Hook {
      */
     private var releasing: android.graphics.PointF? = null
 
+    /** Nothing's fade spring (`y8.w`) last started on each view. Main thread. */
+    private val fadeSprings = WeakHashMap<View, Any>()
+
+    private var gestureHide: android.animation.ValueAnimator? = null
+
+    private const val GESTURE_HIDE_MS = 150L
+
+    /**
+     * A gesture caught a launch (Nothing's `y8.e` lets a swipe interrupt it): the launcher is
+     * already started, so the gesture's BACKGROUND_APP state isn't applied and the icons stayed
+     * visible at the launch fade's 0.5 behind the window until the motion paused (recents) and
+     * `LauncherContentAnimManager.e()` cut them to 0. Until the gesture resolves they fade out; a
+     * release home fades them in from 0 again.
+     */
+    private fun hideForGesture(launcher: Any?, views: List<View>) {
+        val window = (launcher as? android.app.Activity)?.window ?: return
+        if (window.decorView.windowVisibility != View.VISIBLE) return
+        val shown = views.filter { it.alpha > 0f }
+        if (shown.isEmpty()) return
+        shown.forEach { v -> fadeSprings[v]?.let { runCatching { it.javaClass.getMethod("cancel").invoke(it) } } }
+        gestureHide?.cancel()
+        val from = shown.map { it.alpha }
+        val written = from.toFloatArray()
+        gestureHide = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = GESTURE_HIDE_MS
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+            addUpdateListener { a ->
+                val k = a.animatedValue as Float
+                shown.forEachIndexed { i, v ->
+                    // Something else took the view's alpha (a state change, Nothing's own hide).
+                    if (abs(v.alpha - written[i]) > 1e-4f) { a.cancel(); return@addUpdateListener }
+                    written[i] = from[i] * k
+                    v.alpha = written[i]
+                }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (gestureHide === animation) gestureHide = null
+                }
+            })
+            start()
+        }
+    }
+
     /** The workspace / hotseat views still hidden by the gesture when it is released toward home. */
     private var hiddenAtRelease: List<View> = emptyList()
 
@@ -547,6 +591,7 @@ object LauncherAnimExpoHook : Hook {
             if (hidden) view!!.alpha = 0f
             alphaSpring.get(chain.thisObject)?.let {
                 driven[it] = Slot(rebase = false, background = true, fade = true, from = if (hidden) 0f else null)
+                if (view != null) fadeSprings[view] = it
             }
             result
         }
@@ -751,6 +796,7 @@ object LauncherAnimExpoHook : Hook {
             // Read when the window springs start, after the launcher adjusted it for the orientation.
             releasing = args[5] as? android.graphics.PointF
             WindowVelocity.end()
+            gestureHide?.let { it.end(); gestureHide = null }
             hiddenAtRelease = runCatching {
                 val launcher = container.get(chain.thisObject)
                 listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View).filter { it.alpha == 0f }
@@ -766,6 +812,10 @@ object LauncherAnimExpoHook : Hook {
             WindowVelocity.install(ctx)
             ctx.module.hook(handler.getMethod("onGestureStarted", Boolean::class.javaPrimitiveType)).intercept { chain ->
                 WindowVelocity.begin()
+                runCatching {
+                    val launcher = container.get(chain.thisObject)
+                    hideForGesture(launcher, listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View))
+                }.onFailure { ctx.logError("Home screen not hidden for the gesture", it) }
                 chain.proceed()
             }
             // The finger is up: the window stays where it was until the release animation starts.
