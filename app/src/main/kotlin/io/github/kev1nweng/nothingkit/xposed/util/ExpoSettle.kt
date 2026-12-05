@@ -9,9 +9,7 @@ import kotlin.math.pow
  *
  * A released swipe given this spec through `SwipeAnimation.animateOffset` would still run a decay
  * first when the fling overshoots (`animateToScrollOffsetTarget`). The first [spec] call hooks
- * that function so our spec animates straight to the target, carrying the release's speed: the
- * tween's easing there is the [ReleaseSpring] for the initial velocity over the distance left
- * (a plain easeOutExpo starts at ≈14× the distance per second whatever the finger did).
+ * that function so our spec animates straight to the target.
  */
 object ExpoSettle {
     const val DURATION_MS = 500
@@ -28,17 +26,6 @@ object ExpoSettle {
         cached?.let { return it }
         val cl = ctx.classLoader
         val easingClass = ctx.findClass("androidx.compose.animation.core.Easing")
-        val tween = ctx.findClass("androidx.compose.animation.core.AnimationSpecKt")
-            .getMethod("tween", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, easingClass)
-        fun easing(name: String, f: (Float) -> Float): Any = Proxy.newProxyInstance(cl, arrayOf(easingClass)) { proxy, m, args ->
-            when (m.name) {
-                "transform" -> f(args!![0] as Float)
-                "equals" -> proxy === args?.get(0)
-                "hashCode" -> System.identityHashCode(proxy)
-                "toString" -> name
-                else -> null
-            }
-        }
         val easeOutExpo = Proxy.newProxyInstance(cl, arrayOf(easingClass)) { proxy, m, args ->
             when (m.name) {
                 "transform" -> {
@@ -55,7 +42,9 @@ object ExpoSettle {
                 else -> null
             }
         }
-        val spec = tween.invoke(null, DURATION_MS, 0, easeOutExpo)!!
+        val spec = ctx.findClass("androidx.compose.animation.core.AnimationSpecKt")
+            .getMethod("tween", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, easingClass)
+            .invoke(null, DURATION_MS, 0, easeOutExpo)!!
 
         val animatable = ctx.findClass("androidx.compose.animation.core.Animatable")
         val animateTo = animatable.getMethod(
@@ -63,7 +52,6 @@ object ExpoSettle {
             Any::class.java, ctx.findClass("kotlin.jvm.functions.Function1"),
             ctx.findClass("kotlin.coroutines.Continuation"),
         )
-        val valueOf = animatable.getMethod("getValue")
         val toTarget = ctx.findClass(SCROLL_TARGET).declaredMethods
             .single { it.name == "animateToScrollOffsetTarget" && it.parameterCount == 6 }
         ctx.module.hook(toTarget).intercept { chain ->
@@ -73,20 +61,6 @@ object ExpoSettle {
                 chain.getArg(0), chain.getArg(1) as Float, spec, chain.getArg(2) as Float,
                 null, chain.getArg(5),
             )
-        }
-        // Every animation with our spec (from animateToScrollOffsetTarget above, or animateOffset's
-        // own animateTo) carries its initial velocity.
-        ctx.module.hook(animateTo).intercept { chain ->
-            if (chain.getArg(1) !== spec) return@intercept chain.proceed()
-            val target = chain.getArg(0) as? Float ?: return@intercept chain.proceed()
-            val velocity = chain.getArg(2) as? Float ?: 0f // units/s
-            val released = runCatching {
-                val r = ReleaseSpring.of(velocity, valueOf.invoke(chain.thisObject) as Float, target)
-                tween.invoke(null, DURATION_MS, 0, easing("ReleaseSpring") { r.at(it) })!!
-            }.getOrNull() ?: return@intercept chain.proceed()
-            val args = chain.args.toTypedArray()
-            args[1] = released
-            chain.proceed(args)
         }
         cached = spec
         return spec
