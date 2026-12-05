@@ -187,7 +187,7 @@ object LauncherAnimExpoHook : Hook {
      * [DURATION_MS]: on the window's easeOutExpo the icons were half in after ≈50ms, a pop rather
      * than a crossfade with the window flying onto them.
      */
-    private const val CROSSFADE_PART = 0.7f
+    const val CROSSFADE_PART = 0.7f
 
     private val frameInterval by lazy {
         runCatching { android.view.Choreographer::class.java.getMethod("getFrameIntervalNanos") }.getOrNull()
