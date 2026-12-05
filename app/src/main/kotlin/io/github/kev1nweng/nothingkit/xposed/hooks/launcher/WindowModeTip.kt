@@ -48,7 +48,8 @@ internal object WindowModeTip {
         val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
         val tipsState = handler.getDeclaredField("mWindowModeTipsState").apply { isAccessible = true }
         ctx.module.hook(handler.getDeclaredMethod("updateContainerContentAlpha")).intercept { chain ->
-            if (dragging && tipsState.getInt(chain.thisObject) and 1 != 0) chain.proceed() else null
+            // [HomePeek] fades the icons for the tip itself.
+            if (!HomePeek.active && dragging && tipsState.getInt(chain.thisObject) and 1 != 0) chain.proceed() else null
         }
         ctx.module.hook(handler.getMethod("onGestureStarted", Boolean::class.javaPrimitiveType)).intercept { chain ->
             dragging = true
@@ -68,6 +69,7 @@ internal object WindowModeTip {
             val show = (chain.getArg(0) as Int) and 1 != 0
             val wasShown = tip.visibility == View.VISIBLE && !hiding
             chain.proceed()
+            HomePeek.setTip(show)
             if (show && !wasShown) {
                 if (anim == null) shown = 0f
                 fly(tip, 1f)

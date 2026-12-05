@@ -223,49 +223,16 @@ object LauncherAnimExpoHook : Hook {
     /** Nothing's fade spring (`y8.w`) last started on each view. Main thread. */
     private val fadeSprings = WeakHashMap<View, Any>()
 
-    private var gestureHide: android.animation.ValueAnimator? = null
-
-    private const val GESTURE_HIDE_MS = 150L
-
-    /**
-     * A gesture caught a launch (Nothing's `y8.e` lets a swipe interrupt it): the launcher is
-     * already started, so the gesture's BACKGROUND_APP state isn't applied and the icons stayed
-     * visible at the launch fade's 0.5 behind the window until the motion paused (recents) and
-     * `LauncherContentAnimManager.e()` cut them to 0. Until the gesture resolves they fade out; a
-     * release home fades them in from 0 again.
-     */
-    private fun hideForGesture(launcher: Any?, views: List<View>) {
-        val window = (launcher as? android.app.Activity)?.window ?: return
-        if (window.decorView.windowVisibility != View.VISIBLE) return
-        val shown = views.filter { it.alpha > 0f }
-        if (shown.isEmpty()) return
-        shown.forEach { v -> fadeSprings[v]?.let { runCatching { it.javaClass.getMethod("cancel").invoke(it) } } }
-        gestureHide?.cancel()
-        val from = shown.map { it.alpha }
-        val written = from.toFloatArray()
-        gestureHide = android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = GESTURE_HIDE_MS
-            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
-            addUpdateListener { a ->
-                val k = a.animatedValue as Float
-                shown.forEachIndexed { i, v ->
-                    // Something else took the view's alpha (a state change, Nothing's own hide).
-                    if (abs(v.alpha - written[i]) > 1e-4f) { a.cancel(); return@addUpdateListener }
-                    written[i] = from[i] * k
-                    v.alpha = written[i]
-                }
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (gestureHide === animation) gestureHide = null
-                }
-            })
-            start()
-        }
+    /** Cancels Nothing's fade springs on [views] (the gesture writes their alpha: [HomePeek]). */
+    fun cancelFade(views: List<View>) {
+        views.forEach { v -> fadeSprings[v]?.let { runCatching { it.javaClass.getMethod("cancel").invoke(it) } } }
     }
 
-    /** The workspace / hotseat views still hidden by the gesture when it is released toward home. */
-    private var hiddenAtRelease: List<View> = emptyList()
+    /**
+     * The workspace / hotseat alpha when the gesture was released ([HomePeek], or 0 where the
+     * gesture hid them): Nothing first sets the home state at once (alpha 1), then fades from 0.5.
+     */
+    private var alphaAtRelease: Map<View, Float> = emptyMap()
 
     /** The released window's shrinking rate ([ReleaseSpring]), for the home screen's springs started with it. */
     @Volatile
@@ -331,6 +298,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { LaunchWindowFade.install(ctx) }.onFailure { ctx.logError("Opening window fade unchanged", it) }
         runCatching { WindowModeTip.install(ctx) }.onFailure { ctx.logError("Small-window tip unchanged", it) }
+        runCatching { HomePeek.install(ctx) }.onFailure { ctx.logError("Home screen stays hidden under swipes", it) }
         runCatching { LaunchHandoff.install(ctx) }.onFailure { ctx.logError("Interrupted launches keep the linear handoff", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
@@ -528,16 +496,16 @@ object LauncherAnimExpoHook : Hook {
         val fade = zoom.method("fade")
         val scale = zoom.method("scale")
         val viewField = fade.declaringClass.declaredFields.first { it.type == View::class.java }.apply { isAccessible = true }
-        // Each call restarts the curve from where the view is. Released toward home, the icons
-        // were hidden for the gesture, but Nothing first sets the home state at once (alpha 1) and
-        // then fades from 0.5 because the alpha is 1: they fade from where the gesture left them.
+        // Each call restarts the curve from where the view is. Released toward home, Nothing first
+        // sets the home state at once (alpha 1) and then fades from 0.5 because the alpha is 1:
+        // the icons fade from where the gesture left them instead (visible: [HomePeek]).
         ctx.module.hook(fade).intercept { chain ->
             val view = viewField.get(chain.thisObject) as? View
-            val hidden = view != null && hiddenAtRelease.any { it === view }
+            val released = view?.let { alphaAtRelease[it] }
             val result = chain.proceed()
-            if (hidden) view!!.alpha = 0f
+            if (released != null) view.alpha = released
             alphaSpring.get(chain.thisObject)?.let {
-                driven[it] = Slot(rebase = false, background = true, fade = true, from = if (hidden) 0f else null)
+                driven[it] = Slot(rebase = false, background = true, fade = true, from = released)
                 if (view != null) fadeSprings[view] = it
             }
             result
@@ -759,16 +727,18 @@ object LauncherAnimExpoHook : Hook {
             // Read when the window springs start, after the launcher adjusted it for the orientation.
             releasing = args[5] as? android.graphics.PointF
             WindowVelocity.end()
-            gestureHide?.let { it.end(); gestureHide = null }
-            hiddenAtRelease = runCatching {
+            alphaAtRelease = runCatching {
                 val launcher = container.get(chain.thisObject)
-                listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View).filter { it.alpha == 0f }
-            }.getOrDefault(emptyList())
+                val views = listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View)
+                val peek = HomePeek.release(target)
+                if (target == "HOME") LauncherBlurGate.iconsHiddenAtRelease = (peek ?: views.minOfOrNull { it.alpha } ?: 1f) < 0.5f
+                if (peek != null) views.associateWith { peek } else views.filter { it.alpha == 0f }.associateWith { 0f }
+            }.getOrDefault(emptyMap())
             try {
                 chain.proceed(args)
             } finally {
                 releasing = null
-                hiddenAtRelease = emptyList()
+                alphaAtRelease = emptyMap()
             }
         }
         runCatching {
@@ -777,8 +747,8 @@ object LauncherAnimExpoHook : Hook {
                 WindowVelocity.begin()
                 runCatching {
                     val launcher = container.get(chain.thisObject)
-                    hideForGesture(launcher, listOfNotNull(getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View))
-                }.onFailure { ctx.logError("Home screen not hidden for the gesture", it) }
+                    HomePeek.begin(launcher, getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View)
+                }.onFailure { ctx.logError("Home screen not shown under the gesture", it) }
                 chain.proceed()
             }
             // The finger is up: the window stays where it was until the release animation starts.

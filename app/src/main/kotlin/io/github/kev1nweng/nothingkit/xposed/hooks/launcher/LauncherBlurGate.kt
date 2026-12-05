@@ -25,7 +25,9 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
  *   cards fly out) clears over the whole fall instead. A depth on the window's tween
  *   ([depthTweened], [LauncherAnimExpoHook]) falls on easeOutExpo (half gone in ≈50ms) while the
  *   home icons crossfade in on a smoothstep: following the depth, the blur was gone before the icons
- *   showed. Its blur clears on the icons' own smoothstep instead ([LauncherAnimExpoHook.CROSSFADE_PART]
+ *   showed. With the icons visible under the gesture ([HomePeek]) the blur follows the depth like the
+ *   zoom; when they were hidden at the release ([iconsHiddenAtRelease]) it clears on their own
+ *   smoothstep instead ([LauncherAnimExpoHook.CROSSFADE_PART]
  *   of [LauncherAnimExpoHook.DURATION_MS] from the fall's start), so the icons fade in blurred and
  *   sharpen as they land. Not longer: Nothing's spring stops (depth 0) once the tween's tail is
  *   below its threshold, ≈350ms in, and a blur still left was cut. The workspace and hotseat icons
@@ -40,6 +42,9 @@ internal object LauncherBlurGate {
 
     /** Whether Nothing's depth spring runs the window's tween ([LauncherAnimExpoHook]). */
     @Volatile var depthTweened = false
+
+    /** Whether the home icons were (mostly) hidden when the last swipe was released home. */
+    @Volatile var iconsHiddenAtRelease = false
 
     /** Last depth mapped outside the drawer and whether it was falling; main thread. */
     private var lastDepth = 0f
@@ -213,7 +218,7 @@ internal object LauncherBlurGate {
                 fallFrom = lastDepth
             }
             lastDepth = depth
-            if (falling && depthTweened && !applyingFromOverview) {
+            if (falling && depthTweened && iconsHiddenAtRelease && !applyingFromOverview) {
                 if (depth <= 1e-3f) return@intercept 0f
                 val t = ((android.os.SystemClock.uptimeMillis() - fallStart).toFloat() /
                     (LauncherAnimExpoHook.CROSSFADE_PART * LauncherAnimExpoHook.DURATION_MS)).coerceIn(0f, 1f)
