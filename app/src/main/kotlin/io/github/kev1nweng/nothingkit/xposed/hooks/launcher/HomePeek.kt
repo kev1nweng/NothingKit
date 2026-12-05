@@ -21,10 +21,12 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  */
 internal object HomePeek {
     /**
-     * Fade in / out time (ms) for a change of verdict, eased in and out (smoothstep): 180ms linear
-     * read as a flash.
+     * Fade in / out time (ms) for a change of verdict, eased in and out (smoothstep). The one-layer
+     * blur (SurfaceFlinger's, over icons and wallpaper) stays on until the icons are out
+     * ([holdsOneLayer]), so they fade in the same blur; meanwhile the tip and the cards, drawn in
+     * the same window, are blurred too: kept short.
      */
-    private const val FADE_MS = 320f
+    private const val FADE_MS = 250f
 
     private var views: List<View> = emptyList()
     private var decor: View? = null
@@ -43,6 +45,15 @@ internal object HomePeek {
 
     /** Released somewhere other than home: fading out, then done. */
     private var leaving = false
+
+    /**
+     * Whether the icons still need the one-layer blur: they are shown or not yet faded out.
+     * [LauncherBlurGate] leaves it for the tip or the cards only after.
+     */
+    val holdsOneLayer get() = active && (target > 0f || shown > 0f)
+
+    /** Time (ms) until the icons are out, 0 when they are or are not fading out. */
+    fun outInMs(): Long = if (active && target == 0f && phase > 0f) (phase * FADE_MS).toLong() else 0L
 
     /** Whether the icons are written by the gesture. */
     var active = false
@@ -129,8 +140,11 @@ internal object HomePeek {
         return alpha
     }
 
+    private var outFramed = false
+
     private fun retarget() {
         target = if (attached || tip) 0f else 1f
+        outFramed = false
         decor?.postInvalidateOnAnimation()
     }
 
@@ -143,8 +157,15 @@ internal object HomePeek {
         phase = if (phase < target) (phase + d).coerceAtMost(target) else (phase - d).coerceAtLeast(target)
         shown = phase * phase * (3f - 2f * phase)
         for (v in views) show(v)
-        if (phase != target) decor?.postInvalidateOnAnimation()
-        else if (leaving) stop()
+        if (phase != target) {
+            decor?.postInvalidateOnAnimation()
+        } else if (target == 0f && !outFramed) {
+            // One more frame once out: the one-layer blur is left in its pre-draw.
+            outFramed = true
+            decor?.postInvalidateOnAnimation()
+        } else if (leaving) {
+            stop()
+        }
     }
 
     /**

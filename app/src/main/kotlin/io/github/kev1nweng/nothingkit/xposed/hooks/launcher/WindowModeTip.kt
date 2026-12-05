@@ -72,7 +72,9 @@ internal object WindowModeTip {
             HomePeek.setTip(show)
             if (show && !wasShown) {
                 if (anim == null) shown = 0f
-                fly(tip, 1f)
+                // After the home screen's icons are out (until then the one-layer blur, which
+                // covers the tip too, stays: [HomePeek.holdsOneLayer]).
+                fly(tip, 1f, HomePeek.outInMs())
             } else if (!show && wasShown) {
                 // Kept visible until it has flown out.
                 tip.visibility = View.VISIBLE
@@ -82,7 +84,7 @@ internal object WindowModeTip {
         }
     }
 
-    private fun fly(tip: View, to: Float) {
+    private fun fly(tip: View, to: Float, delayMs: Long = 0L) {
         anim?.cancel()
         hiding = to == 0f
         tip.pivotX = tip.width / 2f
@@ -90,6 +92,7 @@ internal object WindowModeTip {
         apply(tip, shown)
         anim = ValueAnimator.ofFloat(shown, to).apply {
             duration = if (hiding) OUT_MS else IN_MS
+            startDelay = delayMs
             interpolator = if (hiding) easeIn else easeOut
             addUpdateListener {
                 shown = it.animatedValue as Float
