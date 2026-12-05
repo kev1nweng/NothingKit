@@ -83,7 +83,7 @@ object LauncherAnimExpoHook : Hook {
      * [SOFT_RAMP] of the duration (speed rising linearly), then runs as easeOutExpo: the same tail,
      * ≈20ms later. Returns the value and its derivative (per unit time).
      */
-    private fun softExpo(t: Float): Pair<Float, Float> {
+    internal fun softExpo(t: Float): Pair<Float, Float> {
         val r = SOFT_RAMP
         val norm = 1f - r / 2f
         val (w, dw) = if (t < r) t * t / (2f * r) to t / r else t - r / 2f to 1f
@@ -107,6 +107,9 @@ object LauncherAnimExpoHook : Hook {
     private class Timed(var from: Float, var to: Float, val rebase: Boolean, val soft: Boolean, val lead: Boolean) {
         var elapsed = 0L
 
+        /** After a retarget mid-flight: the curve from the speed it had. */
+        private var carry: io.github.kev1nweng.nothingkit.xposed.util.CarryExpo? = null
+
         /** Advances by [dt] ms toward [target]; returns the new value and velocity (units/s). */
         fun step(current: Float, target: Float, dt: Long): Pair<Float, Float> {
             stepInto(current, target, dt)
@@ -122,6 +125,13 @@ object LauncherAnimExpoHook : Hook {
             // A real retarget (e.g. reverseToOpen) restarts the curve from where we are; small
             // moves of the target (the icon tracking the workspace) are just followed.
             if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
+                // At the speed it has (a window flying home sent back to its app), not
+                // easeOutExpo's start speed.
+                carry = if (elapsed > 0 && abs(target - current) > 1e-3f) {
+                    io.github.kev1nweng.nothingkit.xposed.util.CarryExpo(velocity / (target - current))
+                } else {
+                    null
+                }
                 from = current
                 elapsed = 0
             }
@@ -132,6 +142,12 @@ object LauncherAnimExpoHook : Hook {
             if (t >= 1f) {
                 value = target
                 velocity = 0f
+                return
+            }
+            carry?.let { c ->
+                val sec = shown / 1000f
+                value = from + (target - from) * c.progress(sec)
+                velocity = (target - from) * c.rate(sec)
                 return
             }
             val p: Float
@@ -204,6 +220,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookDepthSpring(ctx) }.onFailure { ctx.logError("Depth spring hook failed; wallpaper zoom keeps Nothing's spring", it) }
         runCatching { hookSwipeRelease(ctx) }.onFailure { ctx.logError("Swipe release hook failed", it) }
         runCatching { hookRecentsLaunch(ctx) }.onFailure { ctx.logError("Recents launch hook failed", it) }
+        runCatching { LaunchHandoff.install(ctx) }.onFailure { ctx.logError("Interrupted launches keep the linear handoff", it) }
         runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
         runCatching { hookChangedLaunchTarget(ctx) }.onFailure { ctx.logError("Launch target hook failed", it) }
