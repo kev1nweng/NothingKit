@@ -13,8 +13,10 @@ import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Nothing Launcher's app window transitions, all switched to [DURATION_MS] with easeOutExpo:
@@ -23,7 +25,9 @@ import kotlin.math.pow
  *   (`AbsSwipeUpHandler.animateToProgressInternal` → `createWindowAnimationToHome`) move the window
  *   with a `RectFSpringAnim`: three androidx springs (center x, y, scale progress), about 360ms and
  *   440ms to settle. Each spring's per-frame step `SpringAnimation.updateValueAndVelocity` is
- *   replaced by a timed easeOutExpo toward the spring's current final position. The async variant
+ *   replaced by a timed easeOutExpo toward the spring's current final position. A swipe home is released
+ *   with the window's own measured speed ([WindowVelocity]) on a critically damped spring fitted
+ *   to easeOutExpo ([Release]). The async variant
  *   (obfuscated `z8.j`, its own spring engine with `z8.m` holders) gets the same treatment.
  * - Swipe release to recents or back to the app animates `mCurrentShift` with the duration and
  *   interpolator passed to `animateToProgressInternal` (300ms AccelerateDecelerate); both are replaced.
@@ -104,7 +108,14 @@ object LauncherAnimExpoHook : Hook {
      * (no momentum to carry). [lead]: shown a frame ahead, for what the launcher draws itself (its
      * buffers reach the screen a frame after the window's transactions, which SystemUI applies).
      */
-    private class Timed(var from: Float, var to: Float, val rebase: Boolean, val soft: Boolean, val lead: Boolean) {
+    private class Timed(
+        var from: Float,
+        var to: Float,
+        val rebase: Boolean,
+        val soft: Boolean,
+        val lead: Boolean,
+        var release: Release? = null,
+    ) {
         var elapsed = 0L
 
         /** Advances by [dt] ms toward [target]; returns the new value and velocity (units/s). */
@@ -122,16 +133,26 @@ object LauncherAnimExpoHook : Hook {
             // A real retarget (e.g. reverseToOpen) restarts the curve from where we are; small
             // moves of the target (the icon tracking the workspace) are just followed.
             if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
+                // From the speed it has (e.g. a window flying home turned back to the app).
+                release = if (elapsed > 0 && abs(target - current) > 1e-3f) Release(velocity / (target - current)) else null
                 from = current
                 elapsed = 0
             }
             to = target
-            elapsed += dt
+            // A stalled launcher (≈50ms on the frame after a swipe is released) pauses the curve
+            // instead of jumping ahead by the time it lost.
+            elapsed += dt.coerceAtMost(MAX_STEP_MS)
             val shown = if (lead) elapsed + dt.coerceAtMost(MAX_LEAD_MS) else elapsed
             val t = shown.toFloat() / DURATION_MS
             if (t >= 1f) {
                 value = target
                 velocity = 0f
+                return
+            }
+            release?.let { r ->
+                val sec = shown / 1000f
+                value = from + (target - from) * r.progress(sec)
+                velocity = (target - from) * r.rate(sec)
                 return
             }
             val p: Float
@@ -153,15 +174,78 @@ object LauncherAnimExpoHook : Hook {
 
     private val TEN_LN2 = 10f * ln(2f)
 
+    private val frameInterval by lazy {
+        runCatching { android.view.Choreographer::class.java.getMethod("getFrameIntervalNanos") }.getOrNull()
+    }
+
+    /** The display's frame interval (ms), 8 if unknown. */
+    private fun frameMs(): Long = runCatching {
+        ((frameInterval?.invoke(android.view.Choreographer.getInstance()) as Long) / 1_000_000L).coerceIn(4L, 20L)
+    }.getOrDefault(8L)
+
+    /** Longest frame a driven curve advances by. */
+    private const val MAX_STEP_MS = 20L
+
     /** Longest frame [Timed.lead] shows ahead (a stalled frame isn't skipped twice). */
     private const val MAX_LEAD_MS = 17L
+
+    /** easeOutExpo's decay rate (1/s): its remaining distance is 2^(−10t/T) = e^(−λt). */
+    private val EXPO_RATE = 10f * ln(2f) * 1000f / DURATION_MS
+
+    /**
+     * A motion released with speed: a critically damped spring fitted to easeOutExpo.
+     *
+     * [rate0] is the speed toward the target over the distance left (1/s; negative moving away).
+     * easeOutExpo's remaining distance e^(−λt) is itself a critically damped spring, the one whose
+     * initial speed is λ × the distance: its start speed (≈14 × the distance per second, ≈21 px/ms
+     * for a window flying 1500px home) is fixed whatever the finger did, so a slower release jumped
+     * forward. Released at [u], the spring's remaining distance is (1 + (ω − u)t)e^(−ωt): position
+     * and speed continue the finger's. ω is fitted so the motion lags the target as much in total
+     * as easeOutExpo does (∫ remaining dt = 1/λ ⇒ ω² − 2λω + uλ = 0, ω = λ(1 + √(1 − u/λ))): within
+     * 1% of the least-squares fit to the expo curve, exact (ω = λ) when u = λ. A faster release
+     * (u > λ) is a quicker exponential (ω = u; ω < u would overshoot). Normalized like easeOutExpo
+     * to end at [DURATION_MS] (it is within 0.1% by then).
+     */
+    private class Release(rate0: Float) {
+        val u = rate0.coerceIn(MIN_RELEASE_RATE, MAX_RELEASE_RATE)
+        val w = if (u >= EXPO_RATE) u else EXPO_RATE * (1f + sqrt(1f - u / EXPO_RATE))
+        private val norm = 1f - remaining(DURATION_MS / 1000f)
+
+        fun remaining(s: Float) = (1f + (w - u) * s) * exp(-w * s)
+
+        /** Share of the way done at [s] seconds. */
+        fun progress(s: Float) = (1f - remaining(s)) / norm
+
+        /** Its rate of change (1/s). */
+        fun rate(s: Float) = (u + w * (w - u) * s) * exp(-w * s) / norm
+    }
+
+    /** Release rates beyond these are clamped: twice easeOutExpo's start, either way. */
+    private val MAX_RELEASE_RATE = 2f * EXPO_RATE
+    private val MIN_RELEASE_RATE = -2f * EXPO_RATE
+
+    /**
+     * The finger's velocity (px/ms) of the swipe home being released, while its window springs are
+     * built (`animateToProgressInternal` → `RectFSpringAnim.start`, which Nothing hands no velocity).
+     */
+    private var releasing: android.graphics.PointF? = null
+
+    /** The released window's shrinking rate ([Release]), for the home screen's springs started with it. */
+    @Volatile
+    private var releaseRate = 0f
 
     /**
      * An androidx spring we drive; [timed] is set on its first step. With [fixedTarget] the
      * spring's own (moving) final position is ignored. [background]: Nothing's launch / home zoom,
      * fade and depth, drawn by the launcher ([Timed.lead]), on the window's curve.
      */
-    private class Slot(val rebase: Boolean, val fixedTarget: Float? = null, val background: Boolean = false, val window: Boolean = false) {
+    private class Slot(
+        val rebase: Boolean,
+        val fixedTarget: Float? = null,
+        val background: Boolean = false,
+        val window: Boolean = false,
+        val release: Float? = null,
+    ) {
         var timed: Timed? = null
     }
 
@@ -176,12 +260,18 @@ object LauncherAnimExpoHook : Hook {
 
     /** The curve for [slot]'s spring on its first step, at [velocity]. */
     private fun newTimed(slot: Slot, current: Float, target: Float, velocity: Float): Timed {
-        val soft = when {
-            slot.window -> abs(velocity) <= 1e-3f && android.os.SystemClock.uptimeMillis() > momentumUntil
-            slot.background -> android.os.SystemClock.uptimeMillis() > momentumUntil
-            else -> false // recents reflow: the dismiss's own motion carries on
+        if (!slot.window && !slot.background) {
+            // Recents reflow: the dismiss's own motion carries on.
+            return Timed(current, target, slot.rebase, soft = false, lead = false)
         }
-        return Timed(current, target, slot.rebase, soft, lead = slot.background)
+        val momentum = android.os.SystemClock.uptimeMillis() <= momentumUntil
+        val rate = when {
+            slot.release != null -> slot.release
+            slot.window && abs(velocity) > 1e-3f && abs(target - current) > 1e-3f -> velocity / (target - current)
+            momentum -> releaseRate
+            else -> null
+        }
+        return Timed(current, target, slot.rebase, soft = rate == null, lead = slot.background, release = rate?.let(::Release))
     }
 
     /**
@@ -438,22 +528,14 @@ object LauncherAnimExpoHook : Hook {
         val springFields = listOf("mRectXSpring", "mRectYSpring", "mRectScaleAnim")
             .map { rect.getDeclaredField(it).apply { isAccessible = true } }
         val start = rect.declaredMethods.single { it.name == "start" && it.parameterCount == 3 }
+        val startRectField = rect.getDeclaredField("mStartRect").apply { isAccessible = true }
+        val targetRectField = rect.getDeclaredField("mTargetRect").apply { isAccessible = true }
+        val trackingField = rect.getDeclaredField("mTracking").apply { isAccessible = true }
         val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
         val dynamic = spring.superclass
         fun Class<*>.field(name: String): Field = getDeclaredField(name).apply { isAccessible = true }
         val value = dynamic.field("mValue")
         val velocity = dynamic.field("mVelocity")
-        ctx.module.hook(start).intercept { chain ->
-            val result = chain.proceed()
-            val springs = springFields.mapNotNull { it.get(chain.thisObject) }
-            // A window started with velocity carries momentum; an app launch starts it from rest.
-            // (Nothing starts the swipe-to-home springs at rest too: see hookSwipeRelease.)
-            if (springs.any { dynamic.isInstance(it) && abs(velocity.getFloat(it)) > 1e-3f }) {
-                momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
-            }
-            for (s in springs) driven[s] = Slot(rebase = true, window = true)
-            result
-        }
         val min = dynamic.field("mMinValue")
         val max = dynamic.field("mMaxValue")
         val force = spring.field("mSpring")
@@ -464,7 +546,65 @@ object LauncherAnimExpoHook : Hook {
         val setFinal = forceClass.getMethod("setFinalPosition", Float::class.javaPrimitiveType)
         // Read every frame: the field (a double in androidx) is cheaper than a reflective call.
         val finalField = runCatching { forceClass.field("mFinalPosition").takeIf { it.type == Double::class.javaPrimitiveType } }.getOrNull()
+        ctx.module.hook(start).intercept { chain ->
+            val result = chain.proceed()
+            val springs = springFields.mapNotNull { it.get(chain.thisObject) }
+            // A window started with velocity carries momentum; an app launch starts it from rest.
+            // (Nothing starts the swipe-to-home springs at rest too: see hookSwipeRelease.)
+            val moving = springs.any { dynamic.isInstance(it) && abs(velocity.getFloat(it)) > 1e-3f }
+            if (moving) {
+                releaseRate = EXPO_RATE
+                momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
+            }
+            val rates = releasing?.takeIf { !moving && springs.size == 3 }?.let { finger ->
+                fun distance(s: Any) = (finalField?.getDouble(force.get(s))?.toFloat() ?: getFinal.invoke(force.get(s)) as Float) - value.getFloat(s)
+                // Units per second over each spring's distance left.
+                fun rate(s: Any, perMs: Float): Float? = distance(s).takeIf { abs(it) >= 1e-3f }?.let { perMs * 1000f / it }
+                val startRect = startRectField.get(chain.thisObject) as android.graphics.RectF
+                val targetRect = targetRectField.get(chain.thisObject) as android.graphics.RectF
+                val window = WindowVelocity.velocity(value.getFloat(springs[0]), startRect.width())
+                if (window != null) {
+                    // The window's own edges: center x, the tracked y (top / center / bottom), and
+                    // the width, which the scale progress maps linearly to the target's.
+                    val (vl, vt, vr, vb) = window.toList()
+                    val vy = when (trackingField.getInt(chain.thisObject)) {
+                        0 -> vt
+                        2 -> vb
+                        else -> (vt + vb) / 2f
+                    }
+                    val dw = targetRect.width() - startRect.width()
+                    val vs = if (abs(dw) >= 1f) (vr - vl) / dw else 0f
+                    val y = rate(springs[1], vy) ?: EXPO_RATE
+                    listOf(rate(springs[0], (vl + vr) / 2f) ?: y, y, rate(springs[2], vs) ?: y)
+                } else {
+                    // Not recorded: the finger's (faster than the window, which follows it scaled).
+                    val y = rate(springs[1], finger.y) ?: EXPO_RATE
+                    listOf(rate(springs[0], finger.x) ?: y, y, y)
+                }
+            }
+            if (rates != null) {
+                // The home screen behind didn't move before the release: it follows the window's
+                // shrinking (never backwards, as the window's center may still be rising).
+                releaseRate = rates[2].coerceAtLeast(0f)
+                momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
+            }
+            springs.forEachIndexed { i, s -> driven[s] = Slot(rebase = true, window = true, release = rates?.get(i)) }
+            result
+        }
         val update = spring.getDeclaredMethod("updateValueAndVelocity", Long::class.javaPrimitiveType)
+        // androidx's first frame only notes its time and redraws the start value: a window released
+        // with speed stood still for a frame. Back-dated a frame, it already moves on its first.
+        val lastFrame = dynamic.field("mLastFrameTime")
+        ctx.module.hook(dynamic.getDeclaredMethod("doAnimationFrame", Long::class.javaPrimitiveType)).intercept { chain ->
+            val anim = chain.thisObject
+            val slot = driven[anim]
+            if (slot != null && slot.timed == null && lastFrame.getLong(anim) == 0L &&
+                (slot.release != null || android.os.SystemClock.uptimeMillis() <= momentumUntil) && (slot.window || slot.background)
+            ) {
+                lastFrame.setLong(anim, (chain.getArg(0) as Long) - frameMs())
+            }
+            chain.proceed()
+        }
 
         ctx.module.hook(update).intercept { chain ->
             val anim = chain.thisObject
@@ -517,9 +657,14 @@ object LauncherAnimExpoHook : Hook {
             val target = getFinal.invoke(f) as Float
             val current = value.getFloat(h)
             val timed = asyncHolders.getOrPut(h) {
-                val moving = abs(velocity.getFloat(h)) > 1e-3f
-                if (moving) momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
-                Timed(current, target, rebase = true, soft = !moving, lead = false)
+                val v = velocity.getFloat(h)
+                val moving = abs(v) > 1e-3f
+                if (moving) {
+                    releaseRate = EXPO_RATE
+                    momentumUntil = android.os.SystemClock.uptimeMillis() + MOMENTUM_WINDOW_MS
+                }
+                val release = if (moving && abs(target - current) > 1e-3f) Release(v / (target - current)) else null
+                Timed(current, target, rebase = true, soft = !moving, lead = false, release = release)
             }
             val (v, vel) = timed.step(current, target, chain.getArg(0) as Long)
             value.setFloat(h, v.coerceIn(min.getFloat(h), max.getFloat(h)))
@@ -541,8 +686,29 @@ object LauncherAnimExpoHook : Hook {
             val args = chain.args.toTypedArray()
             args[2] = DURATION_MS
             args[3] = EaseOutExpo
-            chain.proceed(args)
+            // Read when the window springs start, after the launcher adjusted it for the orientation.
+            releasing = args[5] as? android.graphics.PointF
+            WindowVelocity.end()
+            try {
+                chain.proceed(args)
+            } finally {
+                releasing = null
+            }
         }
+        runCatching {
+            WindowVelocity.install(ctx)
+            ctx.module.hook(handler.getMethod("onGestureStarted", Boolean::class.javaPrimitiveType)).intercept { chain ->
+                WindowVelocity.begin()
+                chain.proceed()
+            }
+            // The finger is up: the window stays where it was until the release animation starts.
+            handler.declaredMethods.filter { it.name == "onGestureEnded" }.forEach { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    WindowVelocity.end()
+                    chain.proceed()
+                }
+            }
+        }.onFailure { ctx.logError("Window velocity not tracked: releases use the finger's", it) }
         // A swipe released toward home builds its window springs here and starts them with no
         // velocity (`start(…, new PointF())`), but the window is moving with the finger: keep
         // easeOutExpo for it and the background, or the release would stall and then speed up.
