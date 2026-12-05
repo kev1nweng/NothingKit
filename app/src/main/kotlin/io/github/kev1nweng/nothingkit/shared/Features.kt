@@ -51,6 +51,14 @@ object Packages {
 
     /** The scope's app processes, which the app's restart button kills (system_server needs a reboot). */
     val APPS = listOf(SYSTEM_UI, NOTHING_LAUNCHER, SETTINGS)
+
+    /**
+     * Target of hooks into input methods' processes (the framework's IME navigation bar runs
+     * there): matches every scoped package not named above. scope.list recommends common IMEs;
+     * the user adds their own keyboard to the scope.
+     */
+    const val INPUT_METHODS = "@input_methods"
+    val NAMED = setOf(SYSTEM_UI, NOTHING_LAUNCHER, SETTINGS)
 }
 
 /** [Features.REFRESH_IDLE_TIMEOUT]: how long the screen stays at its high refresh rate after the last frame. */
@@ -189,6 +197,14 @@ object Features {
         title = R.string.feature_nav_handle_follow_title,
         summary = R.string.feature_nav_handle_follow_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
+    val IME_HIDE_KEYBOARD_BUTTON = Feature(
+        key = "ime_hide_keyboard_button",
+        category = Category.NAVIGATION,
+        title = R.string.feature_ime_hide_keyboard_button_title,
+        summary = R.string.feature_ime_hide_keyboard_button_summary,
+        targets = setOf(Packages.INPUT_METHODS),
     )
 
     val DRAWER_BLUR = Feature(
@@ -393,6 +409,7 @@ object Features {
         BOUNCER_SWIPE_FOLLOW,
         NAV_HANDLE_AOSP_WIDTH,
         NAV_HANDLE_FOLLOW,
+        IME_HIDE_KEYBOARD_BUTTON,
         LAUNCHER_ANIM_EXPO,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,

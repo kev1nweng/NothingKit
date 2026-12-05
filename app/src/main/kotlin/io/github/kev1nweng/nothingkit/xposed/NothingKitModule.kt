@@ -37,7 +37,8 @@ class NothingKitModule : XposedModule() {
 
         val candidates = synchronized(installed) {
             HookRegistry.hooks.filter {
-                param.packageName in it.targets &&
+                (param.packageName in it.targets ||
+                    Packages.INPUT_METHODS in it.targets && param.packageName !in Packages.NAMED) &&
                     installed.add("${param.packageName}/${it.javaClass.name}")
             }
         }

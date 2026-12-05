@@ -37,6 +37,8 @@
     <string name="feature_nav_handle_aosp_width_title">小白条恢复 AOSP 宽度</string>
     <string name="feature_nav_handle_follow_title">小白条跟手</string>
     <string name="feature_nav_handle_follow_summary">导航手势时小白条按主屏幕自身的阻力曲线跟着手指移动，松手后带着手指速度弹簧回位</string>
+    <string name="feature_ime_hide_keyboard_button_title">键盘下方显示收起键盘</string>
+    <string name="feature_ime_hide_keyboard_button_summary">把键盘下方的 Essential Voice 按钮换成 AOSP 的收起键盘按钮（向下箭头），深色键盘上两个按钮显示为浅色。需把所用输入法加入模块作用域</string>
     <string name="feature_nav_handle_aosp_width_summary">把底部手势导航条从 Nothing 的 48dp 恢复到原生 Android 的宽度（手机上为 108dp）</string>
     <string name="feature_drawer_blur_title">毛玻璃应用抽屉</string>
     <string name="feature_drawer_blur_summary">应用抽屉背景改为半透明并模糊壁纸，分类卡片和搜索结果略微半透明，与毛玻璃通知栏的层级一致</string>

@@ -38,6 +38,8 @@
     <string name="feature_nav_handle_aosp_width_title">AOSP-width gesture handle</string>
     <string name="feature_nav_handle_follow_title">Gesture handle follows your finger</string>
     <string name="feature_nav_handle_follow_summary">During navigation gestures the handle follows your finger with the home screen\'s own resistance, then springs back on release, carrying your finger\'s speed</string>
+    <string name="feature_ime_hide_keyboard_button_title">Hide-keyboard button under the keyboard</string>
+    <string name="feature_ime_hide_keyboard_button_summary">Replaces the Essential Voice button shown under the keyboard with AOSP\'s hide-keyboard button (a down arrow), and draws both buttons light on a dark keyboard. Add your keyboard app to the module\'s scope</string>
     <string name="feature_nav_handle_aosp_width_summary">Restores the gesture handle from Nothing\'s 48dp to stock Android\'s width (108dp on phones)</string>
     <string name="feature_drawer_blur_title">Frosted app drawer</string>
     <string name="feature_drawer_blur_summary">Translucent app drawer over a blurred wallpaper, with slightly translucent category cards and search results, matching the frosted shade</string>
