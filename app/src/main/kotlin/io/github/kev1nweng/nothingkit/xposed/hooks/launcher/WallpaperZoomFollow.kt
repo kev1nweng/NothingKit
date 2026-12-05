@@ -41,7 +41,7 @@ internal object WallpaperZoomFollow {
      * Going home the icons run the window's release spring ([LauncherAnimExpoHook.homeReleaseRate])
      * this much slower: started with the window, still settling after it lands.
      */
-    private const val HOME_STRETCH = 1.3f
+    private const val HOME_STRETCH = 1.15f
 
     /** Views following the wallpaper; main thread. */
     private val targets = HashMap<View, Target>()
