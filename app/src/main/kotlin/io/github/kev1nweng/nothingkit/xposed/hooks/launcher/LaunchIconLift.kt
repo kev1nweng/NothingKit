@@ -1,0 +1,210 @@
+package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.view.SurfaceControl
+import android.view.SurfaceControlViewHost
+import android.view.View
+import android.view.WindowManager
+import io.github.kev1nweng.nothingkit.xposed.HookContext
+
+/**
+ * Draws the launch's floating icon (`FloatingIconView`) above the one-layer blur instead of in
+ * the launcher window, which the blur covers whole: the opening app's own icon stays sharp while
+ * the home screen blurs behind it.
+ *
+ * The icon is redrawn every frame into a full-window transparent layer of its own (a
+ * `SurfaceControlViewHost`, created once and kept), parented to the launcher's window surface
+ * just above the blur's anchor; the launcher window records the floating view empty meanwhile
+ * (its `dispatchDraw` is skipped), so it shows only once. Position, scale and alpha are the view's
+ * own (left / top in the drag layer, its matrix, its alpha), its children (the morphing
+ * `ClipIconView`) are drawn through their own render nodes as usual. Main thread.
+ */
+internal object LaunchIconLift {
+    private var host: SurfaceControlViewHost? = null
+    private var hostContext: Context? = null
+    private var surface: SurfaceControl? = null
+    private var proxy: View? = null
+    private var width = 0
+    private var height = 0
+
+    /** The floating view drawn here instead of in the launcher window. */
+    private var lifted: View? = null
+
+    /** The lifted view's window root, whose next draw hides the layer again. */
+    private var liftRoot: View? = null
+
+    /**
+     * Whether the layer drew [lifted] yet: until then the launcher window keeps drawing it too
+     * (one frame under the sharp copy), so neither side leaves a gap.
+     */
+    private var proxyReady = false
+    private var drawingProxy = false
+    private val offset = IntArray(2)
+    private lateinit var ctx: HookContext
+    private val setRelativeLayer by lazy {
+        SurfaceControl.Transaction::class.java.getMethod(
+            "setRelativeLayer", SurfaceControl::class.java, SurfaceControl::class.java, Int::class.javaPrimitiveType,
+        )
+    }
+
+    private val detach = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewDetachedFromWindow(v: View) {
+            if (lifted === v) stop()
+        }
+    }
+
+    fun install(ctx: HookContext, floating: Class<*>) {
+        this.ctx = ctx
+        ctx.module.hook(floating.getDeclaredMethod("dispatchDraw", Canvas::class.java)).intercept { chain ->
+            if (lifted === chain.thisObject && proxyReady && !drawingProxy) null else chain.proceed()
+        }
+    }
+
+    /**
+     * Each frame of a launch while the blur is on the one layer: [fiv] is drawn above [anchor]
+     * (a child of [base], the launcher window's surface).
+     */
+    fun follow(fiv: View, base: SurfaceControl, anchor: SurfaceControl) {
+        if (lifted !== fiv) {
+            stop()
+            if (!fiv.isAttachedToWindow || !base.isValid || !anchor.isValid) return
+            if (!start(fiv, base, anchor)) return
+        }
+        val p = proxy ?: return
+        p.alpha = fiv.alpha
+        p.invalidate()
+    }
+
+    /** Back to the launcher window (the blur left the one layer, or the launch ended). */
+    fun stop() {
+        val fiv = lifted ?: return
+        lifted = null
+        proxyReady = false
+        val root = liftRoot
+        liftRoot = null
+        fiv.removeOnAttachStateChangeListener(detach)
+        fiv.invalidate()
+        // The layer keeps its last frame until the launcher draws what replaces it (the icon
+        // back in place, or the floating view itself): hidden with that draw, not before.
+        val sc = surface?.takeIf { it.isValid } ?: return
+        val t = SurfaceControl.Transaction().setVisibility(sc, false)
+        val attached = root?.takeIf { it.isAttachedToWindow }?.rootSurfaceControl
+        if (attached != null) {
+            attached.applyTransactionOnDraw(t)
+            root.invalidate()
+        } else {
+            t.apply()
+            t.close()
+        }
+    }
+
+    private fun start(fiv: View, base: SurfaceControl, anchor: SurfaceControl): Boolean = runCatching {
+        val root = fiv.rootView
+        val w = root.width
+        val h = root.height
+        if (w <= 0 || h <= 0) return false
+        ensureHost(fiv, w, h)
+        val sc = surface ?: return false
+        val view = proxy ?: return false
+        // Shown with the layer's first frame of this icon (it still holds the last one's).
+        val t = SurfaceControl.Transaction()
+        t.reparent(sc, base)
+        setRelativeLayer.invoke(t, sc, anchor, 1)
+        t.setPosition(sc, 0f, 0f)
+        t.setVisibility(sc, true)
+        val attached = view.rootSurfaceControl
+        if (attached != null) {
+            attached.applyTransactionOnDraw(t)
+        } else {
+            t.apply()
+            t.close()
+        }
+        lifted = fiv
+        liftRoot = fiv.rootView
+        proxyReady = false
+        fiv.addOnAttachStateChangeListener(detach)
+        true
+    }.onFailure { ctx.logError("Launch icon lift failed", it) }.getOrDefault(false)
+
+    private fun ensureHost(fiv: View, w: Int, h: Int) {
+        val context = fiv.context
+        if (host != null && hostContext !== context) release()
+        val existing = host
+        if (existing != null) {
+            if (w != width || h != height) {
+                existing.relayout(w, h)
+                width = w
+                height = h
+            }
+            return
+        }
+        val display = context.display ?: return
+        val newHost = SurfaceControlViewHost(context, display, fiv.windowToken)
+        val view = Proxy(context)
+        val lp = WindowManager.LayoutParams(
+            w, h, WindowManager.LayoutParams.TYPE_APPLICATION,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply { title = "NothingKit launch icon" }
+        // No input channel: the layer covers the window and must never take touches.
+        runCatching {
+            val f = WindowManager.LayoutParams::class.java.getField("inputFeatures")
+            f.setInt(lp, f.getInt(lp) or INPUT_FEATURE_NO_INPUT_CHANNEL)
+        }
+        runCatching {
+            SurfaceControlViewHost::class.java.getMethod("setView", View::class.java, WindowManager.LayoutParams::class.java)
+                .invoke(newHost, view, lp)
+        }.getOrElse { newHost.setView(view, w, h) }
+        host = newHost
+        hostContext = context
+        proxy = view
+        surface = newHost.surfacePackage?.surfaceControl
+        width = w
+        height = h
+        ctx.log("Launch icon lift: layer created ${w}x$h")
+    }
+
+    private fun release() {
+        runCatching { host?.release() }
+        host = null
+        hostContext = null
+        proxy = null
+        surface = null
+    }
+
+    private class Proxy(context: Context) : View(context) {
+        init {
+            setWillNotDraw(false)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val fiv = lifted ?: return
+            val parent = fiv.parent as? View ?: return
+            parent.getLocationInWindow(offset)
+            canvas.save()
+            canvas.translate(
+                (offset[0] + fiv.left - parent.scrollX).toFloat(),
+                (offset[1] + fiv.top - parent.scrollY).toFloat(),
+            )
+            canvas.concat(fiv.matrix)
+            if (!proxyReady) {
+                proxyReady = true
+                fiv.invalidate() // the launcher window stops drawing it from its next frame
+            }
+            drawingProxy = true
+            try {
+                fiv.draw(canvas)
+            } finally {
+                drawingProxy = false
+                canvas.restore()
+            }
+        }
+    }
+
+    /** `WindowManager.LayoutParams.INPUT_FEATURE_NO_INPUT_CHANNEL` (hidden). */
+    private const val INPUT_FEATURE_NO_INPUT_CHANNEL = 1 shl 1
+}

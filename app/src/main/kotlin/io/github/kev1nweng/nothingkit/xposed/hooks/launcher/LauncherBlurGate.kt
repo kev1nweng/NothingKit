@@ -268,11 +268,16 @@ internal object LauncherBlurGate {
             val mode = runner.getDeclaredField("mode").apply { isAccessible = true }
             val f = Float::class.javaPrimitiveType
 
+            runCatching { LaunchIconLift.install(ctx, floating) }
+                .onFailure { ctx.logError("Launch icon stays in the blurred window", it) }
+
             // A new launch's icon starts opaque, whatever the last window's alpha was.
             floating.declaredMethods.filter { it.name == "getFloatingIconView" && it.parameterCount == 7 }.forEach {
                 ctx.module.hook(it).intercept { chain ->
                     if (chain.getArg(6) == true) windowAlpha = 0f
-                    chain.proceed()
+                    val result = chain.proceed()
+                    (result as? android.view.View)?.let(::lift)
+                    result
                 }
             }
             ctx.module.hook(runner.getMethod("getWindowAlpha", f)).intercept { chain ->
@@ -284,11 +289,26 @@ internal object LauncherBlurGate {
                 "update", f, android.graphics.RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             )
             ctx.module.hook(update).intercept { chain ->
-                if (!active || !opening.getBoolean(chain.thisObject)) return@intercept chain.proceed()
-                val args = chain.args.toTypedArray()
-                args[0] = 1f - windowAlpha
-                chain.proceed(args)
+                val result = if (!active || !opening.getBoolean(chain.thisObject)) {
+                    chain.proceed()
+                } else {
+                    val args = chain.args.toTypedArray()
+                    args[0] = 1f - windowAlpha
+                    chain.proceed(args)
+                }
+                lift(chain.thisObject as android.view.View)
+                result
             }
+        }
+
+        /** The launcher window surface the anchor hangs under, while [active]. */
+        private var liftBase: android.view.SurfaceControl? = null
+
+        /** While the blur is on the one layer, [fiv] is drawn above it ([LaunchIconLift]). */
+        private fun lift(fiv: android.view.View) {
+            val base = liftBase
+            val anchor = anchor
+            if (active && base != null && anchor != null) LaunchIconLift.follow(fiv, base, anchor) else LaunchIconLift.stop()
         }
 
         /** The opening window's alpha in the current launch; main thread. */
@@ -325,11 +345,13 @@ internal object LauncherBlurGate {
             // An override of AOSP's own (overview's live tile) is left alone.
             if (current != null && !mine) {
                 active = false
+                LaunchIconLift.stop()
                 return
             }
             if (on) {
                 val layer = anchorFor(base!!)
                 active = true
+                liftBase = base
                 if (current !== layer) {
                     if (mine) call(controller, null)
                     call(controller, layer)
@@ -343,6 +365,7 @@ internal object LauncherBlurGate {
             } else {
                 // Off first: re-applying the depth asks shouldBlurWorkspace for the icons' blur.
                 active = false
+                LaunchIconLift.stop()
                 if (mine) call(controller, null)
             }
         }
