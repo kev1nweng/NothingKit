@@ -58,9 +58,9 @@ import kotlin.math.pow
  * - App drawer open/close. While dragging, `updateProgress` is rate-limited ([MAX_DRAG_SPEED]) so a
  *   fast flick doesn't jump the drawer. A released swipe animates the controller's play fraction
  *   with `AbstractStateChangeTouchController.updateSwipeCompleteAnimation` (velocity-based
- *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with an
- *   easeOutExpo whose initial speed matches the finger's, its duration clamped to [OPEN_MS] /
- *   [CLOSE_MS]. Atomic transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. Closing
+ *   duration, started a frame of finger velocity ahead); it restarts from the shown fraction with
+ *   the release spring ([Release]) carrying the finger's speed, over [DURATION_MS]. Atomic
+ *   transitions run [ATOMIC_OPEN_MS] / [ATOMIC_CLOSE_MS]. Closing
  *   (ALL_APPS → NORMAL) is only filtered with the internal [FILTER_DRAWER_CLOSE] flag (off). The per-property "manual" interpolators map that fraction. Atomic transitions (home button, back, tapping) get their interpolators from
  *   `AllAppsSwipeController.apply{NormalToAllApps,AllAppsToNormal}…Config`: the vertical progress
  *   becomes easeOutExpo, the clamped fades/scales are fed easeOutExpo time. In both, the drawer
@@ -222,7 +222,7 @@ object LauncherAnimExpoHook : Hook {
      * short and abrupt. A faster release (u > λ) is a quicker exponential (ω = u; ω < u would
      * overshoot). Normalized like easeOutExpo to end at [DURATION_MS].
      */
-    private class Release(rate0: Float) {
+    internal class Release(rate0: Float) {
         val u = rate0.coerceIn(MIN_RELEASE_RATE, MAX_RELEASE_RATE)
         val w = if (u >= EXPO_RATE) u else settlingRate(u)
         private val norm = 1f - remaining(DURATION_MS / 1000f)
@@ -269,6 +269,9 @@ object LauncherAnimExpoHook : Hook {
      * built (`animateToProgressInternal` → `RectFSpringAnim.start`, which Nothing hands no velocity).
      */
     private var releasing: android.graphics.PointF? = null
+
+    /** Gesture ends that animate `mCurrentShift` (not the window springs of HOME). */
+    private val SHIFT_RELEASES = setOf("RECENTS", "LAST_TASK", "NEW_TASK")
 
     /** Nothing's fade spring (`y8.w`) last started on each view. Main thread. */
     private val fadeSprings = WeakHashMap<View, Any>()
@@ -381,6 +384,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { LaunchWindowFade.install(ctx) }.onFailure { ctx.logError("Opening window fade unchanged", it) }
         runCatching { WindowModeTip.install(ctx) }.onFailure { ctx.logError("Small-window tip unchanged", it) }
+        runCatching { LaunchHandoff.install(ctx) }.onFailure { ctx.logError("Interrupted launches keep the linear handoff", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
         runCatching { hookDepthSpring(ctx) }.onFailure { ctx.logError("Depth spring hook failed; wallpaper zoom keeps Nothing's spring", it) }
@@ -405,9 +409,6 @@ object LauncherAnimExpoHook : Hook {
     /** Max drawer progress per ms while dragging (a full open in 150ms): only extreme flicks. */
     private const val MAX_DRAG_SPEED = 1f / 150f
 
-    /** Drawer release duration bounds (ms); within them it matches the finger's speed. */
-    private val OPEN_MS = 180L to 450L // also an open released back to home
-    private val CLOSE_MS = 150L to 300L
     private const val ATOMIC_OPEN_MS = 400L
     private const val ATOMIC_CLOSE_MS = 300L
 
@@ -503,9 +504,9 @@ object LauncherAnimExpoHook : Hook {
             chain.proceed()
         }
 
-        // Release: from where the drawer is shown (Nothing adds a frame of finger velocity), an
-        // easeOutExpo whose start matches the finger's speed; the duration is clamped, which filters
-        // extreme flicks and slow drops.
+        // Release: from where the drawer is shown (Nothing adds a frame of finger velocity), the
+        // release spring ([Release]) carrying the finger's speed (`velocity × mProgressMultiplier`
+        // is progress per ms, as in `onDragEnd`), over [DURATION_MS] like the other releases.
         val multiplier = controller.getDeclaredField("mProgressMultiplier").apply { isAccessible = true }
         val complete = controller.declaredMethods.single { it.name == "updateSwipeCompleteAnimation" }
         ctx.module.hook(complete).intercept { chain ->
@@ -517,15 +518,14 @@ object LauncherAnimExpoHook : Hook {
                 val start = current.get(self)?.let { getFraction.invoke(it) as Float }
                 val animator = chain.getArg(0) as android.animation.ValueAnimator
                 val from = start ?: (animator.animatedValue as? Float) ?: 0f
-                // progress per ms
-                val speed = abs((chain.getArg(3) as Float) * multiplier.getFloat(self))
-                val (min, max) = if (target === allApps) OPEN_MS else CLOSE_MS
-                // easeOutExpo starts at 10·ln2 ≈ 6.93× its average speed.
-                val matched = if (speed > 0f) 10f * ln(2f) * abs(end - from) / speed else Float.MAX_VALUE
+                // progress per ms, signed like the progress
+                val speed = (chain.getArg(3) as Float) * multiplier.getFloat(self)
+                val r = if (abs(end - from) > 1e-3f) Release(speed * 1000f / (end - from)) else Release(0f)
+                val total = DURATION_MS / 1000f
                 animator.apply {
                     setFloatValues(from, end)
-                    duration = matched.coerceIn(min.toFloat(), max.toFloat()).toLong()
-                    interpolator = EaseOutExpo
+                    duration = DURATION_MS
+                    interpolator = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
                 }
             }
             result
@@ -789,10 +789,26 @@ object LauncherAnimExpoHook : Hook {
         val launcherClass = ctx.findClass("com.android.launcher3.Launcher")
         val getWorkspace = launcherClass.getMethod("getWorkspace")
         val getHotseat = launcherClass.getMethod("getHotseat")
+        val dragLength = ctx.findClass("com.android.quickstep.SwipeUpAnimationLogic")
+            .getDeclaredField("mTransitionDragLength").apply { isAccessible = true }
         ctx.module.hook(method).intercept { chain ->
             val args = chain.args.toTypedArray()
             args[2] = DURATION_MS
             args[3] = EaseOutExpo
+            // Recents / back to an app animate the shift (= finger travel over the drag length):
+            // it carries on at the finger's speed.
+            val target = (args[4] as? Enum<*>)?.name
+            val from = args[0] as Float
+            val to = args[1] as Float
+            val finger = args[5] as? android.graphics.PointF
+            if (target in SHIFT_RELEASES && finger != null && abs(to - from) > 1e-3f) runCatching {
+                val length = dragLength.getInt(chain.thisObject).toFloat()
+                if (length > 0f) {
+                    val r = Release(-finger.y / length * 1000f / (to - from))
+                    val total = DURATION_MS / 1000f
+                    args[3] = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
+                }
+            }.onFailure { ctx.logError("Shift release keeps easeOutExpo", it) }
             // Read when the window springs start, after the launcher adjusted it for the orientation.
             releasing = args[5] as? android.graphics.PointF
             WindowVelocity.end()
