@@ -197,9 +197,11 @@ object NotificationCardBlurHook : Hook {
                 val radii = fRadii.get(view) as FloatArray
                 (view.parent?.parent as? android.view.View)?.let { watchStack(it) }
                 val g = groupGradient[view]
-                GlassRim.draw(chain.getArg(0) as android.graphics.Canvas, view.context,
-                    b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), radii,
-                    g?.get(0) ?: b.top.toFloat(), g?.get(1) ?: b.bottom.toFloat())
+                val alpha = GlassRim.alphaFor(view.parent)
+                if (alpha <= 0f) return@runCatching
+                GlassRim.draw(chain.getArg(0) as android.graphics.Canvas, view.context.resources.displayMetrics.density,
+                    GlassRim.isDark(view.context), b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
+                    radii, alpha, g?.get(0) ?: b.top.toFloat(), g?.get(1) ?: b.bottom.toFloat())
             }.onFailure { if (!rimFailed) ctx.logError("Glass rim on notification cards failed", it); rimFailed = true }
             result
         }

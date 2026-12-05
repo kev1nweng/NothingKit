@@ -17,6 +17,7 @@ import android.graphics.PorterDuffColorFilter
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
 import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
 import io.github.kev1nweng.nothingkit.xposed.util.SpeedSamples
 
@@ -85,6 +86,8 @@ object NotificationPopUpExpoHook : Hook {
         val row = fadeRow?.get()
         fadeRow = null
         fadeColor = null
+        GlassRim.fadingRow = null
+        GlassRim.fadingAlpha = 1f
         if (row != null) updateTint.invoke(row)
     }
 
@@ -172,7 +175,10 @@ object NotificationPopUpExpoHook : Hook {
                 val evaluator = ArgbEvaluator()
                 (set.childAnimations.firstOrNull() as? ValueAnimator)?.addUpdateListener { a ->
                     if (fadeRow?.get() !== picked) return@addUpdateListener
-                    fadeColor = evaluator.evaluate(a.animatedFraction.coerceIn(0f, 1f), from, to) as Int
+                    val k = a.animatedFraction.coerceIn(0f, 1f)
+                    fadeColor = evaluator.evaluate(k, from, to) as Int
+                    GlassRim.fadingRow = java.lang.ref.WeakReference(picked as View)
+                    GlassRim.fadingAlpha = 1f - k
                     runCatching { setTint.invoke(picked, fadeColor) }
                 }
             }.onFailure { ctx.logError("Pop-up tint fade failed", it) }

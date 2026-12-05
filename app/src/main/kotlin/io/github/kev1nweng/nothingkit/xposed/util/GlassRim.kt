@@ -21,6 +21,17 @@ import android.graphics.Shader
 object GlassRim {
     @Volatile var enabled = false
 
+    /**
+     * A notification row turning opaque on its way into a pop-up window
+     * (`NotificationPopUpExpoHook`): its card's rim is drawn at [fadingAlpha], fading out with the
+     * tint so it doesn't stay on the opaque card and cut when the cover overlay takes over.
+     */
+    @Volatile var fadingRow: java.lang.ref.WeakReference<android.view.View>? = null
+    @Volatile var fadingAlpha = 1f
+
+    /** The rim alpha for a card whose row is [row]. */
+    fun alphaFor(row: Any?) = if (row != null && fadingRow?.get() === row) fadingAlpha else 1f
+
     /** Width of each of the two lines, in dp. */
     private const val WIDTH_DP = 0.6f
 
