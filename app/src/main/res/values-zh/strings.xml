@@ -50,6 +50,8 @@
     <string name="feature_app_transition_blur_summary">打开、关闭应用和进入多任务时，桌面壁纸和图标随过渡逐渐模糊（AOSP 的景深模糊），多任务背景为模糊的壁纸</string>
     <string name="feature_launcher_anim_expo_title">应用动画 easeOutExpo</string>
     <string name="feature_launcher_anim_expo_summary">打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo，桌面图标随之缩放（90%）；应用抽屉展开改为跟随松手速度的 easeOutExpo</string>
+    <string name="feature_launcher_gesture_lean_title">精简手势起手开销</string>
+    <string name="feature_launcher_gesture_lean_summary">去掉桌面在每次导航手势开始时重复做的工作：只为写日志而生成的调用栈，以及每次都从资源重新读取的窗口圆角</string>
     <string name="feature_back_gesture_aosp_style_title">返回手势 AOSP 样式</string>
     <string name="feature_back_gesture_aosp_style_summary">边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头</string>
     <string name="feature_aosp_quick_settings_title">使用 AOSP 快捷设置</string>
