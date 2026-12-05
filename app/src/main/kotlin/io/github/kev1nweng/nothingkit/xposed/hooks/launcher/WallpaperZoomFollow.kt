@@ -24,8 +24,9 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * at [ICON_DEPTH] × the wallpaper's distance from 1: the icons sit further back than the wallpaper
  * (0.87 at BACKGROUND_APP), like iOS's home screen behind an app. Following the wallpaper's 6%
  * alone, going home barely read as a zoom, and most of it was over in the depth's first 100ms
- * while the window flew home. Going home they come forward on their own [HOME_MS] easeOutCubic
- * (90% at ≈270ms) from where they are, past the window's landing (95% at 216ms).
+ * while the window flew home. Going home they come forward from where they are on the window's
+ * own release spring stretched by [HOME_STRETCH] (95% at ≈280ms, the window's at 216ms): an
+ * easeOutCubic read as nearly linear, with no settle at its end.
  */
 internal object WallpaperZoomFollow {
     private class Target(val property: FloatProperty<View>, val pivotSet: Boolean, val pivotX: Float, val pivotY: Float) {
@@ -36,7 +37,11 @@ internal object WallpaperZoomFollow {
     /** How much further back than the wallpaper the icons sit (scale distance from 1). */
     private const val ICON_DEPTH = 2f
 
-    private const val HOME_MS = 500L
+    /**
+     * Going home the icons run the window's release spring ([LauncherAnimExpoHook.homeReleaseRate])
+     * this much slower: started with the window, still settling after it lands.
+     */
+    private const val HOME_STRETCH = 1.3f
 
     /** Views following the wallpaper; main thread. */
     private val targets = HashMap<View, Target>()
@@ -119,9 +124,11 @@ internal object WallpaperZoomFollow {
 
     private fun startHome() {
         home?.cancel()
+        // The window's own release spring (its speed, the exponential settle), stretched.
+        val spring = io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring(LauncherAnimExpoHook.homeReleaseRate() * HOME_STRETCH)
         home = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = HOME_MS
-            interpolator = android.view.animation.Interpolator { x -> 1f - (1f - x) * (1f - x) * (1f - x) }
+            duration = (io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring.DURATION_MS * HOME_STRETCH).toLong()
+            interpolator = android.view.animation.Interpolator { x -> spring.at(x) }
             addUpdateListener { a ->
                 val p = a.animatedValue as Float
                 for ((view, target) in targets) target.property.setValue(view, target.from + (1f - target.from) * p)

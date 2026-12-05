@@ -238,6 +238,10 @@ object LauncherAnimExpoHook : Hook {
     @Volatile
     private var releaseRate = 0f
 
+    /** The release rate of the swipe home whose window springs just started, 0 outside one. */
+    fun homeReleaseRate(): Float =
+        if (android.os.SystemClock.uptimeMillis() <= momentumUntil) releaseRate else 0f
+
     /**
      * An androidx spring we drive; [timed] is set on its first step. With [fixedTarget] the
      * spring's own (moving) final position is ignored. [background]: Nothing's launch / home zoom,

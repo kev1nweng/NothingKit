@@ -20,8 +20,11 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * animations, before it draws). Main thread.
  */
 internal object HomePeek {
-    /** Fade in / out time (ms) for a change of verdict. */
-    private const val FADE_MS = 180f
+    /**
+     * Fade in / out time (ms) for a change of verdict, eased in and out (smoothstep): 180ms linear
+     * read as a flash.
+     */
+    private const val FADE_MS = 320f
 
     private var views: List<View> = emptyList()
     private var decor: View? = null
@@ -30,6 +33,9 @@ internal object HomePeek {
     /** The alpha written to [views] and the one it moves toward. */
     private var shown = 0f
     private var target = 1f
+
+    /** Linear phase of the fade; [shown] is its smoothstep. */
+    private var phase = 0f
     private var lastFrame = 0L
 
     private var attached = false
@@ -82,6 +88,7 @@ internal object HomePeek {
         workspace?.let { v -> workspaceScale?.let { WallpaperZoomFollow.follow(v, it, AWAY_SCALE) } }
         hotseat?.let { v -> hotseatScale?.let { WallpaperZoomFollow.follow(v, it, AWAY_SCALE) } }
         shown = views.minOf { it.alpha }
+        phase = shown
         attached = false
         tip = false
         leaving = false
@@ -132,9 +139,10 @@ internal object HomePeek {
         val dt = if (lastFrame == 0L) 0L else (now - lastFrame).coerceAtMost(32L)
         lastFrame = now
         val d = dt / FADE_MS
-        shown = if (shown < target) (shown + d).coerceAtMost(target) else (shown - d).coerceAtLeast(target)
+        phase = if (phase < target) (phase + d).coerceAtMost(target) else (phase - d).coerceAtLeast(target)
+        shown = phase * phase * (3f - 2f * phase)
         for (v in views) show(v)
-        if (shown != target) decor?.postInvalidateOnAnimation()
+        if (phase != target) decor?.postInvalidateOnAnimation()
         else if (leaving) stop()
     }
 
