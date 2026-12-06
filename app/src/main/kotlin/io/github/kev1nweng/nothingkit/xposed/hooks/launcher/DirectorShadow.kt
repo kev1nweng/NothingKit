@@ -21,6 +21,7 @@ import io.github.kev1nweng.nothingkit.director.LauncherState
 import io.github.kev1nweng.nothingkit.director.RecordState
 import io.github.kev1nweng.nothingkit.director.Verdict
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 import java.lang.reflect.Method
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
@@ -223,7 +224,9 @@ internal object DirectorShadow {
             after(nt, "getOpeningWindowSpringAnim") { c ->
                 val task = taskWithMode(c.args[2], MODE_OPENING)
                 c.result?.let { flights[it] = task }
-                emit(Ev.LAUNCH_STARTED, task, flag = true)
+                // No opening target: the tap landed in the gap before a recents finish was committed
+                // (the app came as a CHANGE); there is no window of ours to fly.
+                emit(Ev.LAUNCH_STARTED, task, flag = task != Event.NO_TASK)
                 (c.args[0] as? AnimatorSet)?.addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) = emit(Ev.LAUNCH_ENDED, task)
                 })
@@ -239,6 +242,14 @@ internal object DirectorShadow {
                 (c.args[0] as? AnimatorSet)?.addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) = arrived(task, null)
                 })
+            }
+        }
+        group("launch aborted") {
+            // Nothing's interrupt controller gives up a launch after the tap (`y8.e.B`, DexKit).
+            hook(ctx.dex(DexQueries.APP_ANIMATION).method("abort"), "AppAnimationController.abort", true) { emit(Ev.LAUNCH_ABORTED) }
+            // A runner handed no animation: the launch plays none.
+            before(ctx.findClass("com.android.launcher3.LauncherAnimationRunner\$AnimationResult"), "setAnimation", params = 5) { c ->
+                if (c.args[0] == null) emit(Ev.LAUNCH_ABORTED)
             }
         }
         group("recents launch") {
@@ -317,6 +328,13 @@ internal object DirectorShadow {
             val quick = ctx.findClass("com.android.launcher3.uioverrides.touchcontrollers.NoButtonQuickSwitchTouchController")
             before(quick, "onDragStart") { emit(Ev.HOME_SWIPE_START) }
             after(quick, "onDragEnd") { emit(Ev.HOME_SWIPE_END) }
+        }
+        group("guard queries") {
+            // Not hooked yet (M2's guards): resolved here so a missing match shows in shadow runs.
+            for ((q, outputs) in listOf(DexQueries.CONTENT_ANIM to listOf("reset", "hide", "fade"), DexQueries.SCRIM_SPRING to listOf("start"))) {
+                val r = ctx.dex(q)
+                LauncherTrace.write("S query ${q.id}: " + outputs.joinToString { "$it=${r.method(it).let { m -> "${m.declaringClass.name}.${m.name}" }}" })
+            }
         }
         LauncherTrace.write("S installed, $missing source groups failed")
     }

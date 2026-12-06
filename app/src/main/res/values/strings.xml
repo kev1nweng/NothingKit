@@ -120,6 +120,9 @@
     <string name="query_zoom">Home zoom springs</string>
     <string name="query_depth_spring">Home depth spring</string>
     <string name="query_card_slide">Recents card slide</string>
+    <string name="query_app_animation">Launch interrupt controller</string>
+    <string name="query_content_anim">Home content animation</string>
+    <string name="query_scrim_spring">System UI scrim spring</string>
     <string name="query_remote_transition_wrap">Launcher remote transition wrapper</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>

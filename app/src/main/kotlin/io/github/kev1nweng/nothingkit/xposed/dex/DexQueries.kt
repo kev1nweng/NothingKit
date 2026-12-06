@@ -16,6 +16,10 @@ import org.luckypray.dexkit.result.MethodData
  * build's (Nothing OS 5.0, Nothing Launcher / Settings); the queries do not depend on them.
  */
 object DexQueries {
+    private const val STATE_MANAGER = "com.android.launcher3.statemanager.StateManager"
+
+    private fun calls(m: MethodData, cls: String, name: String) = m.invokes.any { it.className == cls && it.name == name }
+
     private const val DEPTH = "com.android.quickstep.util.BaseDepthControllerImpl"
     private const val QUICKSTEP_LAUNCHER = "com.android.launcher3.uioverrides.QuickstepLauncher"
     private const val SPRING_ANIMATION = "androidx.dynamicanimation.animation.SpringAnimation"
@@ -185,6 +189,51 @@ object DexQueries {
     }
 
     /**
+     * Nothing's launch interrupt controller (`y8.e`, "AppAnimationController", OPlus' design): its
+     * `onStartAppAbort` (`B()`), run when a launch is aborted after the tap (the director's
+     * `LaunchAborted`, docs/launcher-director.md §2.2).
+     */
+    val APP_ANIMATION = DexQuery(
+        "launcher.app_animation", Packages.NOTHING_LAUNCHER, R.string.query_app_animation, listOf("abort"),
+    ) {
+        val abort = bridge.findMethod {
+            matcher { usingStrings(listOf("onStartAppAbort animationState:"), StringMatchType.Contains, false); paramCount(0) }
+        }.singleOrFail("onStartAppAbort")
+        mapOf("abort" to abort.descriptor)
+    }
+
+    /**
+     * Nothing's `LauncherContentAnimManager` (`y8.l`), which zooms and fades the home screen around
+     * launches and going home: `reset` ("resetViews", alpha 1 unless BACKGROUND_APP), `hide`
+     * (alpha 0 at once, springs cancelled), `fade` (the atomic BACKGROUND_APP → NORMAL it starts).
+     * Plan §5.4 guards these three.
+     */
+    val CONTENT_ANIM = DexQuery(
+        "launcher.content_anim", Packages.NOTHING_LAUNCHER, R.string.query_content_anim, listOf("reset", "hide", "fade"),
+    ) {
+        val reset = bridge.findMethod {
+            matcher { usingStrings(listOf("resetViews workspace.alpha="), StringMatchType.Contains, false); paramCount(0) }
+        }.singleOrFail("content anim resetViews")
+        val methods = bridge.findMethod { matcher { declaredClass(reset.className); paramCount(0); returnType("void") } }
+        val hide = methods.filter {
+            it.descriptor != reset.descriptor && calls(it, "android.view.View", "setAlpha") &&
+                !calls(it, STATE_MANAGER, "getState") && !calls(it, STATE_MANAGER, "createAtomicAnimation")
+        }.singleOrFail("content anim hide")
+        val fade = methods.filter { calls(it, STATE_MANAGER, "createAtomicAnimation") }.singleOrFail("content anim fade")
+        mapOf("reset" to reset.descriptor, "hide" to hide.descriptor, "fade" to fade.descriptor)
+    }
+
+    /** Nothing's system UI scrim spring (`y8.y`): its start(from, to) on `SysUiScrim.getSysUIProgress()`. */
+    val SCRIM_SPRING = DexQuery(
+        "launcher.scrim_spring", Packages.NOTHING_LAUNCHER, R.string.query_scrim_spring, listOf("start"),
+    ) {
+        val start = bridge.findMethod { matcher { paramTypes("float", "float"); usingNumbers(300.0f) } }.filter { m ->
+            m.returnTypeName == m.className && calls(m, "com.android.launcher3.graphics.SysUiScrim", "getSysUIProgress")
+        }.singleOrFail("scrim spring start")
+        mapOf("start" to start.descriptor)
+    }
+
+    /**
      * Async-engine spring holder (`z8.m`, "SpringHolder(key=…)"): its step(long, boolean), its
      * force (a SpringForce copy) with get/set final position, and six floats R8 named in
      * declaration order: pending final, value, velocity, (min visible change), max, min.
@@ -306,7 +355,8 @@ object DexQueries {
         )
     }
 
-    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+    val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
+        APP_ANIMATION, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

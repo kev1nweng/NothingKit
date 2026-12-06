@@ -135,7 +135,7 @@
 | `LaunchStarted(taskId, 不可接管)` | `TaskViewUtils.composeRecentsLaunchAnimator`（静态） | 多任务里点其他卡片。产生 `Unmanaged(正在打开)`，launcher 停止时结束 [18] |
 | `LaunchEnded` | `AnimationResult.setAnimation` 的 5 参数重载里登记的结束 | `finish` 是私有的"小"方法，不用 |
 | `UncalledLaunch` | 合成事件：`ActivityFlags` 显示 launcher 不再处于启动状态，而此时没有任何 `Open` 记录或待定意图 | 对应无图标启动（通知、部分快捷方式）。产生一条 `Unmanaged(正在打开)`，随即因"被盖住"结束 |
-| `LaunchAborted` | `y8.e.B`（"onStartAppAbort"）和 runner 里传 null 动画的分支 | 没有它，待定的记录会泄漏 |
+| `LaunchAborted` | `y8.e.B`（"onStartAppAbort"，DexKit `launcher.app_animation`）和 `AnimationResult.setAnimation` 收到空动画 | 没有它，待定的记录会泄漏。之后还可能来一个没有打开目标的 `LaunchStarted`（那条缝），按不可接管处理 [18] |
 | `CloseStarted(kind, taskId, slot, v)` | `getClosingWindowAnimators`（按键、返回提交）；`SwipeUpAnimationLogic.getWindowAnimationToHomeInternal`（上滑，私有，每个目标调一次；不在 `AbsSwipeUpHandler` 里） | 打开还是关闭由这些工厂方法决定 |
 | `BackDragStart` / `Commit` / `CancelFinished` / `Finished` | `LauncherBackAnimationController` 的 `tryStartBackAnimation`（最多进两次）、`startTransition`、`onCancelFinished`、`finishAnimation` | 都是私有方法；回调先到 binder 线程再投递到主线程 |
 | `StateTransition(from, to, animated)` / `StateSettled` | `StateManager.onStateTransitionStart` / `End`、`createAtomicAnimation`、`goToStateAnimated` | 这个类被三种容器共用，按容器过滤；取消和整理模式下没有 End |
@@ -151,7 +151,7 @@
 
 要点：
 
-- `y8.e`、`y8.l`、`y8.y` 目前没有 DexKit 查询。M0 补上，靠日志字符串定位；没有字符串的几个方法靠调用关系定位。
+- `y8.e`、`y8.l`、`y8.y` 的 DexKit 查询已有（`launcher.app_animation`、`launcher.content_anim`、`launcher.scrim_spring`），在手机上唯一命中 [18]。
 - **没有权威事件的情况**必须显式建模：无图标启动（launcher 没有任何回调）、拖动中的判定（§4）。合成事件只在 EventTaps 的一个具名函数里产生，并写进日志。
 - **冗余来源的一致性检查**：同一个事实有两个来源时，第一次不一致就记录并降级。
 - 事件的数据约定：任务用任务 id；槽位 = 容器 + 屏 + 格 + 条目 id；leash = 句柄 + 代号；每个事件带事件时间（MotionEvent 或到达时刻）和处理时的运动时间。完整字段表在 M1 设计里定。

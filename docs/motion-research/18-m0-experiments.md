@@ -238,3 +238,17 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 | `SwipeCancel`、`LaunchAborted`、`ConfigChanged`、`LauncherDestroyed`、熄屏亮屏 | 没触发。`LaunchAborted` 的来源（`y8.e`）还没有 DexKit 查询；旋转、主题切换要改系统设置；熄屏会锁屏 |
 
 应用在小窗里时点它的图标：有 `LaunchRequested`、没有启动动画，launcher 停止时合成 `UncalledLaunch`（原生下复现）。
+
+## y8 的 DexKit 查询和 `LaunchAborted`
+
+三个查询（`DexQueries`），在手机上各自唯一命中：
+
+| 查询 | 命中 | 用途 |
+|---|---|---|
+| `launcher.app_animation` | `y8.e.B()`（字符串 "onStartAppAbort animationState:"） | `LaunchAborted` |
+| `launcher.content_anim` | `y8.l.f()` 复位（"resetViews workspace.alpha="）、`y8.l.e()` 隐藏（设透明度、不读状态）、`y8.l.h()` 淡入（建原子动画） | §5.4 的守卫 |
+| `launcher.scrim_spring` | `y8.y.b(FF)`（返回自身、读 `SysUiScrim.getSysUIProgress`、刚度常量 300） | 系统 scrim |
+
+`LaunchAborted` 的第二个来源是 `AnimationResult.setAnimation` 收到空动画。
+
+**那条缝在原生下复现到了**（`N`，上滑回家后 400–510ms 点同一个图标，6 次中 1 次）：`RecentsFinishSent(回 launcher)` 后 14ms 点击 → Nothing 记 `start activity abort` → `LaunchAborted` → `RecentsFinishCommitted` → 一个**没有打开目标**的 `LaunchStarted`（任务 id 未知：应用作为 CHANGE 到来，CLAUDE.md 里记过的那个问题）。所以 `LaunchAborted` 不代表"不会有启动动画"，之后还可能来一个空的启动；这种启动按不可接管处理（`Unmanaged(正在打开)`），影子适配层已改。
