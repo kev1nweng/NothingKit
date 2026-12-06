@@ -520,7 +520,7 @@ object FluidWindowHook : Hook {
                 f.motion.evaluate(now)
                 val r = f.motion.rect
                 val broken = r.left.isNaN() || r.top.isNaN() || r.right.isNaN() || r.bottom.isNaN()
-                val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || f.motion.isSettled()
+                val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || (f.motion.isSettled() && onIcon(f))
                 if (settled) {
                     f.motion.snap()
                     f.ending = true
@@ -541,15 +541,17 @@ object FluidWindowHook : Hook {
     }
 
     /**
-     * iOS lands a closing window on its icon where the icon is drawn: the home screen is still
-     * zooming in (its own slower spring, [WallpaperZoomFollow]), so the window lands a few percent
-     * small and the icon then grows with the home screen. The target was read with the home screen
-     * at rest; every frame it is placed where the icons will be [lead] ahead (that spring is
-     * deterministic), about the display center as they scale, and `mTargetRect` with it for
-     * Nothing's progress. A spring chasing a moving target trails it by ≈2/ω: aimed at the icon as
-     * it is, the window stayed tens of px behind and the flight didn't end (within 1 px) until the
-     * zoom did (≈700ms, holding Nothing's finish); aimed ahead, it rides on the icon and ends with
-     * it under the window.
+     * iOS lands a closing window at its icon's slot with the icon's size as drawn: the home screen
+     * is still zooming in (its own slower spring, [WallpaperZoomFollow]), so the window lands a few
+     * percent small and then grows with the home screen, while its position goes to the slot the
+     * icon has at rest, past it and back (measured on iOS 26: the glyph ≈11 px past its final
+     * place, back over ≈190ms). Aimed at where the zooming icon is drawn, the target ran ahead of
+     * the window in its own direction (icons move outward with the zoom, the window comes from the
+     * middle) and took up the whole overshoot. So only the size follows the icons, [lead] ahead
+     * (that spring is deterministic: a spring chasing a moving target trails it by ≈2/ω); the
+     * center stays on the rest slot. `mTargetRect` follows for Nothing's progress. The flight ends
+     * only once the window is on the icon as drawn now ([onIcon]), so the icon taking over is where
+     * the window was.
      */
     private fun followIcon(self: Any, f: Flight, now: Long) {
         val rest = f.restTarget ?: RectF(targetRect.get(self) as RectF).also { f.restTarget = it }
@@ -566,16 +568,33 @@ object FluidWindowHook : Hook {
         if (abs(s - f.targetScale) < 1e-4f) return
         f.targetScale = s
         LauncherTrace.log { "flight target scale $s shown ${WallpaperZoomFollow.iconScale()}" }
-        val c = screen()
-        val cx = c.centerX()
-        val cy = c.centerY()
-        val scaled = RectF(
-            cx + (rest.left - cx) * s, cy + (rest.top - cy) * s,
-            cx + (rest.right - cx) * s, cy + (rest.bottom - cy) * s,
-        )
-        (targetRect.get(self) as RectF).set(scaled)
-        f.motion.retarget(if (sfGenie) visibleIcon(scaled) else scaled, now, f.params)
+        val hw = rest.width() * s / 2f
+        val hh = rest.height() * s / 2f
+        val sized = RectF(rest.centerX() - hw, rest.centerY() - hh, rest.centerX() + hw, rest.centerY() + hh)
+        (targetRect.get(self) as RectF).set(sized)
+        f.motion.retarget(if (sfGenie) visibleIcon(sized) else sized, now, f.params)
     }
+
+    /**
+     * Whether a closing [f]'s window is on its icon as the launcher draws it now (scaled about the
+     * display center with the home screen), within [ON_ICON_PX]; true when not following.
+     */
+    private fun onIcon(f: Flight): Boolean {
+        if (f.opening) return true
+        val rest = f.restTarget ?: return true
+        val s = WallpaperZoomFollow.iconScale() ?: return true
+        val c = screen()
+        val drawn = RectF(
+            c.centerX() + (rest.left - c.centerX()) * s, c.centerY() + (rest.top - c.centerY()) * s,
+            c.centerX() + (rest.right - c.centerX()) * s, c.centerY() + (rest.bottom - c.centerY()) * s,
+        )
+        val e = if (sfGenie) visibleIcon(drawn) else drawn
+        val w = f.motion.window
+        return abs(w.left - e.left) < ON_ICON_PX && abs(w.top - e.top) < ON_ICON_PX &&
+            abs(w.right - e.right) < ON_ICON_PX && abs(w.bottom - e.bottom) < ON_ICON_PX
+    }
+
+    private const val ON_ICON_PX = 0.6f
 
     /** [followIcon]'s lead, 1 far from the icon down to 0 on it (smoothstep). */
     private fun leadShare(f: Flight, self: Any): Double {
