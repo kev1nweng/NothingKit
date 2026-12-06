@@ -45,6 +45,15 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * effect layer with a fixed background blur radius is put under the launcher window's content
  * (child z −1: `Behind`) and above it (z max: `Layered`), with and without the page indicator.
  * Each step holds [STEP_MS]; the step starts are logged so adb can take a screenshot in each.
+ *
+ * `G` (#4): the icon layer prototype of plan §5.2. 4 s after the first resume, the home-screen
+ * icon under (202, 1445) is drawn into a hardware buffer set on a child layer of the launcher
+ * window (above its content), the real icon hidden; every state is only the layer's matrix
+ * (uniform scale + translation) and the patched SurfaceFlinger genie (`setStretchEffect`, launch
+ * icon mode: rows below the square repeat its last row). Steps: the real icon, the layer in its
+ * place, 2/3/4× from the launcher's own icon bitmap and from the app's adaptive icon drawn at 3×,
+ * a tall genie rect over a screen-ratio buffer and over a square one, and a narrowing genie. Each
+ * step holds [STEP_MS] for a screenshot.
  */
 internal object M0Probe {
     private lateinit var ctx: HookContext
@@ -69,6 +78,18 @@ internal object M0Probe {
         if ('D' in flags) runCatching { cardProperties(ctx) }.onFailure { ctx.logError("TRACE m0#18", it) }
         if ('E' in flags) runCatching { childLayer(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#5", it) }
         if ('F' in flags) runCatching { blurPositions(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#6", it) }
+        if ('G' in flags) {
+            var ran = false
+            ctx.module.hook(launcher.getDeclaredMethod("onResume")).intercept { chain ->
+                val r = chain.proceed()
+                val a = chain.thisObject as Activity
+                if (!ran) {
+                    ran = true
+                    a.window.decorView.postDelayed({ runCatching { IconLayer(a).start() }.onFailure { ctx.logError("TRACE m0#4", it) } }, 4000)
+                }
+                r
+            }
+        }
     }
 
     private fun swallowFlights(ctx: HookContext) {
@@ -262,7 +283,136 @@ internal object M0Probe {
             vri.javaClass.getMethod("applyTransactionOnDraw", SurfaceControl.Transaction::class.java).invoke(vri, t)
             root.invalidate()
             LauncherTrace.write("m0#6 step $i $name")
-            root.postDelayed({ step(i + 1) }, STEP_MS)
+            root.postDelayed({ runCatching { step(i + 1) }.onFailure { LauncherTrace.write("m0#6 step failed: $it") } }, STEP_MS)
+        }
+    }
+
+    private class IconLayer(private val activity: Activity) {
+        private val root = activity.window.decorView
+        private val vri = View::class.java.getMethod("getViewRootImpl").invoke(root)!!
+        private val window = vri.javaClass.getMethod("getSurfaceControl").invoke(vri) as SurfaceControl
+        private val icon: View = find(root) ?: error("no icon under the point")
+        private val bounds = android.graphics.Rect().also {
+            icon.javaClass.getMethod("getIconBounds", android.graphics.Rect::class.java).invoke(icon, it)
+            val at = IntArray(2)
+            icon.getLocationInWindow(at)
+            it.offset(at[0], at[1])
+        }
+        private val screenW = root.width
+        private val screenH = root.height
+        private val setStretch = SurfaceControl.Transaction::class.java.getDeclaredMethod(
+            "setStretchEffect", SurfaceControl::class.java, *Array(10) { Float::class.javaPrimitiveType },
+        ).apply { isAccessible = true }
+        private val layer = SurfaceControl.Builder().setName("nk-m0-icon").setParent(window).setHidden(true)
+            .setFormat(android.graphics.PixelFormat.RGBA_8888).build()
+
+        /** The launcher's own icon bitmap ([q] 1) or the app's adaptive icon drawn [q]× larger, at the top of a [tall] buffer. */
+        private fun buffer(q: Int, tall: Boolean): Pair<android.hardware.HardwareBuffer, Int> {
+            val side = bounds.width() * q
+            val h = if (tall) side * screenH / screenW else side
+            // Recorded and rendered by the GPU: the launcher's icon bitmaps are hardware bitmaps.
+            val picture = android.graphics.Picture()
+            val c = picture.beginRecording(side, h)
+            val d: android.graphics.drawable.Drawable = if (q == 1) {
+                icon.javaClass.getMethod("getIcon").invoke(icon) as android.graphics.drawable.Drawable
+            } else {
+                val info = icon.tag
+                val intent = info.javaClass.getMethod("getIntent").invoke(info) as android.content.Intent
+                val raw = activity.packageManager.getActivityIcon(intent)
+                c.clipPath(android.graphics.Path().apply { addCircle(side / 2f, side / 2f, side / 2f, android.graphics.Path.Direction.CW) })
+                raw
+            }
+            val old = android.graphics.Rect(d.bounds)
+            d.setBounds(0, 0, side, side)
+            d.draw(c)
+            d.bounds = old
+            picture.endRecording()
+            val hw = android.graphics.Bitmap.createBitmap(picture, side, h, android.graphics.Bitmap.Config.HARDWARE)
+            return hw.hardwareBuffer to side
+        }
+
+        private fun find(v: View): View? {
+            if (v.javaClass.name.contains("BubbleTextView") && v.isShown) {
+                val at = IntArray(2)
+                v.getLocationInWindow(at)
+                if (202 in at[0]..at[0] + v.width && 1445 in at[1]..at[1] + v.height) return v
+            }
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+            return null
+        }
+
+        private class Step(val name: String, val q: Int, val tall: Boolean, val scale: Float, val genie: android.graphics.RectF?, val bottomRow: Float = 1f)
+
+        private val steps: List<Step> by lazy {
+            val w = bounds.width().toFloat()
+            fun tall(width: Float) = android.graphics.RectF((screenW - width) / 2f, 300f, (screenW + width) / 2f, 300f + width * 3.2f)
+            listOf(
+                Step("real icon", 0, false, 0f, null),
+                Step("layer 1x", 1, true, 1f, null),
+                Step("bitmap 2x", 1, true, 2f, null),
+                Step("bitmap 3x", 1, true, 3f, null),
+                Step("bitmap 4x", 1, true, 4f, null),
+                Step("adaptive 2x", 3, true, 2f, null),
+                Step("adaptive 3x", 3, true, 3f, null),
+                Step("adaptive 4x", 3, true, 4f, null),
+                Step("genie tall, screen-ratio buffer", 3, true, 0f, tall(w * 3f)),
+                Step("genie tall, square buffer", 3, false, 0f, tall(w * 3f)),
+                Step("genie narrowing", 3, true, 0f, tall(w * 3f), 0.35f),
+            )
+        }
+
+        fun start() {
+            LauncherTrace.write("m0#4 icon ${icon.javaClass.simpleName} bounds $bounds screen ${screenW}x$screenH")
+            safeStep(0)
+        }
+
+        private fun step(i: Int) {
+            val t = SurfaceControl.Transaction()
+            if (i >= steps.size) {
+                icon.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType).invoke(icon, true)
+                t.reparent(layer, null).apply()
+                layer.release()
+                LauncherTrace.write("m0#4 done")
+                return
+            }
+            val s = steps[i]
+            if (s.q == 0) {
+                t.setVisibility(layer, false)
+            } else {
+                val (buf, side) = buffer(s.q, s.tall)
+                t.setBuffer(layer, buf)
+                val m = Matrix()
+                if (s.genie == null) {
+                    // Uniform scale about the icon's center.
+                    val k = s.scale * bounds.width() / side
+                    m.setScale(k, k)
+                    m.postTranslate(bounds.exactCenterX() - side * k / 2f, bounds.exactCenterY() - side * k / 2f)
+                    setStretch.invoke(t, layer, 1f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f)
+                } else {
+                    val e = s.genie
+                    val k = e.width() / side
+                    m.setScale(k, k)
+                    m.postTranslate(e.left, e.top)
+                    val clamp = ((e.width() - 2f) / e.height()).coerceIn(0f, 1f)
+                    val radius = (e.width() / 2f).toInt().coerceAtMost(255)
+                    setStretch.invoke(t, layer, 1f, s.bottomRow, 10f, 10f, -(2000f + clamp), 1f, e.left, e.top, e.right + 4096f * radius, e.bottom)
+                }
+                SurfaceControl.Transaction::class.java.getMethod("setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java)
+                    .invoke(t, layer, m, FloatArray(9))
+                t.setLayer(layer, Int.MAX_VALUE).setVisibility(layer, true)
+            }
+            icon.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType).invoke(icon, s.q == 0)
+            // Lands with the frame that hides the real icon.
+            vri.javaClass.getMethod("applyTransactionOnDraw", SurfaceControl.Transaction::class.java).invoke(vri, t)
+            root.invalidate()
+            LauncherTrace.write("m0#4 step $i ${s.name}")
+            root.postDelayed({ safeStep(i + 1) }, STEP_MS)
+        }
+
+        private fun safeStep(i: Int) = runCatching { step(i) }.onFailure {
+            LauncherTrace.write("m0#4 step $i failed: $it")
+            runCatching { icon.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType).invoke(icon, true) }
+            runCatching { SurfaceControl.Transaction().reparent(layer, null).apply(); layer.release() }
         }
     }
 
