@@ -1,6 +1,8 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import android.app.Activity
+import android.graphics.Matrix
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.SurfaceControl
@@ -16,6 +18,16 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * frame (`applyTransactionOnDraw`) or applying at once, in runs of each and alternating: a layer's
  * position is set to a rising number each frame and SurfaceFlinger's commit order is compared with
  * the order they were sent in.
+ *
+ * `A` (appendix B #11): while a window flight runs, `SurfaceTransaction.forSurface` returns the
+ * host's own mock properties for leashes, so the host's per-frame writes never reach a
+ * transaction; counts the swallowed calls and the matrix writes that still reach a leash. The
+ * window stands still during the flight.
+ *
+ * `B` (#12): a drag starts with a 300 px offset that decays (critically damped, response 0.15 s),
+ * post-multiplied onto the matrix the host just wrote in `TaskViewSimulator.onBuildTargetParams`;
+ * while it is not zero the host's `applyScrollAndTransform` is called every frame so it keeps
+ * decaying under a still finger. Logs each write.
  */
 internal object M0Probe {
     private lateinit var ctx: HookContext
@@ -35,6 +47,128 @@ internal object M0Probe {
                 r
             }
         }
+        if ('A' in flags) runCatching { swallowFlights(ctx) }.onFailure { ctx.logError("TRACE m0#11", it) }
+        if ('B' in flags) runCatching { dragOffset(ctx) }.onFailure { ctx.logError("TRACE m0#12", it) }
+    }
+
+    private fun swallowFlights(ctx: HookContext) {
+        val anim = ctx.findClass("com.android.quickstep.util.RectFSpringAnim")
+        val transaction = ctx.findClass("com.android.quickstep.util.SurfaceTransaction")
+        val mock = ctx.findClass("com.android.quickstep.util.SurfaceTransaction\$MockProperties")
+            .getDeclaredConstructor(transaction).apply { isAccessible = true }
+        val names = HashSet<String>()
+        // Other hooks on the animation's end do not always pass the call on, so a flight is
+        // simply the 900 ms after its start here.
+        var until = 0L
+        var swallowed = 0
+        var passed = 0
+        var reached = 0
+        fun flying(): Boolean {
+            val now = SystemClock.uptimeMillis()
+            if (now < until) return true
+            if (until != 0L) {
+                until = 0L
+                LauncherTrace.write("m0#11 flight: swallowed $swallowed passed $passed leash matrix writes $reached")
+            }
+            return false
+        }
+        anim.declaredMethods.filter { it.name == "start" }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                flying()
+                swallowed = 0; passed = 0; reached = 0
+                until = SystemClock.uptimeMillis() + 900
+                chain.proceed()
+            }
+        }
+        ctx.module.hook(transaction.getDeclaredMethod("forSurface", SurfaceControl::class.java)).intercept { chain ->
+            if (Looper.myLooper() != Looper.getMainLooper() || !flying()) return@intercept chain.proceed()
+            val name = chain.getArg(0).toString()
+            if (names.add(name)) LauncherTrace.write("m0#11 surface $name")
+            if ("Task=" in name) {
+                swallowed++
+                mock.newInstance(chain.thisObject)
+            } else {
+                passed++
+                chain.proceed()
+            }
+        }
+        val setMatrix = SurfaceControl.Transaction::class.java.getDeclaredMethod(
+            "setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java,
+        )
+        ctx.module.hook(setMatrix).intercept { chain ->
+            if (until != 0L && "Task=" in chain.getArg(0).toString()) reached++
+            chain.proceed()
+        }
+    }
+
+    private fun dragOffset(ctx: HookContext) {
+        val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
+        val simulator = ctx.findClass("com.android.quickstep.util.TaskViewSimulator")
+        val props = ctx.findClass("com.android.quickstep.util.SurfaceTransaction\$SurfaceProperties")
+        val setMatrix = props.getDeclaredMethod("setMatrix", Matrix::class.java)
+        val hostMatrix = simulator.getDeclaredField("mMatrix").apply { isAccessible = true }
+        val apply = handler.getDeclaredMethod("applyScrollAndTransform").apply { isAccessible = true }
+        val scratch = Matrix()
+        val values = FloatArray(9)
+        var active: Any? = null
+        var startedAt = 0L
+        var writes = 0
+        var forced = 0
+        var inForced = false
+        fun offset(): Float {
+            val t = (SystemClock.uptimeNanos() - startedAt) / 1e9
+            val w = 2 * Math.PI / 0.15
+            return (300.0 * (1 + w * t) * Math.exp(-w * t)).toFloat()
+        }
+        val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                val h = active ?: return
+                if (offset() < 0.05f) {
+                    LauncherTrace.write("m0#12 offset done: writes $writes forced frames $forced")
+                    active = null
+                    return
+                }
+                inForced = true
+                forced++
+                runCatching { apply.invoke(h) }.onFailure { LauncherTrace.write("m0#12 apply failed $it") }
+                inForced = false
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        handler.declaredMethods.filter { it.name == "onGestureStarted" }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                val r = chain.proceed()
+                active = chain.thisObject
+                startedAt = SystemClock.uptimeNanos()
+                writes = 0
+                forced = 0
+                Choreographer.getInstance().postFrameCallback(frame)
+                r
+            }
+        }
+        handler.declaredMethods.filter { it.name == "onGestureEnded" || it.name == "onGestureCancelled" }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                if (active != null) LauncherTrace.write("m0#12 released with offset ${offset()}: writes $writes forced frames $forced")
+                active = null
+                chain.proceed()
+            }
+        }
+        val build = simulator.declaredMethods.first { it.name == "onBuildTargetParams" }
+        ctx.module.hook(build).intercept { chain ->
+            val r = chain.proceed()
+            if (active != null) {
+                val off = offset()
+                scratch.set(hostMatrix.get(chain.thisObject) as Matrix)
+                scratch.getValues(values)
+                val hostY = values[Matrix.MTRANS_Y]
+                scratch.postTranslate(0f, off)
+                setMatrix.invoke(chain.getArg(0), scratch)
+                writes++
+                LauncherTrace.write("m0#12 write host y $hostY offset $off${if (inForced) " forced" else ""}")
+            }
+            r
+        }
+        runCatching { ctx.deoptimize(build) }
     }
 
     private class CommitOrder(private val root: View) : Choreographer.FrameCallback {

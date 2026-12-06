@@ -10,7 +10,7 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * TRACE`). Flags: `e` logs every event source of the transition director's hook table
  * (docs/launcher-director.md §2.2) with thread, arguments and time, plus the hooks' own trace
  * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
- * of work inside a frame ([FrameProbe]); digits run [M0Probe]'s experiments. Without the property
+ * of work inside a frame ([FrameProbe]); digits and capitals run [M0Probe]'s experiments. Without the property
  * nothing is hooked.
  */
 internal object LauncherTrace {
@@ -57,7 +57,7 @@ internal object LauncherTrace {
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)
         if ('c' in flags) installCounters(ctx)
-        if (flags.any { it.isDigit() }) runCatching { M0Probe.install(ctx, flags) }.onFailure { ctx.logError("TRACE m0", it) }
+        if (flags.any { it.isDigit() || it.isUpperCase() }) runCatching { M0Probe.install(ctx, flags) }.onFailure { ctx.logError("TRACE m0", it) }
     }
 
     private fun installEvents(ctx: HookContext) {

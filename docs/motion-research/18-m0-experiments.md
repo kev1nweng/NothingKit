@@ -45,3 +45,47 @@ adb 录屏 30 秒（90000 时基，逐帧），用户反复"上滑回家 → 约
 3. **慢速进多任务时其他卡片是模糊的**。日志：`setEndTarget(RECENTS)` 之后 257ms 才 `oneLayer OFF`。这 257ms 里卡片画在 launcher 窗口里，在单层模糊之下。这是现有实现里明写的取舍（等图标淡出再离开单层）。
 
 对应方案：1 和 2 属于 §5.5 Blur 通道（半径只有一个写入者，方式切换只在不可见时发生）和 §5.3 HomeScale（读落位矩形不再改视图）；3 属于 §5.5 的内容三态和卡片入场门控。上面的逐帧梯度能量和亮度就是 M3 的回归检测：松手帧不允许单帧尖峰，全程不允许一帧内翻倍。
+
+## 实验 10：启动被上滑打断时的时序（50 次，触摸回放）
+
+工具：`tools/touch/run.sh`（直接写触摸屏设备，8ms 一个采样点）。点图标后 50–420ms 开始上滑，50 次全部打断成功。相对 `onGestureStarted`（主线程）：
+
+| 事件 | 线程 | 最早 | 中位 | 最晚 |
+|---|---|---|---|---|
+| 启动飞行被取消（`putData` → `RectFSpringAnim.end` → `cancel`） | 主 | +10ms | +16ms | +40ms |
+| `buildStartTransaction`（带 `TransitionInfo` 的重载） | binder | +14ms | +23ms | +48ms |
+| `onRecentsAnimationStart` | 主 | +17ms | +29ms | +59ms |
+
+**顺序是固定的：先取消，再起始事务**，50 次里起始事务比取消晚 3–14ms（中位 5ms）。方案 §2.3 写的是"先后不定，等 2 帧"。按实测改成：
+
+- 取消到达时一定还没有后继标记，所以"取消且没有标记"是常态，不是异常。此时主线程已经处理过 `AppSwipeStart`，记录知道后继要来。
+- 等待时间 2 帧（120Hz 下 16.6ms）离实测最大值 14ms 太近，改成 50ms（看门狗用真实时间）。
+- 起始事务 hook 读快照时，主线程上的启动飞行已经停了 3–14ms，所以快照必须在取消之后继续按原速度外推，否则新 leash 起步时落后 1–2 帧的位移。
+
+## 实验 11：飞行期间吞掉宿主的写入
+
+`SurfaceTransaction.forSurface` 在飞行期间对任务 leash（名字含 `Task=`）返回宿主自带的 `MockProperties`。三次飞行（打开、上滑关闭、打开）：被吞掉 118 / 152 / 120 次，同期到达这些 leash 的 `Transaction.setMatrix` 为 **0**，启动和关闭都正常结束。launcher 当时是 `speed-profile`。**通过。**
+
+顺带的发现：
+
+- 飞行期间经过 `forSurface` 的图层还有 `Overview Blur`、launcher 自己的 `VRI-…`、壁纸的 leash。过滤必须按图层身份，不能"飞行期间全吞"。
+- 打开飞行结束时**不调用** `RectFSpringAnim.end()`（日志里只有关闭有）。打开的结束要靠 `AnimationResult.setAnimation` 登记的结束，和方案 §2.2 一致。
+- 探针里对 `RectFSpringAnim.end` 和 `onUpdate` 加的第二个 hook 没有被调用（同一方法上已有 `FluidWindowHook` 和 trace 的 hook）。原因没有查清。适配层按"每个方法只装一个 hook，内部分发"来写，不叠加自己的 hook。
+
+## 实验 12：手指不动时偏移继续衰减
+
+拖动开始时加 300px 的偏移（临界阻尼，response 0.15s），在 `TaskViewSimulator.onBuildTargetParams` 之后把"宿主矩阵 × 偏移"写回同一个属性对象；偏移不为零期间每帧调一次宿主的 `applyScrollAndTransform()`。手指上移 240px 后停 400ms：宿主的 y 停在 136.6 不变，偏移每 8ms 写一次，从 255 平滑衰减到 0.05 以下，没有停顿；之后继续上滑、松手回家正常。**通过。**（只验证了写入路径每帧都走到；没有用图层轨迹核对屏幕上的值。）
+
+## 实验 9：未编译状态的对比（没做成）
+
+`cmd package compile --reset` 之后 launcher 变慢，同一套脚本的时序对不上（打断没被识别成手势），对比不成立，放弃。结论只基于 `speed-profile` 状态：除了接口默认方法（实验 8）和 `setEndTarget` 的 1 参数重载，§2.2 表里跑到的来源都能命中，每帧来源的次数和帧数相符。
+
+**副作用**：`--reset` 会清掉 launcher 的运行时 profile，之后 `compile -m speed-profile` 因为没有 profile 只得到 `verify`。已经用约 1 分钟的脚本操作重新生成 profile（`kill -USR1` 强制保存，31KB）并重新编译回 `speed-profile`，但这份 profile 比原来 bg-dexopt 用的那份小，热路径覆盖可能不全，系统下次空闲维护时会自行补全。以后不要再对 launcher 用 `--reset`。
+
+## 实验 17：推迟
+
+脚本生成的直线滑动不代表真人的手势，慢速上滑还会碰到小窗提示。改到 M1 的影子模式里，用真实使用统计。
+
+## 还没做
+
+4–7、13–16、18、20、21（图标层原型、模糊方式、交接、卡片），19 需要第二段 iOS 录屏。
