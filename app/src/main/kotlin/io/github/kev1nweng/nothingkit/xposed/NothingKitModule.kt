@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed
 
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherTrace
 import android.content.SharedPreferences
 import android.util.Log
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
@@ -58,6 +59,13 @@ class NothingKitModule : XposedModule() {
     }
 
     private fun installAll(ctx: HookContext, candidates: List<Hook>) {
+        if (ctx.packageName == Packages.NOTHING_LAUNCHER && LauncherTrace.native()) {
+            // Debugging: the launcher as Nothing ships it, with only the trace (docs/launcher-director.md M1).
+            ctx.log("Launcher hooks skipped: trace flag N")
+            runCatching { LauncherTrace.install(ctx) }.onFailure { ctx.logError("Trace failed", it) }
+            ctx.closeDexKit()
+            return
+        }
         val prefs = remotePrefsOrNull()
         for (hook in candidates) {
             val feature = hook.feature

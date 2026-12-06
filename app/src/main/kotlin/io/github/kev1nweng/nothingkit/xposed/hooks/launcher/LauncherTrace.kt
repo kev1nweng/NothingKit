@@ -10,7 +10,7 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * TRACE`). Flags: `e` logs every event source of the transition director's hook table
  * (docs/launcher-director.md §2.2) with thread, arguments and time, plus the hooks' own trace
  * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
- * of work inside a frame ([FrameProbe]); `s` runs the transition director in shadow mode
+ * of work inside a frame ([FrameProbe]); `N` installs no launcher feature hook (the native launcher); `s` runs the transition director in shadow mode
  * ([DirectorShadow], on its own); digits and capitals run [M0Probe]'s experiments. Without the property
  * nothing is hooked.
  */
@@ -29,6 +29,9 @@ internal object LauncherTrace {
         val thread = if (Looper.myLooper() == Looper.getMainLooper()) "" else " @${Thread.currentThread().name}"
         ctx.log("TRACE ${SystemClock.uptimeMillis() % 1000000}$thread $msg")
     }
+
+    /** Flag `N`: no launcher feature hook is installed, only this trace (the native launcher, for shadow runs and baselines). */
+    fun native(): Boolean = 'N' in flags()
 
     private fun flags(): String = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
@@ -53,14 +56,14 @@ internal object LauncherTrace {
         if (flags.isEmpty() || flags == "0") return
         this.ctx = ctx
         // Shadow mode alone keeps the hooks' own per-frame trace lines off.
-        on = flags.any { it != 's' }
+        on = flags.any { it != 's' && it != 'N' }
         ctx.log("TRACE on: $flags")
         if ('s' in flags) runCatching { DirectorShadow.install(ctx) }.onFailure { ctx.logError("TRACE shadow", it) }
         if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)
         if ('c' in flags) installCounters(ctx)
-        if (flags.any { it.isDigit() || it.isUpperCase() }) runCatching { M0Probe.install(ctx, flags) }.onFailure { ctx.logError("TRACE m0", it) }
+        if (flags.any { it.isDigit() || (it.isUpperCase() && it != 'N') }) runCatching { M0Probe.install(ctx, flags) }.onFailure { ctx.logError("TRACE m0", it) }
     }
 
     private fun installEvents(ctx: HookContext) {

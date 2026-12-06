@@ -65,7 +65,8 @@ class Director(val journal: Journal? = null) {
     val verdict: Verdict
         get() = when {
             likelyNewTask -> Verdict.QUICK_SWITCH
-            tipShown -> Verdict.WINDOW
+            // The host enters small-window mode only from a paused motion (calculateEndTargetForNonFling).
+            tipShown && paused -> Verdict.WINDOW
             recentsAttached || (paused && !canWindow) -> Verdict.RECENTS
             else -> Verdict.HOME
         }

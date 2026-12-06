@@ -70,6 +70,17 @@ class DirectorTest {
     }
 
     @Test
+    fun theSmallWindowTipAloneIsNotTheWindowVerdict() {
+        // Phone, native launcher: tip shown, no pause, released still → the host went back to the app.
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1, arg = 1)
+        send(Ev.TIP_STATE, arg = 3, flag = true)
+        assertEquals(Verdict.HOME, d.verdict)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        assertEquals(Verdict.WINDOW, d.verdict)
+    }
+
+    @Test
     fun aDoubleTapIsOneRecord() {
         send(Ev.INIT)
         send(Ev.LAUNCH_STARTED, task = 1, flag = true)

@@ -218,3 +218,23 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 - **收窄形变**：正常。
 
 **结论：通过。** 图标层 = 全分辨率自适应图标的方形渲染（缓冲按屏幕长宽比、按需要的放大倍数渲染）+ 等比矩阵 + genie 着色器负责遮罩和延伸。圆边最大 1px 的差在交接那一帧可能可见，M3 的交接断言按半径平均差 ≤ 0.5px、单点 ≤ 1.5px 来定。没有自适应源图的图标（图标包直接给圆形位图）需要兜底：重复最宽的一行。
+
+## M1 影子模式：第二轮（dexopt、原生、补事件源）
+
+**dexopt**：launcher 的编译状态是 `speed-profile`（`reason=cmdline`），第一轮本来就是在 dexopt 之后跑的，不用重测。
+
+**原生**：新增 trace 标志 `N`（`setprop debug.nothingkit.trace sN`）：launcher 进程里不装任何功能 hook，只装 trace 和影子模式，用户的开关不动。场景用触摸回放跑（打开回家、进多任务、启动中上滑、关闭中再点、停住进小窗、桌面上滑、桌面进多任务、快速切换来回），**507 个事件，异常 0、跳变 0**，各场景都回到静止。
+
+- `adb shell input swipe` 只发很少的采样点：原生 launcher 由此算出的速度不对，快速上滑被判回应用（开着模块时恰好掩盖了）。场景脚本一律用 `tools/touch`。
+- **判定规则修正**：小窗提示出现、但手指没有被判"停顿"时松手，宿主按速度判（静止松手回应用，`calculateEndTargetForNonFling`），不进小窗。原生下匀速上滑再停住 4/4 回到应用；先快后慢的轨迹会触发停顿，原生和开着模块一样进小窗（2/2），所以这是轨迹的差别，不是模块的影响。核心的 `Verdict.WINDOW` 改为要求"提示 + 停顿"，加了测试。
+- 回到应用（`LAST_TASK`）在实验 17 的统计里仍然一律算一致：向下甩回应用可以发生在任何判定之后，影子模式拿不到松手速度的方向。
+
+**补事件源**：
+
+| 事件 | 结果 |
+|---|---|
+| `ConsumerSwitched` | 关闭飞行中立即再上滑：触发，随后 `FlightEndRequested`，宿主飞行结束 |
+| `BackCancelFinished` | 没触发：相册和 Apple Music 这次都自己注册了返回回调（`TYPE_CALLBACK`），返回不经过 launcher；返回提交时走的是普通关闭（`CloseStarted(按键)`）。要找一个没有回调的应用再测 |
+| `SwipeCancel`、`LaunchAborted`、`ConfigChanged`、`LauncherDestroyed`、熄屏亮屏 | 没触发。`LaunchAborted` 的来源（`y8.e`）还没有 DexKit 查询；旋转、主题切换要改系统设置；熄屏会锁屏 |
+
+应用在小窗里时点它的图标：有 `LaunchRequested`、没有启动动画，launcher 停止时合成 `UncalledLaunch`（原生下复现）。

@@ -360,7 +360,8 @@ internal object DirectorShadow {
                 EndTarget.WINDOW_MODE -> v == Verdict.WINDOW
                 EndTarget.RECENTS -> v == Verdict.RECENTS
                 EndTarget.NEW_TASK -> v == Verdict.QUICK_SWITCH
-                // Back to the app: reached from any verdict by a downward or slow release.
+                // Back to the app: a downward fling from any verdict (the release's direction is not
+                // known here), or a slow unpaused release.
                 EndTarget.LAST_TASK -> true
             }
             swipes++
