@@ -40,6 +40,39 @@ internal object HomeScalePresenter {
 
     private const val EPSILON = 1e-4
 
+    /**
+     * Accelerating tail ([hold] `accelTail`): once the spring closes in at this rate (its speed
+     * over the distance left, 1/s; ≈58% of the way on iOS's 0.7 / 0.88 from rest) the rest
+     * decays exponentially at a rate rising from there to [TAIL_RATE] over [TAIL_RAMP] s:
+     * position and speed stay continuous, and it settles like an easeOutExpo instead of the
+     * spring's long tail (95% at ≈380ms instead of 433, 99% ≈470 instead of 540). The spring
+     * alone can't: its own rate peaks near 11/s.
+     */
+    private const val TAIL_SWITCH = 6.9
+    private const val TAIL_RATE = 16.0
+    private const val TAIL_RAMP = 0.06
+
+    /** An exponential tail toward [target] from [r1] left at [t1] (ns), its rate rising from [k1]. */
+    private class Tail(val t1: Long, val r1: Double, val k1: Double, val target: Double) {
+        /** Distance left and speed toward the target at [t]. */
+        fun at(t: Long): Pair<Double, Double> {
+            val tau = ((t - t1).coerceAtLeast(0L)) / 1e9
+            val e = kotlin.math.exp(-tau / TAIL_RAMP)
+            val integral = TAIL_RATE * tau - (TAIL_RATE - k1) * TAIL_RAMP * (1.0 - e)
+            val r = r1 * kotlin.math.exp(-integral)
+            val k = TAIL_RATE - (TAIL_RATE - k1) * e
+            return r to k * r
+        }
+    }
+
+    /** Whether [s], heading for its target, closes in fast enough to hand over to a [Tail]. */
+    private fun tailFrom(s: Spring, t: Long): Tail? {
+        val left = s.target - s.value
+        if (kotlin.math.abs(left) < 1e-6) return null
+        val rate = s.velocity / left
+        return if (rate >= TAIL_SWITCH) Tail(t, left, rate, s.target) else null
+    }
+
     private class Presented(val view: View, start: Float) : ViewTreeObserver.OnPreDrawListener {
         val spring = Spring()
         /** The state's aggregated value, last written. */
@@ -54,6 +87,12 @@ internal object HomeScalePresenter {
         /** Spring params for the current target: a hold's, or [RESPONSE] / [DAMPING] for the state. */
         var response = RESPONSE
         var damping = DAMPING
+
+        /** Whether the current hold settles on an accelerating tail ([TAIL_SWITCH]). */
+        var accelTail = false
+
+        /** The tail it is on, if it handed over. */
+        var tail: Tail? = null
 
         /** Called once when the held scale settles on its target. */
         var onSettled: (() -> Unit)? = null
@@ -77,14 +116,38 @@ internal object HomeScalePresenter {
             val t = now()
             val goal = target.toDouble()
             if (view.alpha == 0f || !view.isShown) {
+                tail = null
                 spring.start(goal, 0.0, goal, t, response, damping)
-            } else if (spring.target != goal || spring.response != response || spring.damping != damping) {
-                spring.retarget(goal, t, response, damping)
+            } else {
+                val on = tail
+                if (on != null && (on.target != goal || !accelTail)) {
+                    // Retargeted off the tail: back on the spring from where it is, at its speed.
+                    val (r, v) = on.at(t)
+                    tail = null
+                    spring.start(on.target - r, v * kotlin.math.sign(on.r1), goal, t, response, damping)
+                } else if (on == null &&
+                    (spring.target != goal || spring.response != response || spring.damping != damping)
+                ) {
+                    spring.retarget(goal, t, response, damping)
+                }
             }
-            spring.evaluate(t)
-            val settled = spring.isSettled(EPSILON)
-            if (settled) spring.snap()
-            shown = spring.value.toFloat()
+            val settled: Boolean
+            val on = tail
+            if (on != null) {
+                val (r, _) = on.at(t)
+                settled = kotlin.math.abs(r) < EPSILON
+                shown = if (settled) goal.toFloat() else (on.target - r).toFloat()
+                if (settled) {
+                    tail = null
+                    spring.start(goal, 0.0, goal, t, response, damping)
+                }
+            } else {
+                spring.evaluate(t)
+                if (accelTail) tail = tailFrom(spring, t)
+                settled = tail == null && spring.isSettled(EPSILON)
+                if (settled) spring.snap()
+                shown = spring.value.toFloat()
+            }
             LauncherTrace.log { "present ${view.javaClass.simpleName} $shown → $goal held=${held != null} v=${"%.2f".format(spring.velocity)}" }
             set(view, shown)
             if (settled) {
@@ -123,9 +186,21 @@ internal object HomeScalePresenter {
     /** The scale [view] will be drawn at, at [timeNanos] (uptime), if nothing changes its target. */
     fun predict(view: View, timeNanos: Long): Float? {
         val p = presented[view] ?: return null
-        val s = p.spring.copy()
         val goal = p.target.toDouble()
-        if (s.target != goal || s.response != p.response || s.damping != p.damping) s.retarget(goal, now(), p.response, p.damping)
+        p.tail?.let { if (it.target == goal) return (goal - it.at(timeNanos).first).toFloat() }
+        val s = p.spring.copy()
+        val t0 = now()
+        if (s.target != goal || s.response != p.response || s.damping != p.damping) s.retarget(goal, t0, p.response, p.damping)
+        if (p.accelTail) {
+            // Step ahead to where it hands over to the tail, if it does before then.
+            var t = t0
+            while (t < timeNanos) {
+                t = minOf(t + 4_000_000L, timeNanos)
+                s.evaluate(t)
+                tailFrom(s, t)?.let { return (goal - it.at(timeNanos).first).toFloat() }
+            }
+            return s.value.toFloat()
+        }
         s.evaluate(timeNanos)
         return s.value.toFloat()
     }
@@ -140,10 +215,12 @@ internal object HomeScalePresenter {
     fun hold(
         view: View, value: Float, pivotX: Float? = null, pivotY: Float? = null,
         response: Double = RESPONSE, damping: Double = DAMPING, onSettled: (() -> Unit)? = null,
+        accelTail: Boolean = false,
     ) {
         val p = of(view)
         p.response = response
         p.damping = damping
+        p.accelTail = accelTail
         p.onSettled = onSettled
         if (pivotX != null && pivotY != null) {
             if (p.pivot == null) {
@@ -164,6 +241,7 @@ internal object HomeScalePresenter {
         if (p.held == null) return
         p.held = null
         p.onSettled = null
+        p.accelTail = false
         // The state's own changes (a drag, its animations) are followed closely again.
         p.response = RESPONSE
         p.damping = DAMPING

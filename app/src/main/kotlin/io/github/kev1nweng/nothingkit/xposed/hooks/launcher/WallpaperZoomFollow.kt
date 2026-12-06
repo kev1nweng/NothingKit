@@ -309,7 +309,9 @@ internal object WallpaperZoomFollow {
     private fun holdIos(view: View, value: Float, pivotX: Float?, pivotY: Float?) {
         // Home: following is over once the icons have settled there.
         val done: (() -> Unit)? = if (value >= 1f) ({ if (towardHome) end() }) else null
-        HomeScalePresenter.hold(view, value, pivotX, pivotY, IOS_RESPONSE, IOS_DAMPING, done)
+        // Home: iOS's spring for the start, an accelerating exponential tail to settle (an
+        // easeOutExpo's end instead of the spring's long one).
+        HomeScalePresenter.hold(view, value, pivotX, pivotY, IOS_RESPONSE, IOS_DAMPING, done, accelTail = value >= 1f)
     }
 
     /** The icons' drawn scale while iOS's zoom holds them (about the display center), else null. */
