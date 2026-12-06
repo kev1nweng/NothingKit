@@ -639,6 +639,10 @@ object FluidWindowHook : Hook {
         }
         val dw = e.width() - s.width()
         val pw = if (abs(dw) < 1f) 1f else (f.motion.width.toFloat() - s.width()) / dw
+        // Closing fades by size: by the center too, a flick that first carried the window away
+        // (a swipe up to an icon above the middle) kept the app showing at the icon's size
+        // (progress 0.7 there, the app ≈45% opaque, then the icon cut in).
+        if (!f.opening) return pw.coerceIn(0f, 1f)
         val dx = e.centerX() - s.centerX()
         val dy = e.centerY() - s.centerY()
         val d2 = dx * dx + dy * dy

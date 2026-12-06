@@ -102,6 +102,9 @@ class WindowMotion {
     /** Current width (undeformed), for progress. */
     val width get() = mid.w.value
 
+    /** Whether the flight heads for the app (its icon-side rows trail on their own springs). */
+    private var opening = false
+
     /** Where the fast rows are, as given to [start] / [setGenie] (−1 top … 1 bottom). */
     var genieG = 0.0
         private set
@@ -115,6 +118,7 @@ class WindowMotion {
         opening: Boolean = false,
     ) {
         genieG = g
+        this.opening = opening
         mid = Row(1.0, false)
         plain = Row(1.0, true)
         topRow = Row(rowFactor(g, 0.0, opening), true)
@@ -149,6 +153,7 @@ class WindowMotion {
     /** Moves the fast rows to [g] (a turnaround) while heading for [to], every row kept where it is. */
     fun setGenie(g: Double, to: RectF, t: Long, params: WindowParams, opening: Boolean) {
         genieG = g
+        this.opening = opening
         topRow.factor = rowFactor(g, 0.0, opening)
         bottomRow.factor = rowFactor(g, 1.0, opening)
         // The trailing row turns around from the row on that side as last drawn, at its speed:
@@ -202,6 +207,10 @@ class WindowMotion {
         val cx = mid.cx.value.toFloat()
         val cy = mid.cy.value.toFloat()
         window.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        if (!opening) {
+            updateClosing()
+            return
+        }
         // Each edge covers the window's remaining distance scaled by how much less its fast row
         // has left than the plain one: never past the window, exact at both ends.
         val cxT = mid.cx.target
@@ -251,8 +260,46 @@ class WindowMotion {
         )
     }
 
+    /**
+     * Closing: each edge is the window's plus how far its row is ahead of the plain row ([ahead]).
+     * Scaling the window's remaining distance by the rows' remaining ratio ([lead]) diverged at
+     * the landing: two springs' remainders decay at different rates, so their ratio runs off to 0
+     * (fast) or the cap (slow) just as the window arrives, and even an icon near the middle (rows
+     * ±8% apart) landed as a flat oval (234 px window, 150 px shape) before popping round. The
+     * rows' difference instead peaks mid-flight and is gone when they land, and the window's own
+     * overshoot passes through unchanged.
+     */
+    private fun updateClosing() {
+        val cxT = mid.cx.target
+        val wT = mid.w.target
+        val topT = mid.cy.target - wT * mid.ratio.target / 2.0
+        val bottomT = mid.cy.target + wT * mid.ratio.target / 2.0
+        tCx = ahead(mid.cx.value, topRow.cx.value, plain.cx.value, cxT)
+        bCx = ahead(mid.cx.value, bottomRow.cx.value, plain.cx.value, cxT)
+        tW = ahead(mid.w.value, topRow.w.value, plain.w.value, wT).coerceAtLeast(1.0)
+        bW = ahead(mid.w.value, bottomRow.w.value, plain.w.value, wT).coerceAtLeast(1.0)
+        var gt = ahead(window.top.toDouble(), topRow.top, plain.top, topT).toFloat()
+        var gb = ahead(window.bottom.toDouble(), bottomRow.bottom, plain.bottom, bottomT).toFloat()
+        if (gb < gt + 1f) {
+            val c = (gt + gb) / 2f
+            gt = c - 0.5f
+            gb = c + 0.5f
+        }
+        rect.set(
+            minOf(tCx - tW / 2.0, bCx - bW / 2.0).toFloat(), gt,
+            maxOf(tCx + tW / 2.0, bCx + bW / 2.0).toFloat(), gb,
+        )
+    }
+
+    /** [window] moved by how far [row] is ahead of [plain], never across [target] before the window. */
+    private fun ahead(window: Double, row: Double, plain: Double, target: Double): Double {
+        val v = window + (row - plain)
+        val windowSide = window - target
+        return if (windowSide != 0.0 && (v - target) * windowSide < 0.0) target else v
+    }
+
     private fun rowValue(row: Row, trail: Spring, window: Double, fast: Double, plain: Double, target: Double) =
-        if (row.factor > 1.0) trail.value else lead(window, fast, plain, target)
+        if (row.factor > 1.0 && opening) trail.value else lead(window, fast, plain, target)
 
     /**
      * The trailing row's width and center: the window's scale / position springs, slower by
