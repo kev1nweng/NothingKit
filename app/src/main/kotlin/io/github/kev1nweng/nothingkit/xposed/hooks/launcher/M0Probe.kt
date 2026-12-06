@@ -34,6 +34,12 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * followed by an `invalidate()` of RecentsView, holding every step 1.5 s, and counts the live
  * tile's surface writes (`TaskViewSimulator.onBuildTargetParams`) in the frames after each: tells
  * whether the window follows the cards without an explicit redraw.
+ *
+ * `E` (#5): a child layer (`nk-m0-child`, 1×1, hidden) is made under the launcher window's
+ * surface at the first resume; at every stop, start and resume logs whether the window's
+ * `SurfaceControl` still holds the same layer (`isSameSurface` against a copy taken at creation),
+ * and whether the child is valid. `dumpsys SurfaceFlinger --list` from adb tells whether the
+ * child is still in the tree.
  */
 internal object M0Probe {
     private lateinit var ctx: HookContext
@@ -56,6 +62,7 @@ internal object M0Probe {
         if ('A' in flags) runCatching { swallowFlights(ctx) }.onFailure { ctx.logError("TRACE m0#11", it) }
         if ('B' in flags) runCatching { dragOffset(ctx) }.onFailure { ctx.logError("TRACE m0#12", it) }
         if ('D' in flags) runCatching { cardProperties(ctx) }.onFailure { ctx.logError("TRACE m0#18", it) }
+        if ('E' in flags) runCatching { childLayer(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#5", it) }
     }
 
     private fun swallowFlights(ctx: HookContext) {
@@ -176,6 +183,44 @@ internal object M0Probe {
             r
         }
         runCatching { ctx.deoptimize(build) }
+    }
+
+    private fun childLayer(ctx: HookContext, launcher: Class<*>) {
+        var child: SurfaceControl? = null
+        var copy: SurfaceControl? = null
+        var made = 0
+        val sameSurface = SurfaceControl::class.java.getMethod("isSameSurface", SurfaceControl::class.java)
+        val copyCtor = SurfaceControl::class.java.getConstructor(SurfaceControl::class.java, String::class.java)
+        fun windowSurface(a: Activity): SurfaceControl? {
+            val vri = View::class.java.getMethod("getViewRootImpl").invoke(a.window.decorView) ?: return null
+            return vri.javaClass.getMethod("getSurfaceControl").invoke(vri) as SurfaceControl
+        }
+        fun check(a: Activity, at: String) {
+            val sc = windowSurface(a)
+            val same = if (sc != null && copy != null) sameSurface.invoke(sc, copy) as Boolean else null
+            LauncherTrace.write(
+                "m0#5 $at window valid=${sc?.isValid} same=$same name=${sc?.toString()?.take(80)} child valid=${child?.isValid} made=$made",
+            )
+            if (sc != null && sc.isValid && (child == null || same == false)) {
+                // First time, or the window's layer was replaced: a new child under the new layer.
+                child?.let { SurfaceControl.Transaction().reparent(it, null).apply(); it.release() }
+                made++
+                child = SurfaceControl.Builder().setName("nk-m0-child-$made").setParent(sc).setBufferSize(1, 1).setHidden(true).build()
+                // A kept copy holds the old window layer alive in SurfaceFlinger: release it.
+                copy?.release()
+                copy = copyCtor.newInstance(sc, "nk-m0")
+                LauncherTrace.write("m0#5 made child $made")
+            }
+        }
+        for (name in listOf("onResume", "onStart", "onStop")) {
+            ctx.module.hook(launcher.getDeclaredMethod(name)).intercept { chain ->
+                val r = chain.proceed()
+                val a = chain.thisObject as Activity
+                runCatching { check(a, name) }.onFailure { LauncherTrace.write("m0#5 $name failed $it") }
+                if (name != "onStop") a.window.decorView.post { runCatching { check(a, "$name+post") } }
+                r
+            }
+        }
     }
 
     private fun cardProperties(ctx: HookContext) {
