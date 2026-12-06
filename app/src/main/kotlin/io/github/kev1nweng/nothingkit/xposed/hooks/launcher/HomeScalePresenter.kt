@@ -36,6 +36,7 @@ internal object HomeScalePresenter {
      * as attached, long enough to smooth a hand-over.
      */
     private const val RESPONSE = 0.1
+    private const val DAMPING = 1.0
 
     private const val EPSILON = 1e-4
 
@@ -50,12 +51,19 @@ internal object HomeScalePresenter {
         var shown = start
         var observer: ViewTreeObserver? = null
 
+        /** Spring params for the current target: a hold's, or [RESPONSE] / [DAMPING] for the state. */
+        var response = RESPONSE
+        var damping = DAMPING
+
+        /** Called once when the held scale settles on its target. */
+        var onSettled: (() -> Unit)? = null
+
         /** The view's own pivot, to restore once back at scale 1 (null: not changed). */
         var pivot: Pair<Float, Float>? = null
         var pivotSet = false
 
         init {
-            spring.start(start.toDouble(), 0.0, start.toDouble(), now(), RESPONSE, 1.0)
+            spring.start(start.toDouble(), 0.0, start.toDouble(), now(), RESPONSE, DAMPING)
         }
 
         fun schedule() {
@@ -69,9 +77,9 @@ internal object HomeScalePresenter {
             val t = now()
             val goal = target.toDouble()
             if (view.alpha == 0f || !view.isShown) {
-                spring.start(goal, 0.0, goal, t, RESPONSE, 1.0)
-            } else if (spring.target != goal) {
-                spring.retarget(goal, t)
+                spring.start(goal, 0.0, goal, t, response, damping)
+            } else if (spring.target != goal || spring.response != response || spring.damping != damping) {
+                spring.retarget(goal, t, response, damping)
             }
             spring.evaluate(t)
             val settled = spring.isSettled(EPSILON)
@@ -81,6 +89,7 @@ internal object HomeScalePresenter {
             set(view, shown)
             if (settled) {
                 if (held == null && shown == 1f) restorePivot()
+                onSettled?.let { cb -> onSettled = null; if (held != null) view.post(cb) }
                 observer?.let { if (it.isAlive) it.removeOnPreDrawListener(this) }
                 observer = null
             } else {
@@ -114,9 +123,18 @@ internal object HomeScalePresenter {
     /** The scale [view] is drawn at. */
     fun shown(view: View): Float = presented[view]?.shown ?: view.scaleX
 
-    /** A transition takes [view]'s scale to [value], about ([pivotX], [pivotY]) if given. */
-    fun hold(view: View, value: Float, pivotX: Float? = null, pivotY: Float? = null) {
+    /**
+     * A transition takes [view]'s scale to [value] on a spring of [response] (s) / [damping], about
+     * ([pivotX], [pivotY]) if given; [onSettled] runs (posted) once it settles there.
+     */
+    fun hold(
+        view: View, value: Float, pivotX: Float? = null, pivotY: Float? = null,
+        response: Double = RESPONSE, damping: Double = DAMPING, onSettled: (() -> Unit)? = null,
+    ) {
         val p = of(view)
+        p.response = response
+        p.damping = damping
+        p.onSettled = onSettled
         if (pivotX != null && pivotY != null) {
             if (p.pivot == null) {
                 p.pivotSet = view.isPivotSet
@@ -135,6 +153,10 @@ internal object HomeScalePresenter {
         val p = presented[view] ?: return
         if (p.held == null) return
         p.held = null
+        p.onSettled = null
+        // The state's own changes (a drag, its animations) are followed closely again.
+        p.response = RESPONSE
+        p.damping = DAMPING
         set(view, p.state)
         p.schedule()
     }

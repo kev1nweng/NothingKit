@@ -27,6 +27,11 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * own release spring stretched by [HOME_STRETCH] (95% at ≈280ms, the window's at 216ms): an
  * easeOutCubic read as nearly linear, with no settle at its end.
  *
+ * With [FluidWindowHook] none of the above: the icons only get iOS's targets (0.88 behind an app,
+ * 0.95 while a swipe's verdict is the switcher, 1 at home) and run iOS's own home screen spring
+ * to them ([IOS_RESPONSE] / [IOS_DAMPING], not the window's, not the depth); following ends when
+ * they settle home, or when a state drag starts (a swipe up from home) while they come home.
+ *
  * The scale is [HomeScalePresenter]'s: following [HomeScalePresenter.hold]s it and [end] releases
  * it to the launcher's state. Neither this nor Nothing's zoom (`y8.w`, whose call is skipped)
  * writes the state's index any more: a follower outliving its transition (the home curve ended,
@@ -57,7 +62,25 @@ internal object WallpaperZoomFollow {
     /** Whether the zoom left 0 since following started (a launch starts at 0). */
     private var zoomedOut = false
 
+    /** iOS's home screen scale behind an app (`homeScreenScaleInApplication`). */
     private const val IOS_ICON_SCALE = 0.88f
+
+    /** iOS's home screen scale in the app switcher (`homeScreenScaleInSwitcher`). */
+    private const val IOS_SWITCHER_SCALE = 0.95f
+
+    /**
+     * iOS's home screen scale spring (`SBFluidSwitcherAnimationSettings.homeScreenScaleSettings`,
+     * Face ID devices): its own, slower than the window's (0.24 open / 0.336 close), started with
+     * it: from rest 95% there at ≈433ms, ≈180ms after a closing window lands, with a slight settle.
+     */
+    private const val IOS_RESPONSE = 0.7
+    private const val IOS_DAMPING = 0.88
+
+    /** With [FluidWindowHook]: targets on iOS's spring instead of following the depth. */
+    private val ios get() = FluidWindowHook.active
+
+    /** Whether a swipe's verdict is the app switcher (recents or Nothing's small-window tip). */
+    private var switcher = false
     private const val BACKGROUND_DEPTH = 0.7f
     /** At rest for a release home, waiting for Nothing's zoom home to start ([restForLanding]). */
     private var landing = false
@@ -103,11 +126,29 @@ internal object WallpaperZoomFollow {
             runCatching { onZoom(z) }.onFailure { ctx.logError("Workspace zoom follow failed", it) }
             result
         }
+        // A swipe up from home (or any state drag) while the icons come home: the launcher's
+        // state has them again, from where they are drawn.
+        runCatching {
+            val controller = ctx.findClass("com.android.launcher3.touch.AbstractStateChangeTouchController")
+            controller.declaredMethods.filter { it.name == "onDragStart" }.forEach { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    if (ios && towardHome && targets.isNotEmpty()) {
+                        LauncherTrace.log { "zoom to state: drag" }
+                        end()
+                    }
+                    chain.proceed()
+                }
+            }
+        }.onFailure { ctx.logError("Icons coming home keep their zoom under a state drag", it) }
     }
 
     /** A transition zooms [view] toward [target] (Nothing's zoom, [HomePeek]): follow the wallpaper. */
     fun follow(view: View, target: Float) {
         landing = false
+        if (ios) {
+            followIos(view, target)
+            return
+        }
         val wasHome = towardHome
         towardHome = target >= 1f
         if (targets.isEmpty()) zoomedOut = zoom > 0f
@@ -148,6 +189,13 @@ internal object WallpaperZoomFollow {
      * they are at rest (scale 1) until the zoom home takes them from where they are drawn.
      */
     fun restForLanding() {
+        if (ios) {
+            // Already heading home on its spring: only the landing read needs it at rest.
+            towardHome = true
+            landing = true
+            for (view in targets.keys) holdIos(view, 1f, null, null)
+            return
+        }
         home?.cancel()
         home = null
         towardHome = true
@@ -185,6 +233,20 @@ internal object WallpaperZoomFollow {
         val rising = z > zoom + 1e-4f
         zoom = z
         if (targets.isEmpty()) return
+        if (ios) {
+            // The depth says nothing about the icons here: it moves with the window (and rises
+            // briefly at a release home). A drag of the launcher's state ends going home instead
+            // ([install]).
+            if (towardHome) {
+                return
+            } else if (z > 0f) {
+                zoomedOut = true
+            } else if (zoomedOut) {
+                // Back at home by a state change that skipped Nothing's zoom (overview → home).
+                end()
+            }
+            return
+        }
         if (towardHome) {
             // Home is reached by the home curve, never by the depth. A depth rising meanwhile, or
             // after it (the curve over, its end not yet run), is the launcher's state: a swipe up
@@ -208,6 +270,53 @@ internal object WallpaperZoomFollow {
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var ending = false
 
+    /** Display center in [view]'s own coordinates (layout positions, before transforms). */
+    private fun displayCenter(view: View): Pair<Float, Float> {
+        var x = 0f
+        var y = 0f
+        var v: View? = view
+        while (v != null) {
+            x += v.left
+            y += v.top
+            v = v.parent as? View
+        }
+        val root = view.rootView
+        return (root.width / 2f - x) to (root.height / 2f - y)
+    }
+
+    /**
+     * iOS: the scale only gets a target (0.88 behind an app, 0.95 in the switcher, 1 at home) and
+     * [HomeScalePresenter] runs iOS's spring to it, retargeted with its speed kept; the depth only
+     * drives the blur.
+     */
+    private fun followIos(view: View, target: Float) {
+        val fresh = view !in targets
+        if (targets.isEmpty()) {
+            zoomedOut = zoom > 0f
+            switcher = false
+        }
+        towardHome = target >= 1f
+        targets[view] = 1f
+        val pivot = if (fresh) displayCenter(view) else null
+        holdIos(view, if (towardHome) 1f else awayScale(), pivot?.first, pivot?.second)
+    }
+
+    private fun awayScale() = if (switcher) IOS_SWITCHER_SCALE else IOS_ICON_SCALE
+
+    private fun holdIos(view: View, value: Float, pivotX: Float?, pivotY: Float?) {
+        // Home: following is over once the icons have settled there.
+        val done: (() -> Unit)? = if (value >= 1f) ({ if (towardHome) end() }) else null
+        HomeScalePresenter.hold(view, value, pivotX, pivotY, IOS_RESPONSE, IOS_DAMPING, done)
+    }
+
+    /** A swipe's verdict changed: the app switcher ([on]: recents, the small-window tip) or not. */
+    fun setSwitcher(on: Boolean) {
+        if (!ios || switcher == on) return
+        switcher = on
+        if (towardHome) return
+        for (view in targets.keys) holdIos(view, awayScale(), null, null)
+    }
+
     /** Stops following: the launcher's state has the scale again. */
     fun end() {
         if (ending) return
@@ -219,6 +328,7 @@ internal object WallpaperZoomFollow {
             running?.cancel()
             towardHome = false
             landing = false
+            switcher = false
             for (view in targets.keys) HomeScalePresenter.release(view)
             targets.clear()
         } finally {

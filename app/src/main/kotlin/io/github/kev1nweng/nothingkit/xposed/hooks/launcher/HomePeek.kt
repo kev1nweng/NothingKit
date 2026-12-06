@@ -133,6 +133,7 @@ internal object HomePeek {
 
     private fun retarget() {
         target = if (attached || tip) 0f else 1f
+        WallpaperZoomFollow.setSwitcher(attached || tip)
         LauncherTrace.log { "peek target=$target attached=$attached tip=$tip" }
         outFramed = false
         decor?.postInvalidateOnAnimation()
