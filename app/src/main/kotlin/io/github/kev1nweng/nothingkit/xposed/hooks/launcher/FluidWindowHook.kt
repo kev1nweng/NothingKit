@@ -40,8 +40,10 @@ import kotlin.math.roundToInt
  *   resolve; this is the home-gesture zoom-up's);
  * - swipe home: layout 1.1 / 0.425 (top row) – 0.375 (bottom row), shortened to 0.7× for fast
  *   flicks; position 0.8 / 0.45 – 0.86 / 0.55, lengthened to 1.2× for sideways flicks; scale
- *   0.84 / 0.55; the release carries all of the finger's x velocity, 30% of its y velocity, and
- *   1.4 · vy / height into the scale (Nothing starts these springs at rest);
+ *   0.84 / 0.55; the release carries the window's own velocity on screen ([WindowVelocity]:
+ *   center and width, the width capped at the scale spring's pace), started a frame back so
+ *   its first frame moves (Nothing starts these springs at rest; without a recording, iOS's
+ *   share of the finger's: all of x, 30% of y, 1.4 · vy / height into the scale);
  * - other closes (home / back button): 1.0 / 0.336.
  */
 object FluidWindowHook : Hook {
@@ -410,6 +412,15 @@ object FluidWindowHook : Hook {
      */
     private fun now(): Long = android.view.animation.AnimationUtils.currentAnimationTimeMillis() * 1_000_000L
 
+    /** The display's frame interval (ns), 120 Hz if unknown. */
+    private val frameIntervalMethod by lazy {
+        runCatching { Choreographer::class.java.getMethod("getFrameIntervalNanos") }.getOrNull()
+    }
+
+    private fun frameInterval(): Long = runCatching {
+        frameIntervalMethod?.invoke(Choreographer.getInstance()) as? Long
+    }.getOrNull()?.takeIf { it in 4_000_000L..40_000_000L } ?: 8_333_333L
+
     private fun post() {
         if (posted || running.isEmpty()) return
         posted = true
@@ -427,7 +438,10 @@ object FluidWindowHook : Hook {
         val icon = if (opening) from else to
         val v = release
         val motion = WindowMotion()
-        val t = now()
+        // A release is started between frames, and the next frame's time can predate it: its
+        // first frame then drew the release rect again (a frame standing still, then the speed).
+        // Start it a frame back, so the first frame moves.
+        val t = if (v != null && !opening) now() - frameInterval() else now()
         val params: WindowParams
         var vx = 0.0
         var vy = 0.0
@@ -439,14 +453,26 @@ object FluidWindowHook : Hook {
                 val vxS = v.x * 1000.0
                 val vyS = v.y * 1000.0
                 params = swipeHomeParams(icon, window, abs(vxS) / density, abs(vyS) / density)
-                vx = vxS
-                vy = 0.3 * vyS
-                // iOS's scale velocity (≈ the tracking's own rate of shrinking) in width px/s, but
-                // no faster than the scale spring's own pace over what is left: Nothing's tracking
-                // has already shrunk the window further than iOS's would, and the full push shot
-                // the width well past the icon, then let it swell back.
+                // The window carries on at its own speed on screen ([WindowVelocity]: the edges
+                // it was drawn at while the finger dragged it), not a share of the finger's:
+                // Nothing's tracking moves it at up to 0.9× the finger on a quick flick, and 30% of
+                // the finger's speed stopped it dead, then sent it back to the icon.
+                val measured = WindowVelocity.velocity()
                 val h = window.height().toDouble().coerceAtLeast(1.0)
-                val raw = window.width() * (1.4 * vyS / h).coerceIn(-10.0, 10.0)
+                val raw: Double
+                if (measured != null) {
+                    val (vl, vt, vr, vb) = measured.toList()
+                    vx = (vl + vr) * 500.0
+                    vy = (vt + vb) * 500.0
+                    raw = (vr - vl) * 1000.0
+                } else {
+                    vx = vxS
+                    vy = 0.3 * vyS
+                    // iOS's scale velocity (≈ the tracking's own rate of shrinking) in width px/s.
+                    raw = window.width() * (1.4 * vyS / h).coerceIn(-10.0, 10.0)
+                }
+                // No faster than the scale spring's own pace over what is left: the full push shot
+                // the width well past the icon, then let it swell back.
                 val cap = 2.0 * Math.PI / params.scale.response * abs(to.width() - from.width())
                 vw = raw.coerceIn(-cap, cap)
             }
