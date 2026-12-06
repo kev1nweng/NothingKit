@@ -38,8 +38,19 @@ class SpringCurve(params: SpringParams, rate0: Double = 0.0, epsilon: Double = 5
         return (spring.value / norm).toFloat()
     }
 
-    private companion object {
-        const val STEP_NANOS = 4_000_000L
-        const val MAX_NANOS = 2_000_000_000L
+    companion object {
+        private const val STEP_NANOS = 4_000_000L
+        private const val MAX_NANOS = 2_000_000_000L
+
+        /**
+         * The module's system pace (both processes): the fluid window's button close, 0.336 s ×
+         * its speed-up; 95% there in ≈200ms, like the 500ms easeOutExpo it replaces, but starting
+         * from rest instead of at full speed.
+         */
+        val SYSTEM = SpringParams(1.0, 0.336 * 0.8)
+
+        /** A release at [velocity] (units/s) from [from] toward [to] on [params]; from rest if they meet. */
+        fun of(velocity: Float, from: Float, to: Float, params: SpringParams = SYSTEM) =
+            SpringCurve(params, if (kotlin.math.abs(to - from) > 1e-4f) (velocity / (to - from)).toDouble() else 0.0)
     }
 }

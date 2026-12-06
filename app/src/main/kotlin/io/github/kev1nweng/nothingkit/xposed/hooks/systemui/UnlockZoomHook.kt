@@ -20,7 +20,7 @@ import kotlin.math.pow
  * `applyToSurfaceBehind$lambda…(applier, surface)`, which sets the leash's matrix and alpha.
  *
  * Once the reveal spring starts, this takes over the matrix: the surface scales from
- * [START_SCALE] around its center to full size over [DURATION_MS] with easeOutExpo, on its own
+ * [START_SCALE] around its center to full size on the system spring ([CURVE]), on its own
  * Choreographer clock on that thread (≤ [MAX_FRAME_MS] per frame, so stalls pause rather than
  * skip it). The stock alpha fade is kept. If a drag had already shown the surface (swipe to
  * unlock without a secure lock), it starts from where the drag left it instead. While it runs the
@@ -30,7 +30,8 @@ object UnlockZoomHook : Hook {
     override val feature = Features.UNLOCK_ZOOM_ANIMATION
 
     private const val APPLIER = "com.android.systemui.keyguard.ui.binder.KeyguardSurfaceBehindParamsApplier"
-    private const val DURATION_MS = 500f
+    private val CURVE = io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve(io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve.SYSTEM)
+    private val DURATION_MS = CURVE.durationMs.toFloat()
     private const val MAX_FRAME_MS = 20f
     private const val START_SCALE = 0.8f
 
@@ -210,7 +211,7 @@ object UnlockZoomHook : Hook {
                     runCatching {
                         if (leash.isValid) {
                             val t = SurfaceControl.Transaction()
-                            frame(t, if (done) 1f else easeOutExpo(p))
+                            frame(t, if (done) 1f else CURVE.getInterpolation(p))
                             t.apply()
                         }
                     }.onFailure { ctx.logError("Unlock zoom: wake frame failed", it) }
@@ -392,7 +393,7 @@ object UnlockZoomHook : Hook {
                 return@intercept result
             }
             val bounds = boundsField.get(endStateField.get(surface)) as android.graphics.RectF
-            val e = easeOutExpo(a.progress)
+            val e = CURVE.getInterpolation(a.progress)
             val scale = a.fromScale + (1f - a.fromScale) * e
             val translationY = a.fromTranslationY * (1f - e)
             val alpha = stockAlpha(self)

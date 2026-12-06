@@ -31,7 +31,7 @@ object VolumeDialogExpoHook : Hook {
     private const val DURATION_MS = 500L
 
     private val EXPO = 1f - 2f.pow(-10f)
-    private fun easeOutExpo(t: Float) = if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / EXPO
+    private val SHOW = io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve(io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve.SYSTEM)
     private fun easeInExpo(t: Float) = if (t <= 0f) 0f else (2f.pow(10f * (t - 1f)) - 2f.pow(-10f)) / EXPO
 
     private class Track(val binder: Any, val view: View) {
@@ -81,11 +81,13 @@ object VolumeDialogExpoHook : Hook {
                 track.driver?.cancel()
                 val from = track.progress
                 val showing = target > from
-                val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
+                // Showing on the system spring; hiding keeps easeInExpo (it leaves accelerating).
+                val curve = if (showing) SHOW else null
+                val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(curve?.durationMs ?: DURATION_MS)
                 driver.interpolator = LinearInterpolator()
                 driver.addUpdateListener { a ->
                     val t = a.animatedFraction
-                    val p = from + (target - from) * (if (showing) easeOutExpo(t) else easeInExpo(t))
+                    val p = from + (target - from) * (curve?.getInterpolation(t) ?: easeInExpo(t))
                     track.progress = p
                     runCatching { apply.invoke(track.binder, track.view, p) }
                         .onFailure { ctx.logError("Volume dialog frame failed", it); a.cancel() }

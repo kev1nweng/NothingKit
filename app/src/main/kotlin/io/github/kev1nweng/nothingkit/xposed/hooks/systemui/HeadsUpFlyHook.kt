@@ -55,7 +55,7 @@ object HeadsUpFlyHook : Hook {
     )
 
     private val EXPO = 1f - 2f.pow(-10f)
-    private val EASE_OUT_EXPO = Interpolator { t -> if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / EXPO }
+    private val LAND = io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve(io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve.SYSTEM)
     private val EASE_IN_EXPO = Interpolator { t -> if (t <= 0f) 0f else (2f.pow(10f * (t - 1f)) - 2f.pow(-10f)) / EXPO }
 
     private class Flight(val out: Boolean, val until: Long) {
@@ -80,7 +80,8 @@ object HeadsUpFlyHook : Hook {
                 driving = false
             }
         }
-        val ease = if (flight.out) EASE_IN_EXPO else EASE_OUT_EXPO
+        // Landing on the system spring; leaving keeps easeInExpo (as long as the removal animation).
+        val ease: Interpolator = if (flight.out) EASE_IN_EXPO else LAND
         // Nothing's pop-up handle fades in as the banner lands and out as it starts to leave.
         val bar = runCatching {
             val ex = view.javaClass.getMethod("getEx").invoke(view)
@@ -89,7 +90,7 @@ object HeadsUpFlyHook : Hook {
         fun barAlpha(f: Float) = if (flight.out) 1f - (f / BAR_OUT_END).coerceIn(0f, 1f)
         else ((f - BAR_IN_START) / (1f - BAR_IN_START)).coerceIn(0f, 1f)
         bar?.alpha = barAlpha(0f)
-        val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
+        val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(if (flight.out) DURATION_MS else LAND.durationMs)
         driver.interpolator = LinearInterpolator()
         driver.addUpdateListener { a ->
             bar?.alpha = barAlpha(a.animatedFraction)

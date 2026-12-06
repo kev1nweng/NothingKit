@@ -2,6 +2,7 @@ package io.github.kev1nweng.nothingkit.xposed.util
 
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import java.lang.reflect.Proxy
+import io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve
 import kotlin.math.pow
 
 /**
@@ -10,7 +11,8 @@ import kotlin.math.pow
  * A released swipe given this spec through `SwipeAnimation.animateOffset` would still run a decay
  * first when the fling overshoots (`animateToScrollOffsetTarget`). The first [spec] call hooks
  * that function so our spec animates straight to the target, carrying the release's speed: the
- * tween's easing there is the [ReleaseSpring] for the initial velocity over the distance left
+ * tween's easing there is a [SpringCurve] ([SpringCurve.SYSTEM], the launcher's spring engine) for
+ * the initial velocity over the distance left, as long as it takes to settle
  * (a plain easeOutExpo starts at ≈14× the distance per second whatever the finger did).
  */
 object ExpoSettle {
@@ -81,8 +83,8 @@ object ExpoSettle {
             val target = chain.getArg(0) as? Float ?: return@intercept chain.proceed()
             val velocity = chain.getArg(2) as? Float ?: 0f // units/s
             val released = runCatching {
-                val r = ReleaseSpring.of(velocity, valueOf.invoke(chain.thisObject) as Float, target)
-                tween.invoke(null, DURATION_MS, 0, easing("ReleaseSpring") { r.at(it) })!!
+                val c = SpringCurve.of(velocity, valueOf.invoke(chain.thisObject) as Float, target)
+                tween.invoke(null, c.durationMs.toInt(), 0, easing("SpringCurve") { c.getInterpolation(it) })!!
             }.getOrNull() ?: return@intercept chain.proceed()
             val args = chain.args.toTypedArray()
             args[1] = released

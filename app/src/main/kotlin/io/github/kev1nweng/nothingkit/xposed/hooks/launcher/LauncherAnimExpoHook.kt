@@ -218,7 +218,7 @@ object LauncherAnimExpoHook : Hook {
      * recents / back to the app, home → recents, the drawer, recents reflow), [IOS_LAUNCH] its
      * opening scale (a recents card launching its app).
      */
-    private val IOS_SYSTEM = SpringParams(1.0, 0.336 * FluidWindowHook.SPEED)
+    private val IOS_SYSTEM = SpringCurve.SYSTEM
     private val IOS_LAUNCH = SpringParams(1.0, 0.295)
 
     private fun springs() = FluidWindowHook.active

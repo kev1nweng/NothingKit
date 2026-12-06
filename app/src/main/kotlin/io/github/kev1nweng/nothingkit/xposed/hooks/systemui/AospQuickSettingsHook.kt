@@ -223,7 +223,7 @@ object AospQuickSettingsHook : Hook {
         // QS → shade from a later page: the QQS tiles are shared with the first page's, which sits
         // a page or more off screen, so they flew in from the side over the page still showing.
         // When that transition starts, the pager scrolls back to the first page on its own clock
-        // (ExpoSettle's 500ms easeOutExpo): following the swipe's progress made it as fast as the
+        // (the system spring, as ExpoSettle's): following the swipe's progress made it as fast as the
         // fling, and it never settled.
         // Only the first two rows go back with the pager: they become the QQS tiles. The rows below
         // stay where they were (translated against the scroll) until the collapse ends, then snap.
@@ -252,11 +252,14 @@ object AospQuickSettingsHook : Hook {
         fun scrollHome(pager: Any, from: Int, scroll: java.lang.reflect.Method) {
             val choreographer = android.view.Choreographer.getInstance()
             var start = -1L
+            val curve = io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve(
+                io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve.SYSTEM,
+            )
             val frame = object : android.view.Choreographer.FrameCallback {
                 override fun doFrame(now: Long) {
                     if (start < 0) start = now
-                    val t = ((now - start) / 1e6f / ExpoSettle.DURATION_MS).coerceIn(0f, 1f)
-                    val eased = if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / (1f - 2f.pow(-10f))
+                    val t = ((now - start) / 1e6f / curve.durationMs).coerceIn(0f, 1f)
+                    val eased = curve.getInterpolation(t)
                     val position = from * (1f - eased)
                     val page = kotlin.math.round(position).toInt()
                     runCatching { scroll.invoke(pager, page, position - page) }

@@ -18,7 +18,7 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
-import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
+import io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve
 import io.github.kev1nweng.nothingkit.xposed.util.SpeedSamples
 
 /**
@@ -32,7 +32,7 @@ import io.github.kev1nweng.nothingkit.xposed.util.SpeedSamples
  * Here the row's drag path (`createMoveToSmallPopWindowAnimator`) ends at the real window bounds:
  * the predicted rect is replaced with one whose 2/3 is the target, the drag scrubs that path
  * linearly up to [DRAG_SHARE] of it (so an overlong drag still eases in), and the release finishes
- * it from where the finger left it with the release spring ([ReleaseSpring], 500ms), carrying the
+ * it from where the finger left it with the system spring ([SpringCurve], as long as it takes to settle), carrying the
  * drag's speed along the path.
  * Then the overlay is shown at the target and the pop-up is launched, skipping the grow step. The
  * real bounds are only known once WM starts the pop-up (`startLaunchHandoffMorph`), so the target
@@ -216,13 +216,13 @@ object NotificationPopUpExpoHook : Hook {
             val picked = chain.getArg(1)
             val panelArg = chain.getArg(2)
             val start = tracking.currentPlayTime
-            val release = ReleaseSpring.of(dragSamples.rate(), start.toFloat() / PATH_MS, 0f)
+            val release = SpringCurve.of(dragSamples.rate(), start.toFloat() / PATH_MS, 0f)
             driving = true
-            val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
+            val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(release.durationMs)
             driver.interpolator = LinearInterpolator()
             driver.addUpdateListener { a ->
                 if (fTracking.get(self) !== tracking) { a.cancel(); return@addUpdateListener }
-                runCatching { tracking.currentPlayTime = (start * (1f - release.at(a.animatedFraction))).toLong() }
+                runCatching { tracking.currentPlayTime = (start * (1f - release.getInterpolation(a.animatedFraction))).toLong() }
                     .onFailure { ctx.logError("Pop-up restore drive failed", it); a.cancel() }
             }
             driver.addListener(object : AnimatorListenerAdapter() {
@@ -278,13 +278,13 @@ object NotificationPopUpExpoHook : Hook {
             val panelArg = chain.getArg(2)
             val from = ((fProgress.get(self) as Float) * DRAG_SHARE).coerceIn(0f, 1f)
             val total = PATH_MS
-            val release = ReleaseSpring.of(dragSamples.rate(), from, 1f)
+            val release = SpringCurve.of(dragSamples.rate(), from, 1f)
             driving = true
-            val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
+            val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(release.durationMs)
             driver.interpolator = LinearInterpolator()
             driver.addUpdateListener { a ->
                 if (fTracking.get(self) !== tracking) { a.cancel(); return@addUpdateListener }
-                val f = from + (1f - from) * release.at(a.animatedFraction)
+                val f = from + (1f - from) * release.getInterpolation(a.animatedFraction)
                 runCatching { tracking.currentPlayTime = (f * total).toLong() }
                     .onFailure { ctx.logError("Pop-up drive failed", it); a.cancel() }
             }
