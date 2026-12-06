@@ -123,6 +123,9 @@ class WindowMotion {
         w0 = from.width().toDouble()
         cx0 = from.centerX().toDouble()
         top0 = from.top.toDouble()
+        winCx0 = from.centerX().toDouble()
+        winCy0 = from.centerY().toDouble()
+        winW0 = from.width().toDouble()
         val tf = trailFactor()
         trailW.start(w0, vw, to.width().toDouble(), t, params.scale.response * tf, params.scale.damping)
         trailCx.start(cx0, vx, to.centerX().toDouble(), t, params.position.response * tf, params.position.damping)
@@ -158,6 +161,9 @@ class WindowMotion {
         w0 = rw
         cx0 = rcx
         top0 = rect.top.toDouble()
+        winCx0 = mid.cx.value
+        winCy0 = mid.cy.value
+        winW0 = mid.w.value
         trailW.start(rw, rvw, mid.w.target, t, params.scale.response, params.scale.damping)
         trailCx.start(rcx, rvx, mid.cx.target, t, params.position.response, params.position.damping)
         retarget(to, t, params)
@@ -219,6 +225,21 @@ class WindowMotion {
         // Never backing away from its target either (the bottom edge may: iOS's first rises with
         // the window).
         if (topRow.factor > 1.0) gt = between(gt.toDouble(), top0, topT).toFloat()
+        // An underdamped landing: the rows are held between the start and the target, which
+        // pinned the shape to the target and threw the window's overshoot away. What the
+        // window's center and width are past their targets moves and sizes the whole shape (0
+        // until they cross, so it starts from nothing; the window's own top / bottom aren't
+        // used: the layout spring takes them past the target's mid-flight).
+        val dx = past(mid.cx.value, winCx0, cxT)
+        val dy = past(mid.cy.value, winCy0, mid.cy.target)
+        val dw = past(mid.w.value, winW0, wT)
+        val dh = dw * mid.ratio.target / 2.0
+        tCx += dx
+        bCx += dx
+        tW += dw
+        bW += dw
+        gt = (gt + dy - dh).toFloat()
+        gb = (gb + dy + dh).toFloat()
         if (gb < gt + 1f) {
             val c = (gt + gb) / 2f
             gt = c - 0.5f
@@ -246,6 +267,15 @@ class WindowMotion {
     }
 
     private fun between(v: Double, a: Double, b: Double) = v.coerceIn(minOf(a, b), maxOf(a, b))
+
+    /** How far [v] is past [target], coming from [start]'s side (0 before it gets there). */
+    private fun past(v: Double, start: Double, target: Double) =
+        if ((v - target) * (start - target) < 0.0) v - target else 0.0
+
+    /** The window's center and width at the flight's start (or its last turnaround). */
+    private var winCx0 = 0.0
+    private var winCy0 = 0.0
+    private var winW0 = 0.0
 
     /** The edge rows' speeds (px/s) over the last [evaluate], for a turnaround. */
     private var tWv = 0.0
