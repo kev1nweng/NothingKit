@@ -129,9 +129,10 @@
 | `EndTarget(t, windowMode)` | `GestureState.setEndTarget` 的 2 参数重载 | 1 参数的重载在 `speed-profile` 下不触发（已内联）。每次手势最多调用三次；允许重复和改变 |
 | `SwipeCancel`、`HandlerInvalidated`、`ConsumerSwitched` | `onGestureCancelled`、`invalidateHandler`、`onConsumerAboutToBeSwitched` | |
 | `RecentsAnimStart` / `Canceled` / `Failed` | `onRecentsAnimationStart`、`onRecentsAnimationCanceled`、`cleanUpOnFailedRecentsAnimation(String)` | 超时那个方法是"小"方法，用后者 |
-| `RecentsFinishSent(toLauncher)` / `RecentsFinishCommitted` | `RecentsAnimationController.finishController`（5 参数）；往 `mPendingFinishCallbacks` 加回调 | 第一个参数是"回到 launcher" |
+| `RecentsFinishSent(toLauncher)` / `RecentsFinishCommitted` | `RecentsAnimationController.finishController`（5 参数）；往 `mPendingFinishCallbacks` 加回调 | 第一个参数是"回到 launcher"。为假时核心推出"被盖住"：多任务里点当前应用的卡片只有这一个信号，状态变 `NORMAL` 比 launcher 停止早 5ms [18] |
 | `LaunchRequested(view, slot)` | `QuickstepTransitionManager.getActivityLaunchOptions` | 只是构造启动参数：会被调用两次，小部件、卡片、从不播动画的启动也会调。只登记意图 |
 | `LaunchStarted(taskId, leash)` | `NTAppLaunchAnimationRunner.onAnimationStart`；并行多开走 `startOpenAppAnim` 和 `y8.e.e` | binder 线程到达。有几条提前退出的分支不播动画。双击会在第一条 `Open` 还活着时再来一次：同一任务的重复开始只更新 leash，不新建记录 |
+| `LaunchStarted(taskId, 不可接管)` | `TaskViewUtils.composeRecentsLaunchAnimator`（静态） | 多任务里点其他卡片。产生 `Unmanaged(正在打开)`，launcher 停止时结束 [18] |
 | `LaunchEnded` | `AnimationResult.setAnimation` 的 5 参数重载里登记的结束 | `finish` 是私有的"小"方法，不用 |
 | `UncalledLaunch` | 合成事件：`ActivityFlags` 显示 launcher 不再处于启动状态，而此时没有任何 `Open` 记录或待定意图 | 对应无图标启动（通知、部分快捷方式）。产生一条 `Unmanaged(正在打开)`，随即因"被盖住"结束 |
 | `LaunchAborted` | `y8.e.B`（"onStartAppAbort"）和 runner 里传 null 动画的分支 | 没有它，待定的记录会泄漏 |
@@ -819,7 +820,7 @@ M0 和 M1 都不改变手机上的行为。M0 里事件来源的待定项已经�
 | 运动时钟的欠账上限 | 100ms | |
 | 拖动速度样本的有效期 | 40ms | |
 | 惯性化偏移的衰减 | 临界阻尼，response 0.15s | 预算见 §3 |
-| 取消后等后继标记 | 50ms | 实测最晚 14ms [18] |
+| 取消后等后继标记 | 50ms | binder 上实测最晚 14ms；投递到主线程还要 9–35ms，所以到期判断必须看 hook 当场打的标记，不能只看主线程已处理的事件 [18] |
 | 被接管记录的上限 | 4 条 | 第五条按 `Unmanaged` |
 | 隐藏声明、残余位移的期限 | 2s（真实时间） | |
 | 非驻留接管阶段无事件的期限 | 5s | |
@@ -898,6 +899,6 @@ M0 和 M1 都不改变手机上的行为。M0 里事件来源的待定项已经�
 | 10 | 不通过原标准 | 顺序固定但与假设相反；§2.3 已改 |
 | 11 | 通过 | 飞行部分；按身份过滤 |
 | 12 | 通过 | 写入路径；到屏的值留到 M5 核对 |
-| 17 | 推迟 | 放到 M1 影子模式里用真实使用来统计 |
+| 17 | 进行中 | 影子模式脚本手势 51 次，不一致 0 次；继续用真实使用统计 [18] |
 | 19 | 通过 | iOS 27 模拟器；落位目标是静止槽位，中心沿运动方向过冲约 2pt，尺寸不过冲 |
 | 4–7、13–16、18、20、21 | 未做 | 需要手机 |

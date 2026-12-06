@@ -38,6 +38,8 @@ enum class Ev {
     RECENTS_ANIM_START,
     RECENTS_ANIM_CANCELED,
     RECENTS_ANIM_FAILED,
+
+    /** The recents transition is told to finish; [Event.flag] to the launcher (else to an app). */
     RECENTS_FINISH_SENT,
     RECENTS_FINISH_COMMITTED,
 

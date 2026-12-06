@@ -47,7 +47,12 @@ internal object DirectorShadow {
 
     /** Flights of the host by the task they move. */
     private val flights = WeakHashMap<Any, Int>()
+    /** Closing flights the host turned back toward open: their end is the reopened window in place. */
+    private val reversed = WeakHashMap<Any, Boolean>()
     private val finishHooked = WeakHashMap<Any, Boolean>()
+
+    /** Events that arrived on another thread and wait in the main queue (plan §2.3). */
+    private val posted = java.util.concurrent.atomic.AtomicInteger()
     private val states = IdentityHashMap<Any, LauncherState>()
 
     // Dedupe of sources that repeat their value (plan §2.2).
@@ -68,7 +73,8 @@ internal object DirectorShadow {
     private val frame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             polling = false
-            director.poll(SystemClock.uptimeNanos())
+            // What has arrived and is not stepped yet could be the very thing a timeout waits for.
+            if (posted.get() == 0) director.poll(SystemClock.uptimeNanos())
             changed()
             schedule()
         }
@@ -231,8 +237,14 @@ internal object DirectorShadow {
                 backCommitted = false
                 emit(Ev.CLOSE_STARTED, task, kind.ordinal, true)
                 (c.args[0] as? AnimatorSet)?.addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) = arrived(task)
+                    override fun onAnimationEnd(animation: Animator) = arrived(task, null)
                 })
+            }
+        }
+        group("recents launch") {
+            // A card other than the live one: the host's own animation, ours only to know about.
+            after(ctx.findClass("com.android.quickstep.TaskViewUtils"), "composeRecentsLaunchAnimator") { c ->
+                emit(Ev.LAUNCH_STARTED, taskWithMode(c.args[2], MODE_OPENING), flag = false)
             }
         }
         group("swipe home") {
@@ -250,7 +262,7 @@ internal object DirectorShadow {
                 emit(Ev.CLOSE_STARTED, task, CloseKind.GESTURE.ordinal, true)
                 runCatching {
                     addListener.invoke(flight, object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) = arrived(task)
+                        override fun onAnimationEnd(animation: Animator) = arrived(task, flight)
                     })
                 }.onFailure { LauncherTrace.write("S no flight listener $it") }
             }
@@ -263,7 +275,10 @@ internal object DirectorShadow {
             }
             before(anim, "end") { flight(it, Ev.FLIGHT_END_REQUESTED) }
             before(anim, "cancel") { flight(it, Ev.FLIGHT_CANCELED) }
-            before(anim, "reverseToOpen") { flight(it, Ev.FLIGHT_REVERSED) }
+            before(anim, "reverseToOpen") { c ->
+                c.thisObject?.let { reversed[it] = true }
+                flight(c, Ev.FLIGHT_REVERSED)
+            }
         }
         group("start transaction") {
             val helper = ctx.findClass("com.android.quickstep.utils.TransitionSmoothHelper")
@@ -322,16 +337,21 @@ internal object DirectorShadow {
     }
 
     /** The host's own flight of [task] ended: where our channels would report the window in place. */
-    private fun arrived(task: Int) {
+    private fun arrived(task: Int, flight: Any?) {
         val s = director.recordState(task)
-        if (s == RecordState.CLOSE_FLYING) emit(Ev.ARRIVED, task) else LauncherTrace.write("S host flight of $task ended in $s")
+        val ours = s == RecordState.CLOSE_FLYING || (s == RecordState.OPEN_FLYING && flight != null && reversed.containsKey(flight))
+        if (ours) emit(Ev.ARRIVED, task) else LauncherTrace.write("S host flight of $task ended in $s")
     }
 
     private fun endTarget(t: EndTarget) {
         // Appendix B #17: the verdict as the finger lifted against where the host goes.
-        if (director.gesture == Gesture.APP_SWIPE || director.gesture == Gesture.APP_LIFTED) verdictAtRelease = director.verdict
+        val first = director.gesture == Gesture.APP_SWIPE || director.gesture == Gesture.APP_LIFTED
+        if (first) verdictAtRelease = director.verdict
         val v = verdictAtRelease
-        if (v == Verdict.WINDOW && t == EndTarget.HOME) {
+        if (!first && t != EndTarget.WINDOW_MODE) {
+            // The host changed its mind after the release: not the verdict's to predict.
+            LauncherTrace.write("S 17 retarget host=$t in ${director.gesture}")
+        } else if (v == Verdict.WINDOW && t == EndTarget.HOME) {
             // Small-window mode is still HOME to the host; WINDOW_MODE follows if it is entered.
             LauncherTrace.write("S 17 verdict=$v host=$t pending")
         } else if (v != null && Looper.myLooper() == Looper.getMainLooper()) {
@@ -357,7 +377,11 @@ internal object DirectorShadow {
             step(type, task, arg, flag, time, "")
         } else {
             val from = Thread.currentThread().name
-            main.post { step(type, task, arg, flag, time, " @$from +${(SystemClock.uptimeNanos() - time) / 1000}us") }
+            posted.incrementAndGet()
+            main.post {
+                posted.decrementAndGet()
+                step(type, task, arg, flag, time, " @$from +${(SystemClock.uptimeNanos() - time) / 1000}us")
+            }
         }
     }
 
@@ -374,7 +398,7 @@ internal object DirectorShadow {
     private fun changed() {
         val line = buildString {
             append(director.demand).append(' ').append(director.launcherState).append(' ').append(director.gesture)
-            if (director.gesture != Gesture.NONE) append('#').append(director.gestureTask)
+            if (director.gesture != Gesture.NONE && director.gesture != Gesture.HOME_SWIPE) append('#').append(director.gestureTask)
             if (director.gesture == Gesture.APP_SWIPE) append(' ').append(director.verdict)
             if (director.covered) append(" covered")
             if (director.launcherStopped) append(" stopped")

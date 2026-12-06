@@ -48,6 +48,28 @@ class DirectorTest {
     }
 
     @Test
+    fun tappingTheLiveCardInOverviewNeverAsksForHome() {
+        // Shadow run on the phone: finish to the app, 24ms later the state turns NORMAL, 5ms later the launcher stops.
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        state(LauncherState.OVERVIEW)
+        send(Ev.HANDLER_INVALIDATED)
+        demand(HomeDemand.OVERVIEW)
+        send(Ev.RECENTS_FINISH_SENT, flag = false, afterMs = 1000)
+        demand(HomeDemand.OVERVIEW)
+        send(Ev.RECENTS_FINISH_COMMITTED, afterMs = 24)
+        state(LauncherState.NORMAL, settled = false)
+        demand(HomeDemand.PARKED)
+        state(LauncherState.NORMAL)
+        send(Ev.LAUNCHER_STOPPED)
+        demand(HomeDemand.PARKED)
+        assertTrue(d.isQuiet)
+        assertEquals(0, d.anomalies)
+    }
+
+    @Test
     fun aDoubleTapIsOneRecord() {
         send(Ev.INIT)
         send(Ev.LAUNCH_STARTED, task = 1, flag = true)

@@ -81,7 +81,7 @@ class Director(val journal: Journal? = null) {
             RecordScope.ALL -> for (i in 0 until SLOTS) if (recordState[i] != RecordState.ABSENT) record(i, e, recordTask[i])
         }
         if (e.type == Ev.LAUNCH_REQUESTED) intentSlot = e.arg
-        if (e.type == Ev.LAUNCH_ABORTED || e.type == Ev.LAUNCH_STARTED || e.type == Ev.INIT) intentSlot = NO_INTENT
+        if (e.type == Ev.LAUNCH_ABORTED || e.type == Ev.LAUNCH_STARTED || e.type == Ev.UNCALLED_LAUNCH || e.type == Ev.INIT) intentSlot = NO_INTENT
         val d = demand
         if (d != lastDemand) {
             journal?.record(REGIONS, e.time, d.ordinal, gesture.ordinal.toLong(), launcherState.ordinal.toLong(), 0.0, 0.0, 0.0)
@@ -183,6 +183,9 @@ class Director(val journal: Journal? = null) {
             Ev.SCREEN_OFF -> screenOff = true
             Ev.SCREEN_ON -> screenOff = false
             Ev.COVERED -> covered = e.flag
+            // The recents transition ends at an app (a card tapped in overview, a swipe back to the
+            // app): the launcher state turns NORMAL before the launcher stops, which must not read as home.
+            Ev.RECENTS_FINISH_SENT -> if (!e.flag) covered = true
             Ev.LAUNCHER_STOPPED -> launcherStopped = true
             Ev.LAUNCHER_STARTED -> launcherStopped = false
             else -> {}
