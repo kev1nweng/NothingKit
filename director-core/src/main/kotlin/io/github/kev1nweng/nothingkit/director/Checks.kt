@@ -4,13 +4,15 @@ package io.github.kev1nweng.nothingkit.director
 class DirectorViolation(message: String) : IllegalStateException(message)
 
 /**
- * Where the core reports its own broken invariants. Strict (tests, debug builds) throws; otherwise
- * the violation is counted and the caller carries on with a safe value, since a launcher that
- * draws slightly wrong beats one that crashes (plan §2.1 rule 12).
+ * Where the core reports its own broken invariants. Strict throws; otherwise the violation is
+ * counted and the caller carries on with a safe value, since a launcher that draws slightly wrong
+ * beats one that crashes (plan §2.1 rule 12). Not strict unless asked: tests turn it on with the
+ * system property `nothingkit.director.strict`, so a build that forgets to choose cannot crash
+ * the launcher.
  */
 object DirectorChecks {
     @JvmField
-    var strict = true
+    var strict = System.getProperty("nothingkit.director.strict") == "true"
 
     @JvmField
     var violations = 0

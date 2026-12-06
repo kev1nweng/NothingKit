@@ -37,6 +37,11 @@ dependencies {
 
 tasks.test {
     useJUnit()
+    systemProperty("nothingkit.director.strict", "true")
+    // The expanded transition tables are kept under docs/ for review; -PupdateTables rewrites them.
+    systemProperty("nothingkit.director.tables", rootProject.file("docs/launcher-director-tables.txt").path)
+    systemProperty("nothingkit.director.updateTables", providers.gradleProperty("updateTables").isPresent.toString())
+    inputs.file(rootProject.file("docs/launcher-director-tables.txt")).optional()
     testLogging {
         events("failed")
         showStandardStreams = true

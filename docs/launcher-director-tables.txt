@@ -1,0 +1,942 @@
+# gesture (region B): state event action  # why
+NONE INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+NONE STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+NONE STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+NONE APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+NONE HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+NONE HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+NONE PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+NONE TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+NONE RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+NONE LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+NONE SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+NONE END_TARGET STAY  # the host's end target; it may repeat and change: not in the other states
+NONE SWIPE_CANCEL STAY  # the system took the gesture away: not in the other states
+NONE HANDLER_INVALIDATED STAY  # no app swipe to end
+NONE CONSUMER_SWITCHED STAY  # the system took the gesture away: not in the other states
+NONE RECENTS_ANIM_START STAY  # not about the gesture
+NONE RECENTS_ANIM_CANCELED STAY  # the system took the gesture away: not in the other states
+NONE RECENTS_ANIM_FAILED STAY  # the system took the gesture away: not in the other states
+NONE RECENTS_FINISH_SENT STAY  # not about the gesture
+NONE RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed: nothing of a released swipe is left: not in the other states
+NONE LAUNCH_REQUESTED STAY  # not about the gesture
+NONE LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+NONE LAUNCH_ENDED STAY  # not about the gesture
+NONE UNCALLED_LAUNCH STAY  # not about the gesture
+NONE LAUNCH_ABORTED STAY  # not about the gesture
+NONE CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+NONE BACK_DRAG_START BEGIN_BACK  # a back drag starts (reported up to twice)
+NONE BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+NONE BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+NONE BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+NONE FLIGHT_END_REQUESTED STAY  # not about the gesture
+NONE FLIGHT_CANCELED STAY  # not about the gesture
+NONE FLIGHT_REVERSED STAY  # not about the gesture
+NONE LEASH_ATTACHED STAY  # not about the gesture
+NONE LEASH_INVALID STAY  # not about the gesture
+NONE COVERED STAY  # not about the gesture
+NONE LAUNCHER_STOPPED STAY  # not about the gesture
+NONE LAUNCHER_STARTED STAY  # not about the gesture
+NONE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+NONE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+NONE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+NONE SCREEN_ON STAY  # not about the gesture
+NONE ARRIVED STAY  # not about the gesture
+NONE SUCCESSOR_TIMEOUT STAY  # not about the gesture
+NONE GESTURE_SUPERSEDED STAY  # not about the gesture
+NONE GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+NONE RECORD_WATCHDOG STAY  # not about the gesture
+APP_SWIPE INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_SWIPE STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+APP_SWIPE STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+APP_SWIPE APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+APP_SWIPE HOME_SWIPE_START STAY  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture: not in the other states
+APP_SWIPE HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+APP_SWIPE PAUSE_CHANGED VERDICT  # verdict inputs count while the finger is down; after the lift the verdict stands
+APP_SWIPE TIP_STATE VERDICT  # verdict inputs count while the finger is down; after the lift the verdict stands
+APP_SWIPE RECENTS_ATTACHED VERDICT  # verdict inputs count while the finger is down; after the lift the verdict stands
+APP_SWIPE LIKELY_NEW_TASK VERDICT  # verdict inputs count while the finger is down; after the lift the verdict stands
+APP_SWIPE SWIPE_RELEASE LIFT  # finger up; the end target comes separately
+APP_SWIPE END_TARGET TARGET  # the host's end target; it may repeat and change
+APP_SWIPE SWIPE_CANCEL TO_NONE  # the system took the gesture away
+APP_SWIPE HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+APP_SWIPE CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+APP_SWIPE RECENTS_ANIM_START STAY  # not about the gesture
+APP_SWIPE RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+APP_SWIPE RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+APP_SWIPE RECENTS_FINISH_SENT STAY  # not about the gesture
+APP_SWIPE RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed: nothing of a released swipe is left: not in the other states
+APP_SWIPE LAUNCH_REQUESTED STAY  # not about the gesture
+APP_SWIPE LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+APP_SWIPE LAUNCH_ENDED STAY  # not about the gesture
+APP_SWIPE UNCALLED_LAUNCH STAY  # not about the gesture
+APP_SWIPE LAUNCH_ABORTED STAY  # not about the gesture
+APP_SWIPE CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+APP_SWIPE BACK_DRAG_START ANOMALY  # a back drag under another gesture
+APP_SWIPE BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_SWIPE BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_SWIPE BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_SWIPE FLIGHT_END_REQUESTED STAY  # not about the gesture
+APP_SWIPE FLIGHT_CANCELED STAY  # not about the gesture
+APP_SWIPE FLIGHT_REVERSED STAY  # not about the gesture
+APP_SWIPE LEASH_ATTACHED STAY  # not about the gesture
+APP_SWIPE LEASH_INVALID STAY  # not about the gesture
+APP_SWIPE COVERED STAY  # not about the gesture
+APP_SWIPE LAUNCHER_STOPPED STAY  # not about the gesture
+APP_SWIPE LAUNCHER_STARTED STAY  # not about the gesture
+APP_SWIPE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_SWIPE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_SWIPE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_SWIPE SCREEN_ON STAY  # not about the gesture
+APP_SWIPE ARRIVED STAY  # not about the gesture
+APP_SWIPE SUCCESSOR_TIMEOUT STAY  # not about the gesture
+APP_SWIPE GESTURE_SUPERSEDED STAY  # not about the gesture
+APP_SWIPE GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_SWIPE RECORD_WATCHDOG STAY  # not about the gesture
+APP_LIFTED INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_LIFTED STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+APP_LIFTED STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+APP_LIFTED APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+APP_LIFTED HOME_SWIPE_START STAY  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture: not in the other states
+APP_LIFTED HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+APP_LIFTED PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+APP_LIFTED TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+APP_LIFTED RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+APP_LIFTED LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+APP_LIFTED SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+APP_LIFTED END_TARGET TARGET  # the host's end target; it may repeat and change
+APP_LIFTED SWIPE_CANCEL TO_NONE  # the system took the gesture away
+APP_LIFTED HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+APP_LIFTED CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+APP_LIFTED RECENTS_ANIM_START STAY  # not about the gesture
+APP_LIFTED RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+APP_LIFTED RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+APP_LIFTED RECENTS_FINISH_SENT STAY  # not about the gesture
+APP_LIFTED RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+APP_LIFTED LAUNCH_REQUESTED STAY  # not about the gesture
+APP_LIFTED LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+APP_LIFTED LAUNCH_ENDED STAY  # not about the gesture
+APP_LIFTED UNCALLED_LAUNCH STAY  # not about the gesture
+APP_LIFTED LAUNCH_ABORTED STAY  # not about the gesture
+APP_LIFTED CLOSE_STARTED CLOSE_BEGAN  # the closing record carries on from here
+APP_LIFTED BACK_DRAG_START ANOMALY  # a back drag under another gesture
+APP_LIFTED BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_LIFTED BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_LIFTED BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+APP_LIFTED FLIGHT_END_REQUESTED STAY  # not about the gesture
+APP_LIFTED FLIGHT_CANCELED STAY  # not about the gesture
+APP_LIFTED FLIGHT_REVERSED STAY  # not about the gesture
+APP_LIFTED LEASH_ATTACHED STAY  # not about the gesture
+APP_LIFTED LEASH_INVALID STAY  # not about the gesture
+APP_LIFTED COVERED STAY  # not about the gesture
+APP_LIFTED LAUNCHER_STOPPED STAY  # not about the gesture
+APP_LIFTED LAUNCHER_STARTED STAY  # not about the gesture
+APP_LIFTED CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_LIFTED LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_LIFTED SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_LIFTED SCREEN_ON STAY  # not about the gesture
+APP_LIFTED ARRIVED STAY  # not about the gesture
+APP_LIFTED SUCCESSOR_TIMEOUT STAY  # not about the gesture
+APP_LIFTED GESTURE_SUPERSEDED STAY  # not about the gesture
+APP_LIFTED GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+APP_LIFTED RECORD_WATCHDOG STAY  # not about the gesture
+RELEASED_HOME INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_HOME STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_HOME STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_HOME APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+RELEASED_HOME HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+RELEASED_HOME HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_HOME PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_HOME TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_HOME RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_HOME LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_HOME SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+RELEASED_HOME END_TARGET TARGET  # the host's end target; it may repeat and change
+RELEASED_HOME SWIPE_CANCEL TO_NONE  # the system took the gesture away
+RELEASED_HOME HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+RELEASED_HOME CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+RELEASED_HOME RECENTS_ANIM_START STAY  # not about the gesture
+RELEASED_HOME RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+RELEASED_HOME RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+RELEASED_HOME RECENTS_FINISH_SENT STAY  # not about the gesture
+RELEASED_HOME RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+RELEASED_HOME LAUNCH_REQUESTED STAY  # not about the gesture
+RELEASED_HOME LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_HOME LAUNCH_ENDED STAY  # not about the gesture
+RELEASED_HOME UNCALLED_LAUNCH STAY  # not about the gesture
+RELEASED_HOME LAUNCH_ABORTED STAY  # not about the gesture
+RELEASED_HOME CLOSE_STARTED CLOSE_BEGAN  # the closing record carries on from here
+RELEASED_HOME BACK_DRAG_START ANOMALY  # a back drag under another gesture
+RELEASED_HOME BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_HOME BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_HOME BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_HOME FLIGHT_END_REQUESTED STAY  # not about the gesture
+RELEASED_HOME FLIGHT_CANCELED STAY  # not about the gesture
+RELEASED_HOME FLIGHT_REVERSED STAY  # not about the gesture
+RELEASED_HOME LEASH_ATTACHED STAY  # not about the gesture
+RELEASED_HOME LEASH_INVALID STAY  # not about the gesture
+RELEASED_HOME COVERED STAY  # not about the gesture
+RELEASED_HOME LAUNCHER_STOPPED STAY  # not about the gesture
+RELEASED_HOME LAUNCHER_STARTED STAY  # not about the gesture
+RELEASED_HOME CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_HOME LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_HOME SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_HOME SCREEN_ON STAY  # not about the gesture
+RELEASED_HOME ARRIVED STAY  # not about the gesture
+RELEASED_HOME SUCCESSOR_TIMEOUT STAY  # not about the gesture
+RELEASED_HOME GESTURE_SUPERSEDED STAY  # not about the gesture
+RELEASED_HOME GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_HOME RECORD_WATCHDOG STAY  # not about the gesture
+RELEASED_WINDOW INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_WINDOW STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_WINDOW STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_WINDOW APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+RELEASED_WINDOW HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+RELEASED_WINDOW HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_WINDOW PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_WINDOW TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_WINDOW RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_WINDOW LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_WINDOW SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+RELEASED_WINDOW END_TARGET TARGET  # the host's end target; it may repeat and change
+RELEASED_WINDOW SWIPE_CANCEL TO_NONE  # the system took the gesture away
+RELEASED_WINDOW HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+RELEASED_WINDOW CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+RELEASED_WINDOW RECENTS_ANIM_START STAY  # not about the gesture
+RELEASED_WINDOW RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+RELEASED_WINDOW RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+RELEASED_WINDOW RECENTS_FINISH_SENT STAY  # not about the gesture
+RELEASED_WINDOW RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+RELEASED_WINDOW LAUNCH_REQUESTED STAY  # not about the gesture
+RELEASED_WINDOW LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_WINDOW LAUNCH_ENDED STAY  # not about the gesture
+RELEASED_WINDOW UNCALLED_LAUNCH STAY  # not about the gesture
+RELEASED_WINDOW LAUNCH_ABORTED STAY  # not about the gesture
+RELEASED_WINDOW CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+RELEASED_WINDOW BACK_DRAG_START ANOMALY  # a back drag under another gesture
+RELEASED_WINDOW BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_WINDOW BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_WINDOW BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_WINDOW FLIGHT_END_REQUESTED STAY  # not about the gesture
+RELEASED_WINDOW FLIGHT_CANCELED STAY  # not about the gesture
+RELEASED_WINDOW FLIGHT_REVERSED STAY  # not about the gesture
+RELEASED_WINDOW LEASH_ATTACHED STAY  # not about the gesture
+RELEASED_WINDOW LEASH_INVALID STAY  # not about the gesture
+RELEASED_WINDOW COVERED STAY  # not about the gesture
+RELEASED_WINDOW LAUNCHER_STOPPED STAY  # not about the gesture
+RELEASED_WINDOW LAUNCHER_STARTED STAY  # not about the gesture
+RELEASED_WINDOW CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_WINDOW LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_WINDOW SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_WINDOW SCREEN_ON STAY  # not about the gesture
+RELEASED_WINDOW ARRIVED STAY  # not about the gesture
+RELEASED_WINDOW SUCCESSOR_TIMEOUT STAY  # not about the gesture
+RELEASED_WINDOW GESTURE_SUPERSEDED STAY  # not about the gesture
+RELEASED_WINDOW GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_WINDOW RECORD_WATCHDOG STAY  # not about the gesture
+RELEASED_RECENTS INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_RECENTS STATE_TRANSITION SETTLE  # the launcher state these were waiting for
+RELEASED_RECENTS STATE_SETTLED SETTLE  # the launcher state these were waiting for
+RELEASED_RECENTS APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+RELEASED_RECENTS HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+RELEASED_RECENTS HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_RECENTS PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_RECENTS TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_RECENTS RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_RECENTS LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_RECENTS SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+RELEASED_RECENTS END_TARGET TARGET  # the host's end target; it may repeat and change
+RELEASED_RECENTS SWIPE_CANCEL TO_NONE  # the system took the gesture away
+RELEASED_RECENTS HANDLER_INVALIDATED INVALIDATED  # handler done on the way to recents: leaving before the launcher is in overview would read as home
+RELEASED_RECENTS CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+RELEASED_RECENTS RECENTS_ANIM_START STAY  # not about the gesture
+RELEASED_RECENTS RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+RELEASED_RECENTS RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+RELEASED_RECENTS RECENTS_FINISH_SENT STAY  # not about the gesture
+RELEASED_RECENTS RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+RELEASED_RECENTS LAUNCH_REQUESTED STAY  # not about the gesture
+RELEASED_RECENTS LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_RECENTS LAUNCH_ENDED STAY  # not about the gesture
+RELEASED_RECENTS UNCALLED_LAUNCH STAY  # not about the gesture
+RELEASED_RECENTS LAUNCH_ABORTED STAY  # not about the gesture
+RELEASED_RECENTS CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+RELEASED_RECENTS BACK_DRAG_START ANOMALY  # a back drag under another gesture
+RELEASED_RECENTS BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_RECENTS BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_RECENTS BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_RECENTS FLIGHT_END_REQUESTED STAY  # not about the gesture
+RELEASED_RECENTS FLIGHT_CANCELED STAY  # not about the gesture
+RELEASED_RECENTS FLIGHT_REVERSED STAY  # not about the gesture
+RELEASED_RECENTS LEASH_ATTACHED STAY  # not about the gesture
+RELEASED_RECENTS LEASH_INVALID STAY  # not about the gesture
+RELEASED_RECENTS COVERED STAY  # not about the gesture
+RELEASED_RECENTS LAUNCHER_STOPPED STAY  # not about the gesture
+RELEASED_RECENTS LAUNCHER_STARTED STAY  # not about the gesture
+RELEASED_RECENTS CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_RECENTS LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_RECENTS SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_RECENTS SCREEN_ON STAY  # not about the gesture
+RELEASED_RECENTS ARRIVED STAY  # not about the gesture
+RELEASED_RECENTS SUCCESSOR_TIMEOUT STAY  # not about the gesture
+RELEASED_RECENTS GESTURE_SUPERSEDED STAY  # not about the gesture
+RELEASED_RECENTS GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_RECENTS RECORD_WATCHDOG STAY  # not about the gesture
+RELEASED_TASK INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_TASK STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_TASK STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+RELEASED_TASK APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+RELEASED_TASK HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+RELEASED_TASK HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_TASK PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_TASK TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_TASK RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_TASK LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_TASK SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+RELEASED_TASK END_TARGET TARGET  # the host's end target; it may repeat and change
+RELEASED_TASK SWIPE_CANCEL TO_NONE  # the system took the gesture away
+RELEASED_TASK HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+RELEASED_TASK CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+RELEASED_TASK RECENTS_ANIM_START STAY  # not about the gesture
+RELEASED_TASK RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+RELEASED_TASK RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+RELEASED_TASK RECENTS_FINISH_SENT STAY  # not about the gesture
+RELEASED_TASK RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+RELEASED_TASK LAUNCH_REQUESTED STAY  # not about the gesture
+RELEASED_TASK LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_TASK LAUNCH_ENDED STAY  # not about the gesture
+RELEASED_TASK UNCALLED_LAUNCH STAY  # not about the gesture
+RELEASED_TASK LAUNCH_ABORTED STAY  # not about the gesture
+RELEASED_TASK CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+RELEASED_TASK BACK_DRAG_START ANOMALY  # a back drag under another gesture
+RELEASED_TASK BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_TASK BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_TASK BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_TASK FLIGHT_END_REQUESTED STAY  # not about the gesture
+RELEASED_TASK FLIGHT_CANCELED STAY  # not about the gesture
+RELEASED_TASK FLIGHT_REVERSED STAY  # not about the gesture
+RELEASED_TASK LEASH_ATTACHED STAY  # not about the gesture
+RELEASED_TASK LEASH_INVALID STAY  # not about the gesture
+RELEASED_TASK COVERED STAY  # not about the gesture
+RELEASED_TASK LAUNCHER_STOPPED STAY  # not about the gesture
+RELEASED_TASK LAUNCHER_STARTED STAY  # not about the gesture
+RELEASED_TASK CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_TASK LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_TASK SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_TASK SCREEN_ON STAY  # not about the gesture
+RELEASED_TASK ARRIVED STAY  # not about the gesture
+RELEASED_TASK SUCCESSOR_TIMEOUT STAY  # not about the gesture
+RELEASED_TASK GESTURE_SUPERSEDED STAY  # not about the gesture
+RELEASED_TASK GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_TASK RECORD_WATCHDOG STAY  # not about the gesture
+RELEASED_ALL_APPS INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_ALL_APPS STATE_TRANSITION SETTLE  # the launcher state these were waiting for
+RELEASED_ALL_APPS STATE_SETTLED SETTLE  # the launcher state these were waiting for
+RELEASED_ALL_APPS APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+RELEASED_ALL_APPS HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+RELEASED_ALL_APPS HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_ALL_APPS PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_ALL_APPS TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_ALL_APPS RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_ALL_APPS LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+RELEASED_ALL_APPS SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+RELEASED_ALL_APPS END_TARGET TARGET  # the host's end target; it may repeat and change
+RELEASED_ALL_APPS SWIPE_CANCEL TO_NONE  # the system took the gesture away
+RELEASED_ALL_APPS HANDLER_INVALIDATED TO_NONE  # the swipe handler is done
+RELEASED_ALL_APPS CONSUMER_SWITCHED TO_NONE  # the system took the gesture away
+RELEASED_ALL_APPS RECENTS_ANIM_START STAY  # not about the gesture
+RELEASED_ALL_APPS RECENTS_ANIM_CANCELED TO_NONE  # the system took the gesture away
+RELEASED_ALL_APPS RECENTS_ANIM_FAILED TO_NONE  # the system took the gesture away
+RELEASED_ALL_APPS RECENTS_FINISH_SENT STAY  # not about the gesture
+RELEASED_ALL_APPS RECENTS_FINISH_COMMITTED TO_NONE  # the recents transition is committed: nothing of a released swipe is left
+RELEASED_ALL_APPS LAUNCH_REQUESTED STAY  # not about the gesture
+RELEASED_ALL_APPS LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+RELEASED_ALL_APPS LAUNCH_ENDED STAY  # not about the gesture
+RELEASED_ALL_APPS UNCALLED_LAUNCH STAY  # not about the gesture
+RELEASED_ALL_APPS LAUNCH_ABORTED STAY  # not about the gesture
+RELEASED_ALL_APPS CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+RELEASED_ALL_APPS BACK_DRAG_START ANOMALY  # a back drag under another gesture
+RELEASED_ALL_APPS BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_ALL_APPS BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_ALL_APPS BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+RELEASED_ALL_APPS FLIGHT_END_REQUESTED STAY  # not about the gesture
+RELEASED_ALL_APPS FLIGHT_CANCELED STAY  # not about the gesture
+RELEASED_ALL_APPS FLIGHT_REVERSED STAY  # not about the gesture
+RELEASED_ALL_APPS LEASH_ATTACHED STAY  # not about the gesture
+RELEASED_ALL_APPS LEASH_INVALID STAY  # not about the gesture
+RELEASED_ALL_APPS COVERED STAY  # not about the gesture
+RELEASED_ALL_APPS LAUNCHER_STOPPED STAY  # not about the gesture
+RELEASED_ALL_APPS LAUNCHER_STARTED STAY  # not about the gesture
+RELEASED_ALL_APPS CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_ALL_APPS LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_ALL_APPS SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_ALL_APPS SCREEN_ON STAY  # not about the gesture
+RELEASED_ALL_APPS ARRIVED STAY  # not about the gesture
+RELEASED_ALL_APPS SUCCESSOR_TIMEOUT STAY  # not about the gesture
+RELEASED_ALL_APPS GESTURE_SUPERSEDED STAY  # not about the gesture
+RELEASED_ALL_APPS GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+RELEASED_ALL_APPS RECORD_WATCHDOG STAY  # not about the gesture
+HOME_SWIPE INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+HOME_SWIPE STATE_TRANSITION SETTLE  # the launcher state these were waiting for
+HOME_SWIPE STATE_SETTLED SETTLE  # the launcher state these were waiting for
+HOME_SWIPE APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+HOME_SWIPE HOME_SWIPE_START BEGIN_HOME  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture
+HOME_SWIPE HOME_SWIPE_END TO_NONE  # the home-screen drag ended, or a launch took over
+HOME_SWIPE PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+HOME_SWIPE TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+HOME_SWIPE RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+HOME_SWIPE LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+HOME_SWIPE SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+HOME_SWIPE END_TARGET STAY  # the host's end target; it may repeat and change: not in the other states
+HOME_SWIPE SWIPE_CANCEL STAY  # the system took the gesture away: not in the other states
+HOME_SWIPE HANDLER_INVALIDATED STAY  # no app swipe to end
+HOME_SWIPE CONSUMER_SWITCHED STAY  # the system took the gesture away: not in the other states
+HOME_SWIPE RECENTS_ANIM_START STAY  # not about the gesture
+HOME_SWIPE RECENTS_ANIM_CANCELED STAY  # the system took the gesture away: not in the other states
+HOME_SWIPE RECENTS_ANIM_FAILED STAY  # the system took the gesture away: not in the other states
+HOME_SWIPE RECENTS_FINISH_SENT STAY  # not about the gesture
+HOME_SWIPE RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed: nothing of a released swipe is left: not in the other states
+HOME_SWIPE LAUNCH_REQUESTED STAY  # not about the gesture
+HOME_SWIPE LAUNCH_STARTED TO_NONE  # the home-screen drag ended, or a launch took over
+HOME_SWIPE LAUNCH_ENDED STAY  # not about the gesture
+HOME_SWIPE UNCALLED_LAUNCH STAY  # not about the gesture
+HOME_SWIPE LAUNCH_ABORTED STAY  # not about the gesture
+HOME_SWIPE CLOSE_STARTED STAY  # the closing record carries on from here: not in the other states
+HOME_SWIPE BACK_DRAG_START ANOMALY  # a back drag under another gesture
+HOME_SWIPE BACK_COMMIT STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+HOME_SWIPE BACK_CANCEL_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+HOME_SWIPE BACK_FINISHED STAY  # the back drag is over; a commit continues as a closing record: not in the other states
+HOME_SWIPE FLIGHT_END_REQUESTED STAY  # not about the gesture
+HOME_SWIPE FLIGHT_CANCELED STAY  # not about the gesture
+HOME_SWIPE FLIGHT_REVERSED STAY  # not about the gesture
+HOME_SWIPE LEASH_ATTACHED STAY  # not about the gesture
+HOME_SWIPE LEASH_INVALID STAY  # not about the gesture
+HOME_SWIPE COVERED STAY  # not about the gesture
+HOME_SWIPE LAUNCHER_STOPPED STAY  # not about the gesture
+HOME_SWIPE LAUNCHER_STARTED STAY  # not about the gesture
+HOME_SWIPE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+HOME_SWIPE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+HOME_SWIPE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+HOME_SWIPE SCREEN_ON STAY  # not about the gesture
+HOME_SWIPE ARRIVED STAY  # not about the gesture
+HOME_SWIPE SUCCESSOR_TIMEOUT STAY  # not about the gesture
+HOME_SWIPE GESTURE_SUPERSEDED STAY  # not about the gesture
+HOME_SWIPE GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+HOME_SWIPE RECORD_WATCHDOG STAY  # not about the gesture
+BACK_DRAG INIT TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+BACK_DRAG STATE_TRANSITION STAY  # the launcher state these were waiting for: not in the other states
+BACK_DRAG STATE_SETTLED STAY  # the launcher state these were waiting for: not in the other states
+BACK_DRAG APP_SWIPE_START BEGIN_APP  # a swipe over an app supersedes whatever was there
+BACK_DRAG HOME_SWIPE_START STAY  # a home-screen drag starts, or is reported again mid-animation; an app swipe or back drag keeps the gesture: not in the other states
+BACK_DRAG HOME_SWIPE_END STAY  # the home-screen drag ended, or a launch took over: not in the other states
+BACK_DRAG PAUSE_CHANGED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+BACK_DRAG TIP_STATE STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+BACK_DRAG RECENTS_ATTACHED STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+BACK_DRAG LIKELY_NEW_TASK STAY  # verdict inputs count while the finger is down; after the lift the verdict stands: not in the other states
+BACK_DRAG SWIPE_RELEASE STAY  # finger up; the end target comes separately: not in the other states
+BACK_DRAG END_TARGET STAY  # the host's end target; it may repeat and change: not in the other states
+BACK_DRAG SWIPE_CANCEL STAY  # the system took the gesture away: not in the other states
+BACK_DRAG HANDLER_INVALIDATED STAY  # no app swipe to end
+BACK_DRAG CONSUMER_SWITCHED STAY  # the system took the gesture away: not in the other states
+BACK_DRAG RECENTS_ANIM_START STAY  # not about the gesture
+BACK_DRAG RECENTS_ANIM_CANCELED STAY  # the system took the gesture away: not in the other states
+BACK_DRAG RECENTS_ANIM_FAILED STAY  # the system took the gesture away: not in the other states
+BACK_DRAG RECENTS_FINISH_SENT STAY  # not about the gesture
+BACK_DRAG RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed: nothing of a released swipe is left: not in the other states
+BACK_DRAG LAUNCH_REQUESTED STAY  # not about the gesture
+BACK_DRAG LAUNCH_STARTED STAY  # the home-screen drag ended, or a launch took over: not in the other states
+BACK_DRAG LAUNCH_ENDED STAY  # not about the gesture
+BACK_DRAG UNCALLED_LAUNCH STAY  # not about the gesture
+BACK_DRAG LAUNCH_ABORTED STAY  # not about the gesture
+BACK_DRAG CLOSE_STARTED CLOSE_BEGAN  # the closing record carries on from here
+BACK_DRAG BACK_DRAG_START BEGIN_BACK  # a back drag starts (reported up to twice)
+BACK_DRAG BACK_COMMIT TO_NONE  # the back drag is over; a commit continues as a closing record
+BACK_DRAG BACK_CANCEL_FINISHED TO_NONE  # the back drag is over; a commit continues as a closing record
+BACK_DRAG BACK_FINISHED TO_NONE  # the back drag is over; a commit continues as a closing record
+BACK_DRAG FLIGHT_END_REQUESTED STAY  # not about the gesture
+BACK_DRAG FLIGHT_CANCELED STAY  # not about the gesture
+BACK_DRAG FLIGHT_REVERSED STAY  # not about the gesture
+BACK_DRAG LEASH_ATTACHED STAY  # not about the gesture
+BACK_DRAG LEASH_INVALID STAY  # not about the gesture
+BACK_DRAG COVERED STAY  # not about the gesture
+BACK_DRAG LAUNCHER_STOPPED STAY  # not about the gesture
+BACK_DRAG LAUNCHER_STARTED STAY  # not about the gesture
+BACK_DRAG CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+BACK_DRAG LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+BACK_DRAG SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+BACK_DRAG SCREEN_ON STAY  # not about the gesture
+BACK_DRAG ARRIVED STAY  # not about the gesture
+BACK_DRAG SUCCESSOR_TIMEOUT STAY  # not about the gesture
+BACK_DRAG GESTURE_SUPERSEDED STAY  # not about the gesture
+BACK_DRAG GESTURE_WATCHDOG TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
+BACK_DRAG RECORD_WATCHDOG STAY  # not about the gesture
+# record (region C): state event action  # why
+ABSENT INIT DROP  # no flight survives a restart, a rotation or the screen going off: no record
+ABSENT STATE_TRANSITION STAY  # not about a record
+ABSENT STATE_SETTLED STAY  # not about a record
+ABSENT APP_SWIPE_START BEGIN_GESTURE  # a swipe over an app we are not flying
+ABSENT HOME_SWIPE_START STAY  # not about a record
+ABSENT HOME_SWIPE_END STAY  # not about a record
+ABSENT PAUSE_CHANGED STAY  # not about a record
+ABSENT TIP_STATE STAY  # not about a record
+ABSENT RECENTS_ATTACHED STAY  # not about a record
+ABSENT LIKELY_NEW_TASK STAY  # not about a record
+ABSENT SWIPE_RELEASE STAY  # not about a record
+ABSENT END_TARGET DROP  # the gesture's window learns where it goes: no record
+ABSENT SWIPE_CANCEL DROP  # the gesture is over and nothing of ours flies: no record
+ABSENT HANDLER_INVALIDATED DROP  # the gesture is over and nothing of ours flies: no record
+ABSENT CONSUMER_SWITCHED STAY  # not about a record
+ABSENT RECENTS_ANIM_START STAY  # not about a record
+ABSENT RECENTS_ANIM_CANCELED DROP  # the gesture is over and nothing of ours flies: no record
+ABSENT RECENTS_ANIM_FAILED DROP  # the gesture is over and nothing of ours flies: no record
+ABSENT RECENTS_FINISH_SENT STAY  # not about a record
+ABSENT RECENTS_FINISH_COMMITTED DROP  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: no record
+ABSENT LAUNCH_REQUESTED STAY  # not about a record
+ABSENT LAUNCH_STARTED OPEN  # a launch animates
+ABSENT LAUNCH_ENDED DROP  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: no record
+ABSENT UNCALLED_LAUNCH UNMANAGED_OPEN  # an app appeared without a launch callback
+ABSENT LAUNCH_ABORTED STAY  # not about a record
+ABSENT CLOSE_STARTED CLOSE  # a close by key or back
+ABSENT BACK_DRAG_START STAY  # not about a record
+ABSENT BACK_COMMIT STAY  # not about a record
+ABSENT BACK_CANCEL_FINISHED STAY  # not about a record
+ABSENT BACK_FINISHED STAY  # not about a record
+ABSENT FLIGHT_END_REQUESTED STAY  # not about a record
+ABSENT FLIGHT_CANCELED DROP  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: no record
+ABSENT FLIGHT_REVERSED DROP  # the host reverses a close toward open: no record
+ABSENT LEASH_ATTACHED DROP  # a start transaction for an unknown task
+ABSENT LEASH_INVALID DROP  # an unknown leash
+ABSENT COVERED DROP  # an unmanaged window ends once it covers the launcher: no record
+ABSENT LAUNCHER_STOPPED DROP  # nothing of the launcher shows under it: no record
+ABSENT LAUNCHER_STARTED STAY  # not about a record
+ABSENT CONFIG_CHANGED DROP  # no flight survives a restart, a rotation or the screen going off: no record
+ABSENT LAUNCHER_DESTROYED DROP  # no flight survives a restart, a rotation or the screen going off: no record
+ABSENT SCREEN_OFF DROP  # no flight survives a restart, a rotation or the screen going off: no record
+ABSENT SCREEN_ON STAY  # not about a record
+ABSENT ARRIVED DROP  # in place (opening) or faded out (closing): the window part is over: no record
+ABSENT SUCCESSOR_TIMEOUT DROP  # no successor leash within the wait: no record
+ABSENT GESTURE_SUPERSEDED STAY  # not under the old gesture
+ABSENT GESTURE_WATCHDOG DROP  # the gesture's watchdog: no record
+ABSENT RECORD_WATCHDOG DROP  # no event for too long: no record
+GESTURE INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+GESTURE STATE_TRANSITION STAY  # not about a record
+GESTURE STATE_SETTLED STAY  # not about a record
+GESTURE APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+GESTURE HOME_SWIPE_START STAY  # not about a record
+GESTURE HOME_SWIPE_END STAY  # not about a record
+GESTURE PAUSE_CHANGED STAY  # not about a record
+GESTURE TIP_STATE STAY  # not about a record
+GESTURE RECENTS_ATTACHED STAY  # not about a record
+GESTURE LIKELY_NEW_TASK STAY  # not about a record
+GESTURE SWIPE_RELEASE STAY  # not about a record
+GESTURE END_TARGET RELEASED  # the gesture's window learns where it goes
+GESTURE SWIPE_CANCEL END  # the gesture is over and nothing of ours flies
+GESTURE HANDLER_INVALIDATED END  # the gesture is over and nothing of ours flies
+GESTURE CONSUMER_SWITCHED STAY  # not about a record
+GESTURE RECENTS_ANIM_START STAY  # not about a record
+GESTURE RECENTS_ANIM_CANCELED END  # the gesture is over and nothing of ours flies
+GESTURE RECENTS_ANIM_FAILED END  # the gesture is over and nothing of ours flies
+GESTURE RECENTS_FINISH_SENT STAY  # not about a record
+GESTURE RECENTS_FINISH_COMMITTED END  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered
+GESTURE LAUNCH_REQUESTED STAY  # not about a record
+GESTURE LAUNCH_STARTED UNMANAGED_OPEN  # a launch of a window the host is moving: leave it to the host
+GESTURE LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+GESTURE UNCALLED_LAUNCH STAY  # already known
+GESTURE LAUNCH_ABORTED STAY  # not about a record
+GESTURE CLOSE_STARTED CLOSE  # the same record turns home
+GESTURE BACK_DRAG_START STAY  # not about a record
+GESTURE BACK_COMMIT STAY  # not about a record
+GESTURE BACK_CANCEL_FINISHED STAY  # not about a record
+GESTURE BACK_FINISHED STAY  # not about a record
+GESTURE FLIGHT_END_REQUESTED STAY  # not about a record
+GESTURE FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+GESTURE FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+GESTURE LEASH_ATTACHED STAY  # a start transaction for a window we do not fly
+GESTURE LEASH_INVALID END  # the leash is gone
+GESTURE COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+GESTURE LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+GESTURE LAUNCHER_STARTED STAY  # not about a record
+GESTURE CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+GESTURE LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+GESTURE SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+GESTURE SCREEN_ON STAY  # not about a record
+GESTURE ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+GESTURE SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+GESTURE GESTURE_SUPERSEDED END  # a newer gesture is on another task
+GESTURE GESTURE_WATCHDOG END_JUMP  # the gesture's watchdog
+GESTURE RECORD_WATCHDOG WATCHDOG  # no event for too long
+OPEN_FLYING INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_FLYING STATE_TRANSITION STAY  # not about a record
+OPEN_FLYING STATE_SETTLED STAY  # not about a record
+OPEN_FLYING APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+OPEN_FLYING HOME_SWIPE_START STAY  # not about a record
+OPEN_FLYING HOME_SWIPE_END STAY  # not about a record
+OPEN_FLYING PAUSE_CHANGED STAY  # not about a record
+OPEN_FLYING TIP_STATE STAY  # not about a record
+OPEN_FLYING RECENTS_ATTACHED STAY  # not about a record
+OPEN_FLYING LIKELY_NEW_TASK STAY  # not about a record
+OPEN_FLYING SWIPE_RELEASE STAY  # not about a record
+OPEN_FLYING END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+OPEN_FLYING SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_FLYING HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_FLYING CONSUMER_SWITCHED STAY  # not about a record
+OPEN_FLYING RECENTS_ANIM_START STAY  # not about a record
+OPEN_FLYING RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_FLYING RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_FLYING RECENTS_FINISH_SENT STAY  # not about a record
+OPEN_FLYING RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: not in the other states
+OPEN_FLYING LAUNCH_REQUESTED STAY  # not about a record
+OPEN_FLYING LAUNCH_STARTED STAY  # the same launch again (double tap): only the leash is updated
+OPEN_FLYING LAUNCH_ENDED HOST_ENDED  # the host's launch ended; after a cancel its listeners also report success, which ends nothing
+OPEN_FLYING UNCALLED_LAUNCH STAY  # already known
+OPEN_FLYING LAUNCH_ABORTED STAY  # not about a record
+OPEN_FLYING CLOSE_STARTED CLOSE  # the same record turns home
+OPEN_FLYING BACK_DRAG_START STAY  # not about a record
+OPEN_FLYING BACK_COMMIT STAY  # not about a record
+OPEN_FLYING BACK_CANCEL_FINISHED STAY  # not about a record
+OPEN_FLYING BACK_FINISHED STAY  # not about a record
+OPEN_FLYING FLIGHT_END_REQUESTED STAY  # not about a record
+OPEN_FLYING FLIGHT_CANCELED AWAIT  # cancelled: the successor's start transaction reads the snapshot 3–14ms later
+OPEN_FLYING FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+OPEN_FLYING LEASH_ATTACHED MARK_SUCCESSOR  # a successor before the cancel (never seen in M0, still handled)
+OPEN_FLYING LEASH_INVALID END_JUMP  # the leash is gone under a flight
+OPEN_FLYING COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+OPEN_FLYING LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+OPEN_FLYING LAUNCHER_STARTED STAY  # not about a record
+OPEN_FLYING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_FLYING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_FLYING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_FLYING SCREEN_ON STAY  # not about a record
+OPEN_FLYING ARRIVED END  # in place (opening) or faded out (closing): the window part is over
+OPEN_FLYING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+OPEN_FLYING GESTURE_SUPERSEDED STAY  # not under the old gesture
+OPEN_FLYING GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+OPEN_FLYING RECORD_WATCHDOG WATCHDOG  # no event for too long
+OPEN_AWAIT INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_AWAIT STATE_TRANSITION STAY  # not about a record
+OPEN_AWAIT STATE_SETTLED STAY  # not about a record
+OPEN_AWAIT APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+OPEN_AWAIT HOME_SWIPE_START STAY  # not about a record
+OPEN_AWAIT HOME_SWIPE_END STAY  # not about a record
+OPEN_AWAIT PAUSE_CHANGED STAY  # not about a record
+OPEN_AWAIT TIP_STATE STAY  # not about a record
+OPEN_AWAIT RECENTS_ATTACHED STAY  # not about a record
+OPEN_AWAIT LIKELY_NEW_TASK STAY  # not about a record
+OPEN_AWAIT SWIPE_RELEASE STAY  # not about a record
+OPEN_AWAIT END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+OPEN_AWAIT SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_AWAIT HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_AWAIT CONSUMER_SWITCHED STAY  # not about a record
+OPEN_AWAIT RECENTS_ANIM_START STAY  # not about a record
+OPEN_AWAIT RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_AWAIT RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+OPEN_AWAIT RECENTS_FINISH_SENT STAY  # not about a record
+OPEN_AWAIT RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: not in the other states
+OPEN_AWAIT LAUNCH_REQUESTED STAY  # not about a record
+OPEN_AWAIT LAUNCH_STARTED REOPEN  # tapped again while closing or cancelled: the same record reopens
+OPEN_AWAIT LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+OPEN_AWAIT UNCALLED_LAUNCH STAY  # already known
+OPEN_AWAIT LAUNCH_ABORTED STAY  # not about a record
+OPEN_AWAIT CLOSE_STARTED CLOSE  # the same record turns home
+OPEN_AWAIT BACK_DRAG_START STAY  # not about a record
+OPEN_AWAIT BACK_COMMIT STAY  # not about a record
+OPEN_AWAIT BACK_CANCEL_FINISHED STAY  # not about a record
+OPEN_AWAIT BACK_FINISHED STAY  # not about a record
+OPEN_AWAIT FLIGHT_END_REQUESTED STAY  # not about a record
+OPEN_AWAIT FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+OPEN_AWAIT FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+OPEN_AWAIT LEASH_ATTACHED SUCCEED  # the successor leash
+OPEN_AWAIT LEASH_INVALID END_JUMP  # the leash is gone under a flight
+OPEN_AWAIT COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+OPEN_AWAIT LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+OPEN_AWAIT LAUNCHER_STARTED STAY  # not about a record
+OPEN_AWAIT CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_AWAIT LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_AWAIT SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_AWAIT SCREEN_ON STAY  # not about a record
+OPEN_AWAIT ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+OPEN_AWAIT SUCCESSOR_TIMEOUT END_JUMP  # no successor leash within the wait
+OPEN_AWAIT GESTURE_SUPERSEDED STAY  # not under the old gesture
+OPEN_AWAIT GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+OPEN_AWAIT RECORD_WATCHDOG WATCHDOG  # no event for too long
+OPEN_TRACKING INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_TRACKING STATE_TRANSITION STAY  # not about a record
+OPEN_TRACKING STATE_SETTLED STAY  # not about a record
+OPEN_TRACKING APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+OPEN_TRACKING HOME_SWIPE_START STAY  # not about a record
+OPEN_TRACKING HOME_SWIPE_END STAY  # not about a record
+OPEN_TRACKING PAUSE_CHANGED STAY  # not about a record
+OPEN_TRACKING TIP_STATE STAY  # not about a record
+OPEN_TRACKING RECENTS_ATTACHED STAY  # not about a record
+OPEN_TRACKING LIKELY_NEW_TASK STAY  # not about a record
+OPEN_TRACKING SWIPE_RELEASE STAY  # not about a record
+OPEN_TRACKING END_TARGET RELEASED  # the gesture's window learns where it goes
+OPEN_TRACKING SWIPE_CANCEL END  # the gesture is over and nothing of ours flies
+OPEN_TRACKING HANDLER_INVALIDATED END  # the gesture is over and nothing of ours flies
+OPEN_TRACKING CONSUMER_SWITCHED STAY  # not about a record
+OPEN_TRACKING RECENTS_ANIM_START STAY  # not about a record
+OPEN_TRACKING RECENTS_ANIM_CANCELED END  # the gesture is over and nothing of ours flies
+OPEN_TRACKING RECENTS_ANIM_FAILED END  # the gesture is over and nothing of ours flies
+OPEN_TRACKING RECENTS_FINISH_SENT STAY  # not about a record
+OPEN_TRACKING RECENTS_FINISH_COMMITTED END  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered
+OPEN_TRACKING LAUNCH_REQUESTED STAY  # not about a record
+OPEN_TRACKING LAUNCH_STARTED UNMANAGED_OPEN  # a launch of a window the host is moving: leave it to the host
+OPEN_TRACKING LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+OPEN_TRACKING UNCALLED_LAUNCH STAY  # already known
+OPEN_TRACKING LAUNCH_ABORTED STAY  # not about a record
+OPEN_TRACKING CLOSE_STARTED CLOSE  # the same record turns home
+OPEN_TRACKING BACK_DRAG_START STAY  # not about a record
+OPEN_TRACKING BACK_COMMIT STAY  # not about a record
+OPEN_TRACKING BACK_CANCEL_FINISHED STAY  # not about a record
+OPEN_TRACKING BACK_FINISHED STAY  # not about a record
+OPEN_TRACKING FLIGHT_END_REQUESTED STAY  # not about a record
+OPEN_TRACKING FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+OPEN_TRACKING FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+OPEN_TRACKING LEASH_ATTACHED STAY  # a start transaction for a window we do not fly
+OPEN_TRACKING LEASH_INVALID END_JUMP  # the leash is gone under a flight
+OPEN_TRACKING COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+OPEN_TRACKING LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+OPEN_TRACKING LAUNCHER_STARTED STAY  # not about a record
+OPEN_TRACKING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_TRACKING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_TRACKING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+OPEN_TRACKING SCREEN_ON STAY  # not about a record
+OPEN_TRACKING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+OPEN_TRACKING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+OPEN_TRACKING GESTURE_SUPERSEDED TO_IDLE  # its offset decays on without the finger
+OPEN_TRACKING GESTURE_WATCHDOG END_JUMP  # the gesture's watchdog
+OPEN_TRACKING RECORD_WATCHDOG WATCHDOG  # no event for too long
+CLOSE_FLYING INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_FLYING STATE_TRANSITION STAY  # not about a record
+CLOSE_FLYING STATE_SETTLED STAY  # not about a record
+CLOSE_FLYING APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+CLOSE_FLYING HOME_SWIPE_START STAY  # not about a record
+CLOSE_FLYING HOME_SWIPE_END STAY  # not about a record
+CLOSE_FLYING PAUSE_CHANGED STAY  # not about a record
+CLOSE_FLYING TIP_STATE STAY  # not about a record
+CLOSE_FLYING RECENTS_ATTACHED STAY  # not about a record
+CLOSE_FLYING LIKELY_NEW_TASK STAY  # not about a record
+CLOSE_FLYING SWIPE_RELEASE STAY  # not about a record
+CLOSE_FLYING END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+CLOSE_FLYING SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_FLYING HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_FLYING CONSUMER_SWITCHED STAY  # not about a record
+CLOSE_FLYING RECENTS_ANIM_START STAY  # not about a record
+CLOSE_FLYING RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_FLYING RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_FLYING RECENTS_FINISH_SENT STAY  # not about a record
+CLOSE_FLYING RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: not in the other states
+CLOSE_FLYING LAUNCH_REQUESTED STAY  # not about a record
+CLOSE_FLYING LAUNCH_STARTED REOPEN  # tapped again while closing or cancelled: the same record reopens
+CLOSE_FLYING LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+CLOSE_FLYING UNCALLED_LAUNCH STAY  # already known
+CLOSE_FLYING LAUNCH_ABORTED STAY  # not about a record
+CLOSE_FLYING CLOSE_STARTED STAY  # reported once per target
+CLOSE_FLYING BACK_DRAG_START STAY  # not about a record
+CLOSE_FLYING BACK_COMMIT STAY  # not about a record
+CLOSE_FLYING BACK_CANCEL_FINISHED STAY  # not about a record
+CLOSE_FLYING BACK_FINISHED STAY  # not about a record
+CLOSE_FLYING FLIGHT_END_REQUESTED STAY  # not about a record
+CLOSE_FLYING FLIGHT_CANCELED AWAIT  # cancelled: the successor's start transaction reads the snapshot 3–14ms later
+CLOSE_FLYING FLIGHT_REVERSED REOPEN  # the host reverses a close toward open
+CLOSE_FLYING LEASH_ATTACHED MARK_SUCCESSOR  # a successor before the cancel (never seen in M0, still handled)
+CLOSE_FLYING LEASH_INVALID END_JUMP  # the leash is gone under a flight
+CLOSE_FLYING COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+CLOSE_FLYING LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+CLOSE_FLYING LAUNCHER_STARTED STAY  # not about a record
+CLOSE_FLYING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_FLYING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_FLYING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_FLYING SCREEN_ON STAY  # not about a record
+CLOSE_FLYING ARRIVED END  # in place (opening) or faded out (closing): the window part is over
+CLOSE_FLYING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+CLOSE_FLYING GESTURE_SUPERSEDED STAY  # not under the old gesture
+CLOSE_FLYING GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+CLOSE_FLYING RECORD_WATCHDOG WATCHDOG  # no event for too long
+CLOSE_AWAIT INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_AWAIT STATE_TRANSITION STAY  # not about a record
+CLOSE_AWAIT STATE_SETTLED STAY  # not about a record
+CLOSE_AWAIT APP_SWIPE_START STAY  # a swipe caught a flight: the host cancels it next, then the successor leash comes (M0 experiment 10)
+CLOSE_AWAIT HOME_SWIPE_START STAY  # not about a record
+CLOSE_AWAIT HOME_SWIPE_END STAY  # not about a record
+CLOSE_AWAIT PAUSE_CHANGED STAY  # not about a record
+CLOSE_AWAIT TIP_STATE STAY  # not about a record
+CLOSE_AWAIT RECENTS_ATTACHED STAY  # not about a record
+CLOSE_AWAIT LIKELY_NEW_TASK STAY  # not about a record
+CLOSE_AWAIT SWIPE_RELEASE STAY  # not about a record
+CLOSE_AWAIT END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+CLOSE_AWAIT SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_AWAIT HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_AWAIT CONSUMER_SWITCHED STAY  # not about a record
+CLOSE_AWAIT RECENTS_ANIM_START STAY  # not about a record
+CLOSE_AWAIT RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_AWAIT RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+CLOSE_AWAIT RECENTS_FINISH_SENT STAY  # not about a record
+CLOSE_AWAIT RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: not in the other states
+CLOSE_AWAIT LAUNCH_REQUESTED STAY  # not about a record
+CLOSE_AWAIT LAUNCH_STARTED REOPEN  # tapped again while closing or cancelled: the same record reopens
+CLOSE_AWAIT LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+CLOSE_AWAIT UNCALLED_LAUNCH STAY  # already known
+CLOSE_AWAIT LAUNCH_ABORTED STAY  # not about a record
+CLOSE_AWAIT CLOSE_STARTED CLOSE  # the same record turns home
+CLOSE_AWAIT BACK_DRAG_START STAY  # not about a record
+CLOSE_AWAIT BACK_COMMIT STAY  # not about a record
+CLOSE_AWAIT BACK_CANCEL_FINISHED STAY  # not about a record
+CLOSE_AWAIT BACK_FINISHED STAY  # not about a record
+CLOSE_AWAIT FLIGHT_END_REQUESTED STAY  # not about a record
+CLOSE_AWAIT FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+CLOSE_AWAIT FLIGHT_REVERSED REOPEN  # the host reverses a close toward open
+CLOSE_AWAIT LEASH_ATTACHED SUCCEED  # the successor leash
+CLOSE_AWAIT LEASH_INVALID END_JUMP  # the leash is gone under a flight
+CLOSE_AWAIT COVERED STAY  # an unmanaged window ends once it covers the launcher: not in the other states
+CLOSE_AWAIT LAUNCHER_STOPPED STAY  # nothing of the launcher shows under it: not in the other states
+CLOSE_AWAIT LAUNCHER_STARTED STAY  # not about a record
+CLOSE_AWAIT CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_AWAIT LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_AWAIT SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+CLOSE_AWAIT SCREEN_ON STAY  # not about a record
+CLOSE_AWAIT ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+CLOSE_AWAIT SUCCESSOR_TIMEOUT END_JUMP  # no successor leash within the wait
+CLOSE_AWAIT GESTURE_SUPERSEDED STAY  # not under the old gesture
+CLOSE_AWAIT GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+CLOSE_AWAIT RECORD_WATCHDOG WATCHDOG  # no event for too long
+UNMANAGED_OPENING INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_OPENING STATE_TRANSITION STAY  # not about a record
+UNMANAGED_OPENING STATE_SETTLED STAY  # not about a record
+UNMANAGED_OPENING APP_SWIPE_START BEGIN_GESTURE  # a swipe over an app we are not flying
+UNMANAGED_OPENING HOME_SWIPE_START STAY  # not about a record
+UNMANAGED_OPENING HOME_SWIPE_END STAY  # not about a record
+UNMANAGED_OPENING PAUSE_CHANGED STAY  # not about a record
+UNMANAGED_OPENING TIP_STATE STAY  # not about a record
+UNMANAGED_OPENING RECENTS_ATTACHED STAY  # not about a record
+UNMANAGED_OPENING LIKELY_NEW_TASK STAY  # not about a record
+UNMANAGED_OPENING SWIPE_RELEASE STAY  # not about a record
+UNMANAGED_OPENING END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+UNMANAGED_OPENING SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_OPENING HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_OPENING CONSUMER_SWITCHED STAY  # not about a record
+UNMANAGED_OPENING RECENTS_ANIM_START STAY  # not about a record
+UNMANAGED_OPENING RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_OPENING RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_OPENING RECENTS_FINISH_SENT STAY  # not about a record
+UNMANAGED_OPENING RECENTS_FINISH_COMMITTED STAY  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered: not in the other states
+UNMANAGED_OPENING LAUNCH_REQUESTED STAY  # not about a record
+UNMANAGED_OPENING LAUNCH_STARTED UNMANAGED_OPEN  # a launch of a window the host is moving: leave it to the host
+UNMANAGED_OPENING LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+UNMANAGED_OPENING UNCALLED_LAUNCH STAY  # already known
+UNMANAGED_OPENING LAUNCH_ABORTED STAY  # not about a record
+UNMANAGED_OPENING CLOSE_STARTED UNMANAGED_CLOSE  # the host closes a window it kept
+UNMANAGED_OPENING BACK_DRAG_START STAY  # not about a record
+UNMANAGED_OPENING BACK_COMMIT STAY  # not about a record
+UNMANAGED_OPENING BACK_CANCEL_FINISHED STAY  # not about a record
+UNMANAGED_OPENING BACK_FINISHED STAY  # not about a record
+UNMANAGED_OPENING FLIGHT_END_REQUESTED STAY  # not about a record
+UNMANAGED_OPENING FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+UNMANAGED_OPENING FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+UNMANAGED_OPENING LEASH_ATTACHED STAY  # a start transaction for a window we do not fly
+UNMANAGED_OPENING LEASH_INVALID END  # the leash is gone
+UNMANAGED_OPENING COVERED COVER  # an unmanaged window ends once it covers the launcher
+UNMANAGED_OPENING LAUNCHER_STOPPED END  # nothing of the launcher shows under it
+UNMANAGED_OPENING LAUNCHER_STARTED STAY  # not about a record
+UNMANAGED_OPENING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_OPENING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_OPENING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_OPENING SCREEN_ON STAY  # not about a record
+UNMANAGED_OPENING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+UNMANAGED_OPENING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+UNMANAGED_OPENING GESTURE_SUPERSEDED STAY  # not under the old gesture
+UNMANAGED_OPENING GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+UNMANAGED_OPENING RECORD_WATCHDOG WATCHDOG  # no event for too long
+UNMANAGED_CLOSING INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_CLOSING STATE_TRANSITION STAY  # not about a record
+UNMANAGED_CLOSING STATE_SETTLED STAY  # not about a record
+UNMANAGED_CLOSING APP_SWIPE_START BEGIN_GESTURE  # a swipe over an app we are not flying
+UNMANAGED_CLOSING HOME_SWIPE_START STAY  # not about a record
+UNMANAGED_CLOSING HOME_SWIPE_END STAY  # not about a record
+UNMANAGED_CLOSING PAUSE_CHANGED STAY  # not about a record
+UNMANAGED_CLOSING TIP_STATE STAY  # not about a record
+UNMANAGED_CLOSING RECENTS_ATTACHED STAY  # not about a record
+UNMANAGED_CLOSING LIKELY_NEW_TASK STAY  # not about a record
+UNMANAGED_CLOSING SWIPE_RELEASE STAY  # not about a record
+UNMANAGED_CLOSING END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+UNMANAGED_CLOSING SWIPE_CANCEL STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_CLOSING HANDLER_INVALIDATED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_CLOSING CONSUMER_SWITCHED STAY  # not about a record
+UNMANAGED_CLOSING RECENTS_ANIM_START STAY  # not about a record
+UNMANAGED_CLOSING RECENTS_ANIM_CANCELED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_CLOSING RECENTS_ANIM_FAILED STAY  # the gesture is over and nothing of ours flies: not in the other states
+UNMANAGED_CLOSING RECENTS_FINISH_SENT STAY  # not about a record
+UNMANAGED_CLOSING RECENTS_FINISH_COMMITTED END  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered
+UNMANAGED_CLOSING LAUNCH_REQUESTED STAY  # not about a record
+UNMANAGED_CLOSING LAUNCH_STARTED UNMANAGED_OPEN  # a launch of a window the host is moving: leave it to the host
+UNMANAGED_CLOSING LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+UNMANAGED_CLOSING UNCALLED_LAUNCH STAY  # already known
+UNMANAGED_CLOSING LAUNCH_ABORTED STAY  # not about a record
+UNMANAGED_CLOSING CLOSE_STARTED UNMANAGED_CLOSE  # the host closes a window it kept
+UNMANAGED_CLOSING BACK_DRAG_START STAY  # not about a record
+UNMANAGED_CLOSING BACK_COMMIT STAY  # not about a record
+UNMANAGED_CLOSING BACK_CANCEL_FINISHED STAY  # not about a record
+UNMANAGED_CLOSING BACK_FINISHED STAY  # not about a record
+UNMANAGED_CLOSING FLIGHT_END_REQUESTED STAY  # not about a record
+UNMANAGED_CLOSING FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+UNMANAGED_CLOSING FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+UNMANAGED_CLOSING LEASH_ATTACHED STAY  # a start transaction for a window we do not fly
+UNMANAGED_CLOSING LEASH_INVALID END  # the leash is gone
+UNMANAGED_CLOSING COVERED COVER  # an unmanaged window ends once it covers the launcher
+UNMANAGED_CLOSING LAUNCHER_STOPPED END  # nothing of the launcher shows under it
+UNMANAGED_CLOSING LAUNCHER_STARTED STAY  # not about a record
+UNMANAGED_CLOSING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_CLOSING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_CLOSING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_CLOSING SCREEN_ON STAY  # not about a record
+UNMANAGED_CLOSING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+UNMANAGED_CLOSING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+UNMANAGED_CLOSING GESTURE_SUPERSEDED STAY  # not under the old gesture
+UNMANAGED_CLOSING GESTURE_WATCHDOG STAY  # the gesture's watchdog: not in the other states
+UNMANAGED_CLOSING RECORD_WATCHDOG WATCHDOG  # no event for too long
+UNMANAGED_IDLE INIT END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_IDLE STATE_TRANSITION STAY  # not about a record
+UNMANAGED_IDLE STATE_SETTLED STAY  # not about a record
+UNMANAGED_IDLE APP_SWIPE_START BEGIN_GESTURE  # a swipe over an app we are not flying
+UNMANAGED_IDLE HOME_SWIPE_START STAY  # not about a record
+UNMANAGED_IDLE HOME_SWIPE_END STAY  # not about a record
+UNMANAGED_IDLE PAUSE_CHANGED STAY  # not about a record
+UNMANAGED_IDLE TIP_STATE STAY  # not about a record
+UNMANAGED_IDLE RECENTS_ATTACHED STAY  # not about a record
+UNMANAGED_IDLE LIKELY_NEW_TASK STAY  # not about a record
+UNMANAGED_IDLE SWIPE_RELEASE STAY  # not about a record
+UNMANAGED_IDLE END_TARGET STAY  # the gesture's window learns where it goes: not in the other states
+UNMANAGED_IDLE SWIPE_CANCEL END  # the gesture is over and nothing of ours flies
+UNMANAGED_IDLE HANDLER_INVALIDATED END  # the gesture is over and nothing of ours flies
+UNMANAGED_IDLE CONSUMER_SWITCHED STAY  # not about a record
+UNMANAGED_IDLE RECENTS_ANIM_START STAY  # not about a record
+UNMANAGED_IDLE RECENTS_ANIM_CANCELED END  # the gesture is over and nothing of ours flies
+UNMANAGED_IDLE RECENTS_ANIM_FAILED END  # the gesture is over and nothing of ours flies
+UNMANAGED_IDLE RECENTS_FINISH_SENT STAY  # not about a record
+UNMANAGED_IDLE RECENTS_FINISH_COMMITTED END  # the recents transition is committed; an unmanaged opening is not part of it and waits to be covered
+UNMANAGED_IDLE LAUNCH_REQUESTED STAY  # not about a record
+UNMANAGED_IDLE LAUNCH_STARTED UNMANAGED_OPEN  # a launch of a window the host is moving: leave it to the host
+UNMANAGED_IDLE LAUNCH_ENDED STAY  # the host's launch ended; after a cancel its listeners also report success, which ends nothing: not in the other states
+UNMANAGED_IDLE UNCALLED_LAUNCH STAY  # already known
+UNMANAGED_IDLE LAUNCH_ABORTED STAY  # not about a record
+UNMANAGED_IDLE CLOSE_STARTED UNMANAGED_CLOSE  # the host closes a window it kept
+UNMANAGED_IDLE BACK_DRAG_START STAY  # not about a record
+UNMANAGED_IDLE BACK_COMMIT STAY  # not about a record
+UNMANAGED_IDLE BACK_CANCEL_FINISHED STAY  # not about a record
+UNMANAGED_IDLE BACK_FINISHED STAY  # not about a record
+UNMANAGED_IDLE FLIGHT_END_REQUESTED STAY  # not about a record
+UNMANAGED_IDLE FLIGHT_CANCELED STAY  # cancelled: the successor's start transaction reads the snapshot 3–14ms later: not in the other states
+UNMANAGED_IDLE FLIGHT_REVERSED STAY  # the host reverses a close toward open: not in the other states
+UNMANAGED_IDLE LEASH_ATTACHED STAY  # a start transaction for a window we do not fly
+UNMANAGED_IDLE LEASH_INVALID END  # the leash is gone
+UNMANAGED_IDLE COVERED COVER  # an unmanaged window ends once it covers the launcher
+UNMANAGED_IDLE LAUNCHER_STOPPED END  # nothing of the launcher shows under it
+UNMANAGED_IDLE LAUNCHER_STARTED STAY  # not about a record
+UNMANAGED_IDLE CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_IDLE LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_IDLE SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
+UNMANAGED_IDLE SCREEN_ON STAY  # not about a record
+UNMANAGED_IDLE ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
+UNMANAGED_IDLE SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
+UNMANAGED_IDLE GESTURE_SUPERSEDED STAY  # not under the old gesture
+UNMANAGED_IDLE GESTURE_WATCHDOG END_JUMP  # the gesture's watchdog
+UNMANAGED_IDLE RECORD_WATCHDOG WATCHDOG  # no event for too long
