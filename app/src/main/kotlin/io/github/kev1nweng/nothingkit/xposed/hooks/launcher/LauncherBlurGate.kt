@@ -100,6 +100,14 @@ internal object LauncherBlurGate {
      */
     private const val ARRANGE_DEPTH = 0.15f
 
+    /**
+     * Nothing's folder states have a depth of their own (0.5, `rd.b`): only depth above it is a
+     * transition's. The open folder is drawn in the launcher window, under the one-layer blur's
+     * anchor, so taking 0.5 for a transition's leftover blurred the folder with everything else.
+     */
+    private val FOLDER_STATES = listOf("FOLDER_STATE", "FOLDER_SPRING_LOADED")
+    private const val FOLDER_DEPTH = 0.5f
+
     /** Installs the gate for one user: the drawer ([forDrawer]) or app transitions. */
     fun install(ctx: HookContext, forDrawer: Boolean) {
         if (forDrawer) drawer = true else transitions = true
@@ -159,6 +167,9 @@ internal object LauncherBlurGate {
         val arrange = ARRANGE_STATES.mapNotNull { name ->
             runCatching { launcherState.getField(name).get(null) }.getOrNull()
         }.toSet()
+        val folders = FOLDER_STATES.mapNotNull { name ->
+            runCatching { launcherState.getField(name).get(null) }.getOrNull()
+        }.toSet()
 
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
         val unify = runCatching { OneLayerBlur(ctx, depthController) }
@@ -198,7 +209,8 @@ internal object LauncherBlurGate {
             applyingDrawer = drawer && allApps in states
             applyingFromOverview = states.getOrNull(2) === overview
             applyingArrange = states.any { it in arrange }
-            val leftover = depthField.getFloat(chain.thisObject) > ARRANGE_DEPTH + 1e-3f
+            val own = if (states.any { it in folders }) FOLDER_DEPTH else ARRANGE_DEPTH
+            val leftover = depthField.getFloat(chain.thisObject) > own + 1e-3f
             if (unify != null && !unify.switching) runCatching {
                 unify.update(chain.thisObject, !applyingDrawer && (!applyingArrange || leftover) && overview !in states)
             }.onFailure { ctx.logError("One-layer launcher blur failed", it) }
