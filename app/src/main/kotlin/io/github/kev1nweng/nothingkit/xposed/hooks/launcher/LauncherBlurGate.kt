@@ -108,6 +108,14 @@ internal object LauncherBlurGate {
     private val FOLDER_STATES = listOf("FOLDER_STATE", "FOLDER_SPRING_LOADED")
     private const val FOLDER_DEPTH = 0.5f
 
+    private var oneLayer: OneLayerBlur? = null
+
+    /** The blur is on the one layer over the launcher's content ([DirectorDrive]'s mode readback). */
+    fun oneLayerActive(): Boolean = oneLayer?.active ?: false
+
+    /** The one layer was asked for and has a surface: whether a mode switch can happen at all. */
+    fun oneLayerPossible(): Boolean = oneLayer?.possible ?: false
+
     /** Installs the gate for one user: the drawer ([forDrawer]) or app transitions. */
     fun install(ctx: HookContext, forDrawer: Boolean) {
         if (forDrawer) drawer = true else transitions = true
@@ -174,6 +182,7 @@ internal object LauncherBlurGate {
         val apply = depthController.declaredMethods.single { it.name == "applyDepthAndBlur" && it.parameterCount == 3 }
         val unify = runCatching { OneLayerBlur(ctx, depthController) }
             .onFailure { ctx.logError("One-layer launcher blur unavailable; icons blur on their own", it) }.getOrNull()
+        oneLayer = unify
         val currentBlur = depthController.getDeclaredField("mCurrentBlur").apply { isAccessible = true }
         val depthField = depthController.getDeclaredField("mDepth").apply { isAccessible = true }
         val blurSurface = depthController.getDeclaredField("mBlurSurface").apply { isAccessible = true }
@@ -386,13 +395,21 @@ internal object LauncherBlurGate {
 
         private var traceOn = false
 
+        /** The depth asked for the one layer and the window has a surface ([oneLayerPossible]). */
+        var possible = false
+            private set
+        private var lastWanted = false
+
         private fun updateTraced(controller: Any, wanted: Boolean) {
             val base = baseField.get(controller) as android.view.SurfaceControl?
             // Icons shown under a swipe ([HomePeek]) keep it until they have faded out: leaving it
             // swaps their blur for their own Gaussian `RenderEffect` at once.
             val recentsUp = base != null && recentsShown(controller)
             if (!recentsUp) HomePeek.homeReleaseDone()
-            val on = wanted && base != null && base.isValid && (HomePeek.holdsOneLayer || !recentsUp)
+            lastWanted = wanted
+            possible = wanted && base != null && base.isValid
+            // While the director has the content (M2), its mode is the one: it gates the cards itself.
+            val on = possible && (DirectorDrive.holdsOneLayer() ?: (HomePeek.holdsOneLayer || !recentsUp))
             val current = overrideField.get(controller)
             val mine = current != null && current === anchor
             if (on != traceOn) {
@@ -473,7 +490,13 @@ internal object LauncherBlurGate {
             if (watched === decor) return
             watched = decor
             decor.viewTreeObserver.addOnPreDrawListener {
-                if (active && !HomePeek.holdsOneLayer && recentsShown(controller)) update(controller, false)
+                val managed = DirectorDrive.holdsOneLayer()
+                if (managed != null) {
+                    // The director's mode changes without a depth change: follow it this frame.
+                    if (managed != active && (!managed || lastWanted)) update(controller, lastWanted)
+                } else if (active && !HomePeek.holdsOneLayer && recentsShown(controller)) {
+                    update(controller, false)
+                }
                 true
             }
         }

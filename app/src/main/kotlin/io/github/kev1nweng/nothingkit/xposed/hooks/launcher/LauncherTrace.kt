@@ -11,7 +11,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * (docs/launcher-director.md §2.2) with thread, arguments and time, plus the hooks' own trace
  * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
  * of work inside a frame ([FrameProbe]); `N` installs no launcher feature hook (the native launcher); `s` runs the transition director in shadow mode
- * ([DirectorShadow], on its own); digits and capitals run [M0Probe]'s experiments. Without the property
+ * ([DirectorShadow], on its own); `m` lets it drive HomeAlpha, the tip and the card gate ([DirectorDrive],
+ * M2); digits and capitals run [M0Probe]'s experiments. Without the property
  * nothing is hooked.
  */
 internal object LauncherTrace {
@@ -56,9 +57,10 @@ internal object LauncherTrace {
         if (flags.isEmpty() || flags == "0") return
         this.ctx = ctx
         // Shadow mode alone keeps the hooks' own per-frame trace lines off.
-        on = flags.any { it != 's' && it != 'N' }
+        on = flags.any { it != 's' && it != 'N' && it != 'm' }
         ctx.log("TRACE on: $flags")
-        if ('s' in flags) runCatching { DirectorShadow.install(ctx) }.onFailure { ctx.logError("TRACE shadow", it) }
+        // `m`: the director drives HomeAlpha, the tip and the card gate (M2), on top of the shadow.
+        if ('s' in flags || 'm' in flags) runCatching { DirectorShadow.install(ctx, drive = 'm' in flags) }.onFailure { ctx.logError("TRACE shadow", it) }
         if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)

@@ -67,7 +67,9 @@ class Director(val journal: Journal? = null) {
             likelyNewTask -> Verdict.QUICK_SWITCH
             // The host enters small-window mode only from a paused motion (calculateEndTargetForNonFling).
             tipShown && paused -> Verdict.WINDOW
-            recentsAttached || (paused && !canWindow) -> Verdict.RECENTS
+            // The host attaches the cards on every pause (`onMotionPauseDetected`); with the card
+            // gate (M2) that attach waits for the verdict, so the pause itself must decide.
+            recentsAttached || paused -> Verdict.RECENTS
             else -> Verdict.HOME
         }
 

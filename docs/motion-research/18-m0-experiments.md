@@ -252,3 +252,25 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 `LaunchAborted` 的第二个来源是 `AnimationResult.setAnimation` 收到空动画。
 
 **那条缝在原生下复现到了**（`N`，上滑回家后 400–510ms 点同一个图标，6 次中 1 次）：`RecentsFinishSent(回 launcher)` 后 14ms 点击 → Nothing 记 `start activity abort` → `LaunchAborted` → `RecentsFinishCommitted` → 一个**没有打开目标**的 `LaunchStarted`（任务 id 未知：应用作为 CHANGE 到来，CLAUDE.md 里记过的那个问题）。所以 `LaunchAborted` 不代表"不会有启动动画"，之后还可能来一个空的启动；这种启动按不可接管处理（`Unmanaged(正在打开)`），影子适配层已改。
+
+## M2 第一步：HomeAlpha、提示、卡片入场门控（标志 `m`）
+
+核心：`Home` 包住 `Director`。HomeAlpha 在 PEEK / SWITCHER 的事件里同步接管，交还只在帧里做，条件是"到位且宿主的值与我们差 ≤ ε"（静止对账，§6.2），1s 不一致就强制交还并记录。松手去别处（比如从 Peek 直接甩进多任务）时跟随宿主的值淡过去，而不是交还时跳变。内容三态 Icons⇄Empty⇄Cards 按 §5.5，Empty 停留上限 150ms；切换器判定在手指按着时保留 `HomePeek` 原来的 150ms 确认（快速切换、松手、回桌面立即生效），等判定输入有了自己的滞回再去掉。提示飞入 0.45s、飞出 0.2s 临界阻尼（飞出慢会挡住图标回来）。
+
+适配层（`DirectorDrive`）：FrameDriver 在 `CALLBACK_INSETS_ANIMATION`；HomeAlpha 的宿主真值在这里回读（工作区 alpha 不等于上次写的就是宿主写的）；写入仍由 `HomePeek` 的 pre-draw 做（连同它的取消隐藏），提示仍由 `WindowModeTip` 的变换做；旧单层模糊在总控管内容时改读 `holdsOneLayer = 想要 Layered 或图标可见量 > ε`，并在 pre-draw 里跟随，不再看 recents 是否可见。
+
+**实验 21 的一半**：相邻卡片的吸附可以推迟。门控点是 `AbsSwipeUpHandler.maybeUpdateRecentsAttachedState(boolean, boolean, boolean)`（全部调用方都经过它；jadx 反编译失败，hook 正常）：门关且未吸附时跳过并记下最后一次参数，门开的那一帧用原参数重放（手指停住后宿主不会再调它）。`setDrawLiveTileBelowRecents` 还没门控。
+
+**判定规则改了**：原来"已暂停且不能进小窗 → 多任务"。实测（影子模式，旧 hook 开着，Photos 可进小窗）宿主在每次暂停时立即吸附卡片（`RECENTS_ATTACHED` 比 `PAUSE_CHANGED` 早 3ms，来自 `onMotionPauseDetected`），所以吸附本来就跟着暂停走。门控后吸附要等判定，判定又等吸附，会卡在"桌面"：现在暂停本身就判多任务（有提示时判小窗）。另外，手指停在高处时提示要到松手那一刻才计算出来（停住后没有 `updateDisplacement`），所以高处停顿松手进小窗，拖动中看到的是卡片。
+
+真机（Photos，触摸回放）：
+
+| 场景 | 序列 | 结果 |
+|---|---|---|
+| 上滑回桌面 | 接管 → Peek 1 → 松手 → 宿主淡入到 0.98 时交还（约 140ms） | 正常 |
+| 停顿进多任务 | 暂停 → 160ms 后图标 100ms 淡出 → Empty → 同帧单层模糊关闭 → 放行吸附 → Cards | 卡片入场时清晰，不再被模糊 |
+| 停顿后继续上滑回桌面 | Cards → 判定回桌面 → 等卡片撤走和提示飞出 → Icons → 淡入 | 图标在判定翻转约 290ms 后完全回来 |
+| 停顿后拉回应用 | Cards → LAST_TASK → 交还（宿主值也是 0） | 正常 |
+| 横滑快速切换 | 立即 Cards：图标 100ms 淡出后才放行吸附 | 相邻卡片比原来晚约 115ms 出现（窗口挡着图标，看不出淡出） |
+
+强制切换、强制交还都是 0 次；无异常日志。

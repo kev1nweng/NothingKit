@@ -54,7 +54,12 @@ class Home(val director: Director, val journal: Journal? = null) {
         private set
 
     /** The host's card-entry calls may run (`setDrawLiveTileBelowRecents`, `setRecentsAttachedToAppWindow`). */
-    val cardsMayEnter get() = heading == null || content == Content.CARDS
+    val cardsMayEnter: Boolean
+        get() {
+            // Synchronous with the event that takes the content (before its first frame).
+            val d = director.demand
+            return !ownsAlpha || content == Content.CARDS || d != HomeDemand.PEEK && d != HomeDemand.SWITCHER
+        }
 
     /** The blur mode content wants: the old one-layer blur's `holdsOneLayer` until M3. */
     val wantLayered get() = heading == Content.ICONS
@@ -203,7 +208,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         val to = if (input.tipWanted && cardsMayEnter && heading != Content.ICONS) 1.0 else 0.0
         if (to != tipTarget) {
             tipTarget = to
-            tip.animTo(to, TIP, t)
+            tip.animTo(to, if (to > 0.0) TIP else TIP_OUT, t)
         }
         if (tip.isDone(t, EPSILON) && tip.value(t) != to) tip.jump(to, Reason.SETTLED, t)
     }
@@ -240,5 +245,8 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         /** Tip fly-in / out: critically damped, to be fitted (`WindowModeTip` was 450 / 300ms). */
         val TIP = Spring(0.45, 1.0)
+
+        /** Out quicker (95% ≈ 150ms): content waits for it before the icons may return. */
+        val TIP_OUT = Spring(0.2, 1.0)
     }
 }

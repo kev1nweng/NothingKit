@@ -70,6 +70,14 @@ internal object WindowModeTip {
             val wasShown = tip.visibility == View.VISIBLE && !hiding
             chain.proceed()
             HomePeek.setTip(show)
+            if (DirectorDrive.on) {
+                // The director flies it ([drive]), once the icons are out.
+                driven = tip
+                DirectorDrive.tipWanted = show
+                drive(DirectorDrive.tip(), show)
+                DirectorDrive.wake()
+                return@intercept null
+            }
             if (show && !wasShown) {
                 if (anim == null) shown = 0f
                 // After the home screen's icons are out (until then the one-layer blur, which
@@ -111,6 +119,20 @@ internal object WindowModeTip {
                 }
             })
             start()
+        }
+    }
+
+    private var driven: View? = null
+
+    /** The director's fly progress [p]; Nothing [wanted] the tip shown. */
+    fun drive(p: Float, wanted: Boolean) {
+        val tip = driven ?: return
+        if (p > 0f || wanted) {
+            if (tip.visibility != View.VISIBLE) tip.visibility = View.VISIBLE
+            apply(tip, p)
+        } else if (tip.visibility == View.VISIBLE) {
+            tip.visibility = View.GONE
+            apply(tip, 1f) // Nothing's own state, should anything else show it.
         }
     }
 

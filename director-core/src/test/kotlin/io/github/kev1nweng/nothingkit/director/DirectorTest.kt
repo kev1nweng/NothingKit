@@ -163,8 +163,9 @@ class DirectorTest {
         underApp()
         send(Ev.APP_SWIPE_START, task = 1, arg = 1)
         send(Ev.PAUSE_CHANGED, flag = true)
-        // Paused, but a small window is on offer: still home until the tip shows.
-        demand(HomeDemand.PEEK)
+        // Paused: the host attaches the cards on every pause, a small window on offer or not.
+        assertEquals(Verdict.RECENTS, d.verdict)
+        demand(HomeDemand.SWITCHER)
         send(Ev.TIP_STATE, flag = true)
         assertEquals(Verdict.WINDOW, d.verdict)
         demand(HomeDemand.SWITCHER)

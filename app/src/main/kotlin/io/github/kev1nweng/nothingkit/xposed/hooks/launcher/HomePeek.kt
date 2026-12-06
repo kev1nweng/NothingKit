@@ -49,7 +49,7 @@ internal object HomePeek {
      * Whether the icons still need the one-layer blur: they are shown or not yet faded out.
      * [LauncherBlurGate] leaves it for the tip or the cards only after.
      */
-    val holdsOneLayer get() = active && (target > 0f || shown > 0f) || homeRelease
+    val holdsOneLayer get() = DirectorDrive.holdsOneLayer() ?: (active && (target > 0f || shown > 0f) || homeRelease)
 
     /**
      * Released home, until the swipe home is over: the icons stay on the one-layer blur though
@@ -122,6 +122,7 @@ internal object HomePeek {
         lastFrame = 0L
         active = true
         decor = activity.window?.decorView
+        DirectorDrive.begin(launcher, workspace)
         observer = decor?.viewTreeObserver?.also { it.addOnPreDrawListener(preDraw) }
         decor?.postInvalidateOnAnimation()
         LauncherTrace.log { "peek begin alpha=$shown" }
@@ -159,6 +160,16 @@ internal object HomePeek {
         LauncherTrace.log { "peek release $endTarget active=$active shown=$shown" }
         if (!active) return null
         val alpha = shown
+        if (DirectorDrive.on) {
+            // The director's: it keeps the icons until the host shows the same.
+            if (endTarget == "HOME") {
+                homeRelease = true
+                main.removeCallbacks(endHomeRelease)
+                main.postDelayed(endHomeRelease, HOME_RELEASE_MAX_MS)
+                WallpaperZoomFollow.restForLanding()
+            }
+            return alpha
+        }
         if (endTarget == "HOME") {
             stop()
             homeRelease = true
@@ -195,6 +206,17 @@ internal object HomePeek {
 
     private fun step() {
         if (!active) return
+        if (DirectorDrive.on) {
+            val a = DirectorDrive.alpha()
+            if (a == null) {
+                stop()
+                return
+            }
+            shown = a
+            for (v in views) show(v)
+            DirectorDrive.wrote(views.first().alpha)
+            return
+        }
         val now = android.os.SystemClock.uptimeMillis()
         val dt = if (lastFrame == 0L) 0L else (now - lastFrame).coerceAtMost(32L)
         lastFrame = now

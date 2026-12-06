@@ -15,6 +15,7 @@ import io.github.kev1nweng.nothingkit.director.EndTarget
 import io.github.kev1nweng.nothingkit.director.Ev
 import io.github.kev1nweng.nothingkit.director.Event
 import io.github.kev1nweng.nothingkit.director.Gesture
+import io.github.kev1nweng.nothingkit.director.Home
 import io.github.kev1nweng.nothingkit.director.CloseKind
 import io.github.kev1nweng.nothingkit.director.Journal
 import io.github.kev1nweng.nothingkit.director.LauncherState
@@ -42,6 +43,7 @@ internal object DirectorShadow {
     private lateinit var ctx: HookContext
     private val main = Handler(Looper.getMainLooper())
     private val director = Director(Journal(4096))
+    private val home = Home(director)
     private val event = Event()
     private val counts = IntArray(Ev.values().size)
     private var total = 0
@@ -59,6 +61,9 @@ internal object DirectorShadow {
     // Dedupe of sources that repeat their value (plan §2.2).
     private var paused = false
     private var attached = false
+
+    /** The adjacent cards are attached to the swipe's window (the host's own state). */
+    val recentsAttached get() = attached
     private var likelyNewTask = false
     private var tip = 0
 
@@ -75,15 +80,16 @@ internal object DirectorShadow {
         override fun doFrame(frameTimeNanos: Long) {
             polling = false
             // What has arrived and is not stepped yet could be the very thing a timeout waits for.
-            if (posted.get() == 0) director.poll(SystemClock.uptimeNanos())
+            if (posted.get() == 0) home.poll(SystemClock.uptimeNanos())
             changed()
             schedule()
         }
     }
 
-    fun install(ctx: HookContext) {
+    fun install(ctx: HookContext, drive: Boolean = false) {
         this.ctx = ctx
         LauncherTrace.write("S on")
+        if (drive) runCatching { DirectorDrive.install(ctx, home) }.onFailure { ctx.logError("TRACE M install", it) }
         var missing = 0
         fun group(name: String, block: () -> Unit) = runCatching(block).onFailure {
             missing++
@@ -407,10 +413,11 @@ internal object DirectorShadow {
     private fun step(type: Ev, task: Int, arg: Int, flag: Boolean, time: Long, note: String) {
         counts[type.ordinal]++
         LauncherTrace.write("S E $type $task $arg ${if (flag) 1 else 0} $time$note")
-        runCatching { director.step(event.set(type, time, task, arg, flag)) }
+        runCatching { home.step(event.set(type, time, task, arg, flag)) }
             .onFailure { ctx.logError("TRACE S step $type", it) }
         changed()
         schedule()
+        DirectorDrive.wake()
         if (++total % 200 == 0) summary()
     }
 
