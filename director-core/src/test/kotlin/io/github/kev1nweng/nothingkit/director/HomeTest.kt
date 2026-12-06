@@ -1,0 +1,197 @@
+package io.github.kev1nweng.nothingkit.director
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+/** HomeAlpha, Tip and the content three-state against the swipe scenarios (plan §2.4a, §5.5). */
+class HomeTest {
+    private val journal = Journal(1 shl 14)
+    private val h = Home(Director(journal), journal)
+    private val e = Event()
+    private val input = FrameInput()
+    private var now = 1_000_000_000L
+    private var t = 0L
+
+    /** A host that follows the gate: cards come in only once allowed, the one layer follows its shim. */
+    private var cardsWanted = false
+    private var last = Double.NaN
+    private var maxStep = 0.0
+
+    private fun send(type: Ev, task: Int = Event.NO_TASK, arg: Int = 0, flag: Boolean = false) {
+        h.step(e.set(type, now, task, arg, flag))
+    }
+
+    private fun frames(ms: Long) {
+        val end = now + ms * 1_000_000L
+        while (now < end) {
+            now += FRAME
+            input.layered = h.wantLayered
+            val cardsTarget = if (cardsWanted && h.cardsMayEnter) 1.0 else 0.0
+            input.cardsVisible += (cardsTarget - input.cardsVisible).coerceIn(-0.1, 0.1)
+            t = h.frame(now, FRAME, input)
+            val a = shownAlpha()
+            if (!last.isNaN()) maxStep = maxOf(maxStep, abs(a - last))
+            last = a
+            // Never icons and cards at once.
+            assertFalse("icons $a with cards ${input.cardsVisible}", a > Home.EPSILON && input.cardsVisible > Home.EPSILON && h.ownsAlpha)
+        }
+    }
+
+    private fun shownAlpha() = if (h.ownsAlpha) h.alpha.value(t) else input.hostAlpha
+
+    private fun underApp() {
+        input.hostAlpha = 0.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal, flag = true)
+        frames(20)
+        assertFalse(h.ownsAlpha)
+    }
+
+    @Test
+    fun aSwipeHomePeeksThenHandsBackAtRest() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        assertTrue("taken with the event", h.ownsAlpha)
+        frames(100)
+        assertTrue(h.alpha.value(t) > 0.5)
+        frames(300)
+        assertEquals(1.0, h.alpha.value(t), 0.0)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        // The host goes to NORMAL: its truth is shown again once handed back.
+        input.hostAlpha = 1.0
+        frames(20)
+        assertFalse("home at rest goes back to the host", h.ownsAlpha)
+        assertTrue(maxStep < 0.2)
+    }
+
+    @Test
+    fun theSwitcherFadesIconsOutBeforeCardsEnter() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(300)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        cardsWanted = true
+        frames(100)
+        // Still within the verdict's settle: icons stay, cards wait.
+        assertEquals(Content.ICONS, h.content)
+        assertFalse(h.cardsMayEnter)
+        assertEquals(0.0, input.cardsVisible, 0.0)
+        frames(200)
+        assertEquals(Content.CARDS, h.content)
+        assertEquals(0.0, h.alpha.value(t), 0.0)
+        assertTrue(input.cardsVisible > 0.5)
+        send(Ev.RECENTS_ATTACHED, flag = true)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        // Overview is the host's; its alpha is 0 like ours.
+        assertFalse(h.ownsAlpha)
+        assertTrue(h.cardsMayEnter)
+    }
+
+    @Test
+    fun backHomeFromTheSwitcherWaitsForTheCards() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        cardsWanted = true
+        frames(400)
+        assertEquals(Content.CARDS, h.content)
+        // The hand moves on: verdict home again, the host withdraws the cards.
+        send(Ev.PAUSE_CHANGED, flag = false)
+        cardsWanted = false
+        frames(30)
+        assertTrue(input.cardsVisible > 0.0)
+        assertEquals(0.0, h.alpha.value(t), 0.0)
+        frames(300)
+        assertEquals(Content.ICONS, h.content)
+        assertEquals(1.0, h.alpha.value(t), 0.0)
+        assertEquals(0, h.forcedSwitches)
+    }
+
+    @Test
+    fun aFlickerShorterThanTheSettleNeverFadesTheIcons() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(300)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        frames(100)
+        send(Ev.PAUSE_CHANGED, flag = false)
+        frames(200)
+        assertEquals(1.0, h.alpha.value(t), 0.0)
+        assertEquals(Content.ICONS, h.content)
+    }
+
+    @Test
+    fun emptyDwellIsCappedWhenTheModeNeverSwitches() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        cardsWanted = true
+        // A blur that never leaves the one layer.
+        val stuck = object {
+            fun run(ms: Long) {
+                val end = now + ms * 1_000_000L
+                while (now < end) {
+                    now += FRAME
+                    input.layered = true
+                    t = h.frame(now, FRAME, input)
+                }
+            }
+        }
+        stuck.run(600)
+        assertEquals(Content.CARDS, h.content)
+        assertEquals(1, h.forcedSwitches)
+    }
+
+    @Test
+    fun theTipEntersOnlyWithTheCards() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1, arg = 1)
+        frames(100)
+        input.tipWanted = true
+        send(Ev.TIP_STATE, flag = true)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        frames(100)
+        assertEquals(0.0, h.tip.value(t), 0.0)
+        frames(600)
+        assertEquals(Content.CARDS, h.content)
+        assertEquals(1.0, h.tip.value(t), 0.0)
+        input.tipWanted = false
+        send(Ev.TIP_STATE, flag = false)
+        frames(600)
+        assertEquals(0.0, h.tip.value(t), 0.0)
+    }
+
+    @Test
+    fun launchesAndStatesStayTheHosts() {
+        input.hostAlpha = 1.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        frames(20)
+        send(Ev.LAUNCH_REQUESTED, arg = 3)
+        send(Ev.LAUNCH_STARTED, task = 1, flag = true)
+        frames(100)
+        assertFalse(h.ownsAlpha)
+        assertTrue(h.cardsMayEnter)
+        send(Ev.STATE_SETTLED, arg = LauncherState.ALL_APPS.ordinal)
+        frames(20)
+        assertFalse(h.ownsAlpha)
+    }
+
+    @Test
+    fun animationsOffJumps() {
+        h.clock.animationScale = 0.0
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(10)
+        assertEquals(1.0, h.alpha.value(t), 0.0)
+    }
+
+    private companion object {
+        const val FRAME = 8_333_333L
+    }
+}
