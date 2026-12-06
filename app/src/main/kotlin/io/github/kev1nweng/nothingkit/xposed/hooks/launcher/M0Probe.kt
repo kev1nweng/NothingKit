@@ -40,6 +40,11 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * `SurfaceControl` still holds the same layer (`isSameSurface` against a copy taken at creation),
  * and whether the child is valid. `dumpsys SurfaceFlinger --list` from adb tells whether the
  * child is still in the tree.
+ *
+ * `F` (#6): 4 s after the first resume, with workspace and hotseat at alpha 0, a full-screen
+ * effect layer with a fixed background blur radius is put under the launcher window's content
+ * (child z −1: `Behind`) and above it (z max: `Layered`), with and without the page indicator.
+ * Each step holds [STEP_MS]; the step starts are logged so adb can take a screenshot in each.
  */
 internal object M0Probe {
     private lateinit var ctx: HookContext
@@ -63,6 +68,7 @@ internal object M0Probe {
         if ('B' in flags) runCatching { dragOffset(ctx) }.onFailure { ctx.logError("TRACE m0#12", it) }
         if ('D' in flags) runCatching { cardProperties(ctx) }.onFailure { ctx.logError("TRACE m0#18", it) }
         if ('E' in flags) runCatching { childLayer(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#5", it) }
+        if ('F' in flags) runCatching { blurPositions(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#6", it) }
     }
 
     private fun swallowFlights(ctx: HookContext) {
@@ -183,6 +189,81 @@ internal object M0Probe {
             r
         }
         runCatching { ctx.deoptimize(build) }
+    }
+
+    private fun blurPositions(ctx: HookContext, launcher: Class<*>) {
+        var ran = false
+        ctx.module.hook(launcher.getDeclaredMethod("onResume")).intercept { chain ->
+            val r = chain.proceed()
+            val a = chain.thisObject as Activity
+            if (!ran) {
+                ran = true
+                a.window.decorView.postDelayed({ runCatching { BlurPositions(a, launcher).start() }.onFailure { ctx.logError("TRACE m0#6", it) } }, 4000)
+            }
+            r
+        }
+    }
+
+    private class BlurPositions(private val activity: Activity, launcher: Class<*>) {
+        private val root = activity.window.decorView
+        private val workspace = launcher.getMethod("getWorkspace").invoke(activity) as View
+        private val hotseat = launcher.getMethod("getHotseat").invoke(activity) as View
+        private val indicator = runCatching {
+            workspace.javaClass.getMethod("getPageIndicator").invoke(workspace) as? View
+        }.getOrNull()
+        private val window: SurfaceControl = View::class.java.getMethod("getViewRootImpl").invoke(root)!!.let {
+            it.javaClass.getMethod("getSurfaceControl").invoke(it) as SurfaceControl
+        }
+        private val layer: SurfaceControl = SurfaceControl.Builder().setName("nk-m0-blur").setParent(window).setHidden(true).also { b ->
+            runCatching { b.javaClass.getMethod("setEffectLayer").invoke(b) }
+                .onFailure { LauncherTrace.write("m0#6 no effect layer: $it") }
+        }.build()
+        private val alphas = floatArrayOf(workspace.alpha, hotseat.alpha, indicator?.alpha ?: 1f)
+
+        /** Name, z (0: blur off), indicator shown. */
+        private val steps = listOf(
+            Triple("reference", 0, false),
+            Triple("behind", -1, false),
+            Triple("layered", Int.MAX_VALUE, false),
+            Triple("behind+indicator", -1, true),
+            Triple("layered+indicator", Int.MAX_VALUE, true),
+            Triple("behind again", -1, false),
+        )
+
+        fun start() {
+            val w = root.width
+            val h = root.height
+            val t = SurfaceControl.Transaction().setCrop(layer, android.graphics.Rect(0, 0, w, h))
+            SurfaceControl.Transaction::class.java.getMethod("setBackgroundBlurRadius", SurfaceControl::class.java, Int::class.javaPrimitiveType)
+                .invoke(t, layer, RADIUS)
+            t.apply()
+            LauncherTrace.write("m0#6 start ${w}x$h radius $RADIUS indicator=${indicator?.javaClass?.simpleName} visible=${indicator?.visibility} alpha=${indicator?.alpha}")
+            step(0)
+        }
+
+        private fun step(i: Int) {
+            if (i >= steps.size) {
+                workspace.alpha = alphas[0]
+                hotseat.alpha = alphas[1]
+                indicator?.alpha = alphas[2]
+                SurfaceControl.Transaction().reparent(layer, null).apply()
+                layer.release()
+                LauncherTrace.write("m0#6 done")
+                return
+            }
+            val (name, z, shown) = steps[i]
+            workspace.alpha = 0f
+            hotseat.alpha = 0f
+            indicator?.alpha = if (shown) 1f else 0f
+            // Shown with the frame that hides the icons, so both land together.
+            val t = SurfaceControl.Transaction()
+            if (z == 0) t.setVisibility(layer, false) else t.setLayer(layer, z).setVisibility(layer, true)
+            val vri = View::class.java.getMethod("getViewRootImpl").invoke(root)!!
+            vri.javaClass.getMethod("applyTransactionOnDraw", SurfaceControl.Transaction::class.java).invoke(vri, t)
+            root.invalidate()
+            LauncherTrace.write("m0#6 step $i $name")
+            root.postDelayed({ step(i + 1) }, STEP_MS)
+        }
     }
 
     private fun childLayer(ctx: HookContext, launcher: Class<*>) {
@@ -353,5 +434,7 @@ internal object M0Probe {
     }
 
     private const val RUN = 90
+    private const val RADIUS = 60
+    private const val STEP_MS = 4000L
     private const val FRAMES = 360
 }
