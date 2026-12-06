@@ -28,6 +28,12 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * post-multiplied onto the matrix the host just wrote in `TaskViewSimulator.onBuildTargetParams`;
  * while it is not zero the host's `applyScrollAndTransform` is called every frame so it keeps
  * decaying under a still finger. Logs each write.
+ *
+ * `D` (#18): once overview settles with a live tile, writes RecentsView's
+ * `TASK_SECONDARY_TRANSLATION` and `RECENTS_SCALE_PROPERTY` from outside, each alone and then
+ * followed by an `invalidate()` of RecentsView, holding every step 1.5 s, and counts the live
+ * tile's surface writes (`TaskViewSimulator.onBuildTargetParams`) in the frames after each: tells
+ * whether the window follows the cards without an explicit redraw.
  */
 internal object M0Probe {
     private lateinit var ctx: HookContext
@@ -49,6 +55,7 @@ internal object M0Probe {
         }
         if ('A' in flags) runCatching { swallowFlights(ctx) }.onFailure { ctx.logError("TRACE m0#11", it) }
         if ('B' in flags) runCatching { dragOffset(ctx) }.onFailure { ctx.logError("TRACE m0#12", it) }
+        if ('D' in flags) runCatching { cardProperties(ctx) }.onFailure { ctx.logError("TRACE m0#18", it) }
     }
 
     private fun swallowFlights(ctx: HookContext) {
@@ -169,6 +176,68 @@ internal object M0Probe {
             r
         }
         runCatching { ctx.deoptimize(build) }
+    }
+
+    private fun cardProperties(ctx: HookContext) {
+        val manager = ctx.findClass("com.android.launcher3.statemanager.StateManager")
+        val container = manager.getDeclaredField("mContainer").apply { isAccessible = true }
+        val launcherClass = ctx.findClass("com.android.launcher3.Launcher")
+        val recents = ctx.findClass("com.android.quickstep.views.RecentsView")
+        val translation = recents.getField("TASK_SECONDARY_TRANSLATION").get(null) as android.util.FloatProperty<Any>
+        val scale = recents.getField("RECENTS_SCALE_PROPERTY").get(null) as android.util.FloatProperty<Any>
+        val liveTile = recents.getMethod("getEnableDrawingLiveTile")
+        val simulator = ctx.findClass("com.android.quickstep.util.TaskViewSimulator")
+        val build = simulator.declaredMethods.first { it.name == "onBuildTargetParams" }
+        var writes = 0
+        var lastY = Float.NaN
+        val values = FloatArray(9)
+        val hostMatrix = simulator.getDeclaredField("mMatrix").apply { isAccessible = true }
+        ctx.module.hook(build).intercept { chain ->
+            val r = chain.proceed()
+            writes++
+            (hostMatrix.get(chain.thisObject) as Matrix).getValues(values)
+            lastY = values[Matrix.MTRANS_Y]
+            r
+        }
+        runCatching { ctx.deoptimize(build) }
+        var running = false
+        ctx.module.hook(manager.getDeclaredMethod("onStateTransitionEnd", ctx.findClass("com.android.launcher3.statemanager.BaseState"))).intercept { chain ->
+            val r = chain.proceed()
+            val launcher = container.get(chain.thisObject)
+            if (!running && launcherClass.isInstance(launcher) && chain.getArg(0).javaClass.simpleName.contains("Overview")) {
+                val rv = launcherClass.getMethod("getOverviewPanel").invoke(launcher) as View
+                running = true
+                val scale0 = scale.get(rv) as Float
+                val steps = listOf<Pair<String, () -> Unit>>(
+                    "baseline" to {},
+                    "translation -150" to { translation.setValue(rv, -150f) },
+                    "invalidate" to { rv.invalidate() },
+                    "translation 0" to { translation.setValue(rv, 0f) },
+                    "invalidate" to { rv.invalidate() },
+                    "scale ${scale0 * 0.85f}" to { scale.setValue(rv, scale0 * 0.85f) },
+                    "invalidate" to { rv.invalidate() },
+                    "scale $scale0" to { scale.setValue(rv, scale0) },
+                    "invalidate" to { rv.invalidate() },
+                )
+                fun run(i: Int) {
+                    if (i >= steps.size) {
+                        running = false
+                        LauncherTrace.write("m0#18 done")
+                        return
+                    }
+                    writes = 0
+                    val y0 = lastY
+                    steps[i].second()
+                    LauncherTrace.write("m0#18 step ${steps[i].first} at ${SystemClock.uptimeMillis()} liveTile=${liveTile.invoke(rv)}")
+                    rv.postDelayed({
+                        LauncherTrace.write("m0#18 after ${steps[i].first}: live tile writes $writes, y $y0 -> $lastY")
+                        rv.postDelayed({ run(i + 1) }, 1450)
+                    }, 50)
+                }
+                rv.postDelayed({ run(0) }, 800)
+            }
+            r
+        }
     }
 
     private class CommitOrder(private val root: View) : Choreographer.FrameCallback {

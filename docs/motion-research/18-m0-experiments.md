@@ -139,3 +139,26 @@ adb 录屏 30 秒（90000 时基，逐帧），用户反复"上滑回家 → 约
 **实验 17（推导的判定 vs 宿主终点）**：脚本注入 36 次上滑（终点高度 6 档 × 时长 3 档 × 停顿 2 档，先快后慢），加上各场景里的 16 次快速上滑，共 51 次有效，**不一致 0 次**（多任务 18、小窗 17、回家 16）。脚本手势覆盖不到真人的犹豫和斜向滑动，快速切换只测了 1 次；影子模式留着，日常使用时继续统计（`S 17` 行）。
 
 **还没覆盖**：`SwipeCancel`、`ConsumerSwitched`、`LaunchAborted`、返回取消、配置变化、熄屏亮屏、launcher 重建，这些来源装上了但这一轮没有触发过。
+
+## 实验 20：清掉打断数据后宿主的结束事务（由日志得出）
+
+M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（主线程）→ `RectFSpringAnim.cancel` → `buildFinishTransaction`（主线程，取消后 0–1ms）→ `buildStartTransaction`（binder，再晚 3–14ms）→ `RemoteTargetGluer.applyTransitionSmoothData` 把数据交给 `TaskViewSimulator` 并 `removeData`。**结束事务总在起始事务之前构建，没有一次例外**；表里的数据在起始事务之后宿主自己就清掉了。所以"在我们写完起始事务之后清数据"碰不到结束事务。
+
+要关掉 Nothing 的线性混合，只需不让 `TaskViewSimulator` 拿到数据（`setTransitionData(null)`）。读这份数据的只有混合本身（`needAnimation`、`onBuildTargetParams` 的分支、几个取值方法）和 `AbsSwipeUpHandler` 决定是否启动 `mOpenSmoothToRecents`。**通过**，§5.1 不改。返回手势打断启动（`onBackAnimationStartIntercept`）走同一个结束事务构建，顺序没有单独测。
+
+## 实验 18：从外部写多任务卡片的两个属性
+
+上滑进多任务（活动卡片是实时窗口，`getEnableDrawingLiveTile` 为真），停稳 0.8s 后依次写属性，每步停 1.5s，数写后 50ms 内活动卡片窗口的写入（`TaskViewSimulator.onBuildTargetParams`）：
+
+| 步骤 | 窗口写入 | 窗口 y |
+|---|---|---|
+| `TASK_SECONDARY_TRANSLATION` = −150 | **0** | 341 不动 |
+| 然后 `RecentsView.invalidate()` | 1 | 341 → 191 |
+| 写回 0 | **0** | 不动 |
+| 然后 `invalidate()` | 1 | 191 → 341 |
+| `RECENTS_SCALE_PROPERTY` × 0.85 | 1 | 341 → 452.6 |
+| 写回 | 1 | 452.6 → 341 |
+
+- **平移不会带动窗口**：卡片的视图移动了，实时窗口留在原地，直到下一次 `RecentsView` 重绘（`dispatchDraw` 末尾调用 `redrawLiveTile()`）。截图上是卡片外框和窗口内容错开（实验时用户在手机上直接看到了）。
+- **缩放会带动**：同一帧就有窗口写入。
+- **结论**：Cards 通道写平移时必须在同一帧显式重绘（调用 `redrawLiveTile()` 或 invalidate `RecentsView`）；缩放不需要。方案 §5.6 原来写的"两个属性都要显式触发重绘"收窄为只有平移需要。
