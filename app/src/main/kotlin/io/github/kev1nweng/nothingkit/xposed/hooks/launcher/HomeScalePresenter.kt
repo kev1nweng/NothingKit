@@ -120,6 +120,16 @@ internal object HomeScalePresenter {
 
     private fun of(view: View) = presented.getOrPut(view) { Presented(view, view.scaleX) }
 
+    /** The scale [view] will be drawn at, at [timeNanos] (uptime), if nothing changes its target. */
+    fun predict(view: View, timeNanos: Long): Float? {
+        val p = presented[view] ?: return null
+        val s = p.spring.copy()
+        val goal = p.target.toDouble()
+        if (s.target != goal || s.response != p.response || s.damping != p.damping) s.retarget(goal, now(), p.response, p.damping)
+        s.evaluate(timeNanos)
+        return s.value.toFloat()
+    }
+
     /** The scale [view] is drawn at. */
     fun shown(view: View): Float = presented[view]?.shown ?: view.scaleX
 

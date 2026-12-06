@@ -63,6 +63,13 @@ object FluidWindowHook : Hook {
 
         /** The last frame, on the target: drawn plain (the genie and its full-window crop off). */
         var ending = false
+
+        /** Closing: the icon's rect with the home screen at rest, before [WallpaperZoomFollow]'s zoom. */
+        var restTarget: RectF? = null
+
+        /** The home screen scale the target was last placed at. */
+        var targetScale = 1f
+
     }
 
     /** RectFSpringAnims we drive (read from any thread by the spring start hook). */
@@ -360,6 +367,10 @@ object FluidWindowHook : Hook {
             val self = chain.thisObject
             flights[self]?.let { f ->
                 val target = RectF(targetRect.get(self) as RectF)
+                if (!f.opening) {
+                    f.restTarget = RectF(target)
+                    f.targetScale = 1f
+                }
                 if (self in running) f.motion.retarget(if (sfGenie && !f.opening) visibleIcon(target) else target, now(), f.params)
             }
             result
@@ -505,6 +516,7 @@ object FluidWindowHook : Hook {
                 continue
             }
             try {
+                if (!f.opening) followIcon(self, f, now)
                 f.motion.evaluate(now)
                 val r = f.motion.rect
                 val broken = r.left.isNaN() || r.top.isNaN() || r.right.isNaN() || r.bottom.isNaN()
@@ -526,6 +538,36 @@ object FluidWindowHook : Hook {
             }
         }
         post()
+    }
+
+    /**
+     * iOS lands a closing window on its icon where the icon is drawn: the home screen is still
+     * zooming in (its own slower spring, [WallpaperZoomFollow]), so the window lands a few percent
+     * small and the icon then grows with the home screen. The target was read with the home screen
+     * at rest; every frame it is placed where the icons will be [lead] ahead (that spring is
+     * deterministic), about the display center as they scale, and `mTargetRect` with it for
+     * Nothing's progress. A spring chasing a moving target trails it by ≈2/ω: aimed at the icon as
+     * it is, the window stayed tens of px behind and the flight didn't end (within 1 px) until the
+     * zoom did (≈700ms, holding Nothing's finish); aimed ahead, it rides on the icon and ends with
+     * it under the window.
+     */
+    private fun followIcon(self: Any, f: Flight, now: Long) {
+        val rest = f.restTarget ?: RectF(targetRect.get(self) as RectF).also { f.restTarget = it }
+        if (WallpaperZoomFollow.iconScale() == null) return
+        val lead = (f.params.position.response / Math.PI * 1e9).toLong()
+        val s = WallpaperZoomFollow.iconScaleAt(now + lead) ?: return
+        if (abs(s - f.targetScale) < 1e-4f) return
+        f.targetScale = s
+        LauncherTrace.log { "flight target scale $s shown ${WallpaperZoomFollow.iconScale()}" }
+        val c = screen()
+        val cx = c.centerX()
+        val cy = c.centerY()
+        val scaled = RectF(
+            cx + (rest.left - cx) * s, cy + (rest.top - cy) * s,
+            cx + (rest.right - cx) * s, cy + (rest.bottom - cy) * s,
+        )
+        (targetRect.get(self) as RectF).set(scaled)
+        f.motion.retarget(if (sfGenie) visibleIcon(scaled) else scaled, now, f.params)
     }
 
     /** Nothing's own fields, for whoever reads them (end(), reverseToOpen). */

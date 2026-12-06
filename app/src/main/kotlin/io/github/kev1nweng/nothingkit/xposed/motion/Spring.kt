@@ -104,6 +104,18 @@ class Spring {
         return x * x + vw * vw < epsilon * epsilon
     }
 
+    /** An independent copy of this spring's state, for evaluating ahead. */
+    fun copy(): Spring = Spring().also {
+        it.response = response
+        it.damping = damping
+        it.target = target
+        it.x0 = x0
+        it.v0 = v0
+        it.t0 = t0
+        it.value = value
+        it.velocity = velocity
+    }
+
     /** Ends at rest on [target]. */
     fun snap() {
         value = target
