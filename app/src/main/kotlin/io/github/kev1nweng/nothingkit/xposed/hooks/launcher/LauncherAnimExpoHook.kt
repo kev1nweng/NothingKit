@@ -354,6 +354,16 @@ object LauncherAnimExpoHook : Hook {
      */
     private val driven = Collections.synchronizedMap(WeakHashMap<Any, Slot>())
 
+    /**
+     * Recents reflow springs that reached the chain's final translation. Their leader, still
+     * moving, keeps calling `animateToFinalPosition` with its own value, which would restart them
+     * (on the stock physics, since they're no longer driven): each restart ends the spring again,
+     * and `SpringSet` counts every end (its count went negative), so the set ended, and the cards
+     * were relaid out, while springs still ran; their later writes left every card one place off
+     * the layout (touches then dismissed the task next to the one shown). Such calls are dropped.
+     */
+    private val settledReflow = Collections.synchronizedMap(WeakHashMap<Any, Unit>())
+
     /** The chain's final translation while Nothing builds a recents reflow chain. Main thread. */
     private var buildingReflow: Float? = null
 
@@ -727,6 +737,7 @@ object LauncherAnimExpoHook : Hook {
             velocity.setFloat(anim, timed.velocity)
             if (timed.done) {
                 driven.remove(anim)
+                if (slot.fixedTarget != null) settledReflow[anim] = Unit
                 true
             } else {
                 false
@@ -1038,6 +1049,11 @@ object LauncherAnimExpoHook : Hook {
         ctx.module.hook(speedUp).intercept { chain ->
             (trackedSprings.get(chain.thisObject) as? Collection<*>)?.forEach { driven.remove(it) }
             chain.proceed()
+        }
+        // A settled reflow spring stays where it is (see [settledReflow]).
+        val animateTo = spring.getDeclaredMethod("animateToFinalPosition", Float::class.javaPrimitiveType)
+        ctx.module.hook(animateTo).intercept { chain ->
+            if (settledReflow.containsKey(chain.thisObject)) null else chain.proceed()
         }
         // Every spring given a SpringForce while the chain is built is a per-card reflow spring.
         val setSpring = spring.declaredMethods.single { it.name == "setSpring" && it.parameterCount == 1 }
