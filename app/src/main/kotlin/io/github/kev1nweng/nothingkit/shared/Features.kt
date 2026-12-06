@@ -247,6 +247,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val LAUNCHER_FLUID_WINDOW = Feature(
+        key = "launcher_fluid_window",
+        category = Category.NAVIGATION,
+        title = R.string.feature_launcher_fluid_window_title,
+        summary = R.string.feature_launcher_fluid_window_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val LAUNCHER_GESTURE_LEAN = Feature(
         key = "launcher_gesture_lean",
         category = Category.NAVIGATION,
@@ -427,6 +435,7 @@ object Features {
         NAV_HANDLE_FOLLOW,
         IME_HIDE_KEYBOARD_BUTTON,
         LAUNCHER_ANIM_EXPO,
+        LAUNCHER_FLUID_WINDOW,
         LAUNCHER_GESTURE_LEAN,
         BACK_GESTURE_AOSP_STYLE,
         AOSP_QUICK_SETTINGS,

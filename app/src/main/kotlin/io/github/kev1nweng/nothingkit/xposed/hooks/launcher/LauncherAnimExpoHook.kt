@@ -104,8 +104,24 @@ object LauncherAnimExpoHook : Hook {
      * (no momentum to carry). [lead]: shown a frame ahead, for what the launcher draws itself (its
      * buffers reach the screen a frame after the window's transactions, which SystemUI applies).
      */
-    private class Timed(var from: Float, var to: Float, val rebase: Boolean, val soft: Boolean, val lead: Boolean) {
+    private class Timed(
+        var from: Float,
+        var to: Float,
+        val rebase: Boolean,
+        val soft: Boolean,
+        val lead: Boolean,
+        val ios: io.github.kev1nweng.nothingkit.xposed.motion.SpringParams? = null,
+        startVelocity: Float = 0f,
+    ) {
         var elapsed = 0L
+
+        /** With [ios]: the spring, in ms on [elapsed]; retargets keep its velocity. */
+        private val spring = ios?.let {
+            io.github.kev1nweng.nothingkit.xposed.motion.Spring().apply {
+                start(from.toDouble(), startVelocity.toDouble(), to.toDouble(), 0L, it.response, it.damping)
+            }
+        }
+        private var springDone = false
 
         /** After a retarget mid-flight: the curve from the speed it had. */
         private var carry: io.github.kev1nweng.nothingkit.xposed.util.CarryExpo? = null
@@ -122,6 +138,21 @@ object LauncherAnimExpoHook : Hook {
 
         /** [step] without boxing: the result is in [value] / [velocity]. */
         fun stepInto(current: Float, target: Float, dt: Long) {
+            val sp = spring
+            if (sp != null) {
+                if (abs(target - to) > 1e-4f) {
+                    sp.retarget(target.toDouble(), elapsed * 1_000_000L)
+                    to = target
+                }
+                elapsed += dt
+                val shown = if (lead) elapsed + dt.coerceAtMost(MAX_LEAD_MS) else elapsed
+                sp.evaluate(shown * 1_000_000L)
+                springDone = sp.isSettled(1e-3 * maxOf(abs(to - from).toDouble(), 0.05))
+                if (springDone) sp.snap()
+                value = sp.value.toFloat()
+                velocity = sp.velocity.toFloat()
+                return
+            }
             // A real retarget (e.g. reverseToOpen) restarts the curve from where we are; small
             // moves of the target (the icon tracking the workspace) are just followed.
             if (rebase && abs(target - to) > 0.5f * abs(to - from) && abs(target - to) > 1e-3f) {
@@ -164,10 +195,13 @@ object LauncherAnimExpoHook : Hook {
             velocity = (target - from) * dp * 1000f / DURATION_MS
         }
 
-        val done get() = elapsed >= DURATION_MS
+        val done get() = if (spring != null) springDone else elapsed >= DURATION_MS
     }
 
     private val TEN_LN2 = 10f * ln(2f)
+
+    /** iOS's home screen opacity behind an app. */
+    private const val IOS_HOME_ALPHA = 0.95f
 
     /** Longest frame [Timed.lead] shows ahead (a stalled frame isn't skipped twice). */
     private const val MAX_LEAD_MS = 17L
@@ -177,7 +211,13 @@ object LauncherAnimExpoHook : Hook {
      * spring's own (moving) final position is ignored. [background]: Nothing's launch / home zoom,
      * fade and depth, drawn by the launcher ([Timed.lead]), on the window's curve.
      */
-    private class Slot(val rebase: Boolean, val fixedTarget: Float? = null, val background: Boolean = false, val window: Boolean = false) {
+    private class Slot(
+        val rebase: Boolean,
+        val fixedTarget: Float? = null,
+        val background: Boolean = false,
+        val window: Boolean = false,
+        val home: HomeKind? = null,
+    ) {
         var timed: Timed? = null
     }
 
@@ -190,8 +230,25 @@ object LauncherAnimExpoHook : Hook {
 
     private const val MOMENTUM_WINDOW_MS = 200L
 
+    /**
+     * Nothing's launch / home background springs. With [FluidWindowHook] they follow iOS 26's home
+     * screen instead (`SBHomeScreenViewController` in-app values): the icons fade to 0.95 (not
+     * 0.5) on a 1.0 / 0.23 spring; the depth (blur, and the icons' 0.88 zoom through
+     * [WallpaperZoomFollow]) on the blur's 0.776 / 0.574 spring; responses × the window's speed-up.
+     */
+    enum class HomeKind(val damping: Double, val response: Double) {
+        FADE(1.0, 0.23),
+        DEPTH(0.776, 0.574),
+    }
+
     /** The curve for [slot]'s spring on its first step, at [velocity]. */
     private fun newTimed(slot: Slot, current: Float, target: Float, velocity: Float): Timed {
+        val home = slot.home
+        if (home != null && FluidWindowHook.active) {
+            return Timed(current, target, rebase = true, soft = false, lead = true,
+                ios = io.github.kev1nweng.nothingkit.xposed.motion.SpringParams(home.damping, home.response * FluidWindowHook.SPEED),
+                startVelocity = velocity)
+        }
         val soft = when {
             slot.window -> abs(velocity) <= 1e-3f && android.os.SystemClock.uptimeMillis() > momentumUntil
             slot.background -> android.os.SystemClock.uptimeMillis() > momentumUntil
@@ -418,7 +475,7 @@ object LauncherAnimExpoHook : Hook {
         // Each call restarts the curve from where the view is.
         ctx.module.hook(fade).intercept { chain ->
             val result = chain.proceed()
-            alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false, background = true) }
+            alphaSpring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false, background = true, home = HomeKind.FADE) }
             result
         }
         // The zoom follows the wallpaper's (the launcher's depth) instead of its own spring.
@@ -445,7 +502,7 @@ object LauncherAnimExpoHook : Hook {
         LauncherBlurGate.depthTweened = true
         ctx.module.hook(depth.method("start")).intercept { chain ->
             val result = chain.proceed()
-            spring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false, background = true) }
+            spring.get(chain.thisObject)?.let { driven[it] = Slot(rebase = false, background = true, home = HomeKind.DEPTH) }
             result
         }
     }
@@ -496,7 +553,9 @@ object LauncherAnimExpoHook : Hook {
                 setFinal.invoke(f, p)
                 pending.setFloat(anim, Float.MAX_VALUE)
             }
-            val target = slot.fixedTarget ?: finalField?.getDouble(f)?.toFloat() ?: getFinal.invoke(f) as Float
+            var target = slot.fixedTarget ?: finalField?.getDouble(f)?.toFloat() ?: getFinal.invoke(f) as Float
+            // iOS dims the home screen behind an app to 0.95, not Nothing's 0.5.
+            if (slot.home == HomeKind.FADE && FluidWindowHook.active && target < 0.999f) target = IOS_HOME_ALPHA
             val current = value.getFloat(anim)
             val timed = slot.timed ?: newTimed(slot, current, target, velocity.getFloat(anim)).also { slot.timed = it }
             timed.stepInto(current, target, chain.getArg(0) as Long)

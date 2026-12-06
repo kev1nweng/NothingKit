@@ -48,6 +48,8 @@ if $MOUNT --bind $MODDIR/surfaceflinger $TARGET 2>>$LOG && $MOUNT -o remount,bin
     # and 10–13 ms GPU stalls missed the deadline around app launch / home; on Vulkan none did.
     # Set here so the boot guard above also covers it.
     setprop debug.renderengine.backend skiavkthreaded
+    # The stretch shader is NothingKit's genie (patch.py 6-7): tells the launcher it may send one.
+    setprop debug.nothingkit.sf_genie 1
     # uclamp.min for every SF thread (AOSP's vendor knob, applied in SF's main()). WALT keeps SF's
     # big cores near their floor (480-633 MHz): SF's work is short bursts every frame, so its
     # average load stays low. There composite averaged 5.1 ms (half of them > 5 ms) against

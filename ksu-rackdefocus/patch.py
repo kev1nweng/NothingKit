@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Replaced in place (no longer than the stock text)…
-SHADERS = [("quarter.sksl", "sf_quarter.sksl"), ("half.sksl", "sf_half.sksl")]
+SHADERS = [("quarter.sksl", "sf_quarter.sksl"), ("half.sksl", "sf_half.sksl"), ("stretch.sksl", "sf_genie.sksl")]
 # …and moved: the up-sample shader is replaced by a longer one placed after the first segment.
 MOVED = ("upsample.sksl", "sf_gather.sksl")
 
@@ -247,10 +247,91 @@ def main():
         fail(f"cache limit multiplier: {len(limits)} candidates")
     struct.pack_into("<I", elf, cbase + 4 * limits[0], (cinsns[limits[0]] & ~(0xFF << 13)) | (IMM_6_0 << 13))
 
+    # 6. StretchShaderFactory::createSkShader derives every uniform from StretchEffect's width,
+    #    height, vector and mappedChildBounds.left / top. The genie needs the rest raw:
+    #    uDistanceStretchedX = maxAmountX, uDistDiffX/Y = mappedChildBounds.right / bottom.
+    #    Rewrites the six fadd / fdiv that compute them (x20 = the effect, s0 / s1 already stored).
+    gva, gsize = symbol(bytes(elf), b"_ZN7android12renderengine4skia20StretchShaderFactory14createSkShaderE")
+    gbase = vaddr_to_offset(elf, gva)
+    ginsns = [struct.unpack_from("<I", elf, gbase + 4 * i)[0] for i in range(gsize // 4)]
+    stock_seq = [0x1E242842, 0x1E242863, None, None, 0x1E221882, 0x1E231883]  # fadd s2/s3 …, fdiv s2/s3
+    hits = [i for i in range(len(ginsns) - 12)
+            if ginsns[i - 4] == 0x2D401A85  # ldp s5, s6, [x20]
+            and all(w is None or ginsns[i + k] == w for k, w in enumerate(stock_seq))
+            and ginsns[i + 11] == 0x1E252840 and ginsns[i + 12] == 0x1E252861]  # fadd s0/s1, s2/s3, s5
+    if len(hits) != 1:
+        fail(f"createSkShader uniform math: {len(hits)} candidates")
+    i = hits[0]
+    if ginsns[i - 2] != 0x52A7F008 or ginsns[i - 1] != 0xB81E43A8 or ginsns[i + 3] != 0xB90023E8:
+        fail("createSkShader: the 1.0 stores aren't where expected")  # mov w8, #1.0; stur / str w8
+    # Also the layer's own positionTransform (LayerSettings +0x20, read as such by drawLayersInternal's
+    # canvas concat; the effect sits at +0x2a8, right after blurRegionTransform at +0x268): scale m[0][0] and translation m[3][0/1], so the genie works in
+    # display px for every layer under the stretched one, whatever its offset. They replace the
+    # constants uInverseDistanceStretchedX/Y (1.0) and maxAmountY: uInverseDistanceStretchedX =
+    # scale, uInverseDistanceStretchedY = tx, uDistanceStretchedY = ty.
+    for k, w in ((-2, 0xD10A2289),  # sub x9, x20, #0x288 (&positionTransform)
+                 (-1, 0xBD400130),  # ldr s16, [x9]
+                 (0, 0xBD401282),  # ldr s2, [x20, #0x10] (maxAmountX)
+                 (1, 0x2D460D31),  # ldp s17, s3, [x9, #0x30] (tx, ty)
+                 (3, 0xBD0023F1),  # str s17, [sp, #0x20]
+                 (4, 0xBD402280), (5, 0xBD402681),  # ldr s0 / s1, [x20, #0x20 / 0x24] (right, bottom)
+                 (11, 0xBC1E43B0),  # stur s16, [x29, #-0x1c]
+                 (12, 0xD503201F)):  # nop
+        struct.pack_into("<I", elf, gbase + 4 * (i + k), w)
+
+    # 7. LayerSnapshotBuilder::updateSnapshot: a child takes its parent's stretch only when its
+    #    clientChanges has eStretchChanged, inherited through AFFECTS_CHILDREN, which lacks it, so a
+    #    stretch on a task leash never reached its windows after the first frame. Adds bit 45 to
+    #    the mask (movz/movk chain; the one with eAlpha, eReparent, eCornerRadius and
+    #    eBackgroundBlurRadius set and eStretchChanged clear).
+    uva, usize = symbol(bytes(elf), b"_ZN7android14surfaceflinger8frontend20LayerSnapshotBuilder14updateSnapshotE")
+    ubase = vaddr_to_offset(elf, uva)
+    uinsns = [struct.unpack_from("<I", elf, ubase + 4 * i)[0] for i in range(usize // 4)]
+    need = 0x8 | 0x8000 | 0x80000000 | 0x80_00000000
+    STRETCH = 1 << 45
+    masks = []
+    for i, w in enumerate(uinsns):
+        if w & 0xFFE00000 != 0xD2800000:  # movz x, #imm (hw 0)
+            continue
+        rd = w & 0x1F
+        val = (w >> 5) & 0xFFFF
+        movks = {}
+        for k in range(i + 1, min(i + 10, len(uinsns))):
+            m = uinsns[k]
+            if m & 0xFF800000 == 0xF2800000 and m & 0x1F == rd:  # movk x, #imm, lsl #hw
+                hw = (m >> 21) & 3
+                val |= ((m >> 5) & 0xFFFF) << (16 * hw)
+                movks[hw] = k
+        if 2 in movks and val & need == need and not val & STRETCH:
+            masks.append((movks[2], val))
+    if len(masks) != 1:
+        fail(f"AFFECTS_CHILDREN mask: {len(masks)} candidates")
+    k, val = masks[0]
+    struct.pack_into("<I", elf, ubase + 4 * k, uinsns[k] | (0x2000 << 5))
+
+    # 8. SkiaRenderEngine::createRuntimeEffectShader applies the stretch only to layers with a
+    #    buffer, so a window's solid color layers (a SurfaceView's "Background for …") stayed an
+    #    undeformed rect behind the genie. Drops the buffer check before the stretch:
+    #    `ldur x8, [x29, #-0x48]` (buffer); `str x22, [x19]`; `cbz x8, skip`; `ldr x8, [x20]`
+    #    (shader); `cbz x8` → the first cbz becomes a nop. Color layers then also reach the edge
+    #    extension shader, which only moves sample points: a solid color stays the same.
+    rva, rsize = symbol(bytes(elf), b"_ZN7android12renderengine4skia16SkiaRenderEngine25createRuntimeEffectShaderE")
+    rbase = vaddr_to_offset(elf, rva)
+    rinsns = [struct.unpack_from("<I", elf, rbase + 4 * i)[0] for i in range(rsize // 4)]
+    checks = [i for i in range(len(rinsns) - 3)
+              if rinsns[i] & 0xFF00001F == 0xB4000008  # cbz x8
+              and rinsns[i - 2] == 0xF85B83A8  # ldur x8, [x29, #-0x48]
+              and rinsns[i + 1] == 0xF9400288  # ldr x8, [x20]
+              and rinsns[i + 2] & 0xFF00001F == 0xB4000008]
+    if len(checks) != 1:
+        fail(f"stretch buffer check: {len(checks)} candidates")
+    struct.pack_into("<I", elf, rbase + 4 * checks[0], 0xD503201F)
+
     Path(sys.argv[2]).write_bytes(elf)
     print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}, "
           f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}, "
-          f"cache limit at {cva + 4 * limits[0]:#x}")
+          f"cache limit at {cva + 4 * limits[0]:#x}, stretch uniforms at {gva + 4 * hits[0]:#x}, "
+          f"child mask {val:#x} at {uva + 4 * k:#x}, color stretch at {rva + 4 * checks[0]:#x}")
 
 
 main()

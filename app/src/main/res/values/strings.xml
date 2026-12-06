@@ -51,6 +51,8 @@
     <string name="feature_app_transition_blur_summary">Opening and closing apps and entering recents gradually blur the wallpaper and icons (AOSP depth blur); recents shows a blurred wallpaper</string>
     <string name="feature_launcher_anim_expo_title">easeOutExpo app animations</string>
     <string name="feature_launcher_anim_expo_summary">Opening apps, swiping home and recents (including cards closing the gap after a dismiss) all run 500ms easeOutExpo, with home icons scaling to 90%; the app drawer opens with an easeOutExpo matched to your release speed</string>
+    <string name="feature_launcher_fluid_window_title">Fluid app windows (iOS 26)</string>
+    <string name="feature_launcher_fluid_window_summary">Opening and closing apps move the window on interruptible springs with iOS 26\'s timings: a swipe home carries your finger\'s speed, tapping the app again mid-flight turns it around without stopping, and the edge nearest the icon leads (genie)</string>
     <string name="feature_launcher_gesture_lean_title">Lighter gesture start</string>
     <string name="feature_launcher_gesture_lean_summary">Skips work the launcher redoes as each navigation gesture starts: stack traces formatted only for log messages, and the window corner radius re-read from resources</string>
     <string name="feature_back_gesture_aosp_style_title">AOSP-style back gesture</string>

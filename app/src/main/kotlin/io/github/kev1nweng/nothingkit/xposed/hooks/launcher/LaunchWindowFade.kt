@@ -65,6 +65,9 @@ internal object LaunchWindowFade {
 
     /** Closing's alpha at progress 1 − [p]. */
     fun opening(p: Float): Float {
+        // iOS (measured): the app is half in at half the flight and opaque by ≈ 0.7, over the
+        // icon, which stays opaque below it.
+        if (FluidWindowHook.active) return ((p - 0.15f) / 0.6f).coerceIn(0f, 1f)
         val q = 1f - p
         if (q >= CLOSE_FADE_END) return 0f
         if (q <= 0f) return 1f

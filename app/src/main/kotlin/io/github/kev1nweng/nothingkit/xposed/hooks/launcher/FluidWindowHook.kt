@@ -1,0 +1,668 @@
+package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
+
+import android.content.res.Resources
+import android.graphics.PointF
+import android.graphics.Rect
+import android.graphics.RectF
+import android.view.Choreographer
+import android.view.SurfaceControl
+import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.Packages
+import io.github.kev1nweng.nothingkit.xposed.Hook
+import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.motion.SpringParams
+import io.github.kev1nweng.nothingkit.xposed.motion.WindowMotion
+import io.github.kev1nweng.nothingkit.xposed.motion.WindowParams
+import io.github.kev1nweng.nothingkit.xposed.motion.WindowMotion.Companion.lerp
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.WeakHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * App window open / close on [WindowMotion] springs with iOS 26.1 SpringBoard's parameters.
+ *
+ * Every launcher window flight goes through Nothing's `RectFSpringAnim` (app launch, home / back
+ * button close, swipe home, a tap turning a closing app around with `reverseToOpen`, a launch
+ * during a close): three androidx springs (center x, tracked y, scale progress) mapped to a rect
+ * and handed to its `OnUpdateListener`s, which turn it into the window's matrix / crop / radius /
+ * alpha and the floating icon. Here the springs are built as usual but never started
+ * (`SpringAnimation.start` is skipped for them, so end / skip / retarget calls stay valid);
+ * one Choreographer callback evaluates every running [WindowMotion] at the frame time and feeds
+ * its rect to the listeners through the class's own fields, so Nothing's state machine (end
+ * listeners, `y8.e`, `TransitionSmoothHelper`) sees the same calls in the same order.
+ *
+ * Parameters (damping ratio / response s, iOS 26.1 `SBFluidSwitcherAnimationSettings`,
+ * `SBGestureInitiatedIconZoomAnimationAttributesSwitcherModifier`, `SBHomeGestureSettings`):
+ * - open (and a close turned around): genie zoom-up, critically damped, response 0.30 for an icon
+ *   in the center row to 0.34 at the edge rows (the iPhone value sits in a table the dump didn't
+ *   resolve; this is the home-gesture zoom-up's);
+ * - swipe home: layout 1.1 / 0.425 (top row) – 0.375 (bottom row), shortened to 0.7× for fast
+ *   flicks; position 0.8 / 0.45 – 0.86 / 0.55, lengthened to 1.2× for sideways flicks; scale
+ *   0.84 / 0.55; the release carries all of the finger's x velocity, 30% of its y velocity, and
+ *   1.4 · vy / height into the scale (Nothing starts these springs at rest);
+ * - other closes (home / back button): 1.0 / 0.336.
+ */
+object FluidWindowHook : Hook {
+    override val feature = Features.LAUNCHER_FLUID_WINDOW
+    override val targets = setOf(Packages.NOTHING_LAUNCHER)
+
+    /**
+     * A flight and the params it runs with (kept for retargets that don't change its kind).
+     * [opening]: toward the app (the window stays visible, so its genie rows must land too).
+     */
+    private class Flight(val motion: WindowMotion, var params: WindowParams, var opening: Boolean, var startNanos: Long) {
+        /** After a turnaround: progress then, and the width / center it had, to scale it down by. */
+        var reverseProgress = -1f
+        var reverseWidth = 0f
+        var reverseX = 0f
+        var reverseY = 0f
+
+        /** The last frame, on the target: drawn plain (the genie and its full-window crop off). */
+        var ending = false
+    }
+
+    /** RectFSpringAnims we drive (read from any thread by the spring start hook). */
+    private val flights = java.util.Collections.synchronizedMap(WeakHashMap<Any, Flight>())
+    private val running = ArrayList<Any>()
+    private var posted = false
+
+    /**
+     * While listeners build this frame's transaction: [deform] goes on top of every window matrix
+     * they set (Nothing scales the window uniformly and crops, so the content itself never bent).
+     */
+    private var deforming = false
+    private val deform = android.graphics.Matrix()
+    private val deformed = android.graphics.Matrix()
+    private val values = FloatArray(9)
+
+    /**
+     * SurfaceFlinger runs ksu-rackdefocus's patched stretch shader (a genie: rows of the window
+     * narrow toward the icon at their own pace, which no layer matrix can draw). While listeners
+     * build a frame with [genieActive], the flying window (the scaled one) gets the shape through
+     * `Transaction.setStretchEffect` after Nothing set its crop and radius; the rect Nothing maps
+     * it onto is the shape's envelope.
+     */
+    private var sfGenie = false
+    private var genieActive = false
+    private val genieShape = FloatArray(4)
+    private var genieSign = 1f
+    private var genieSurface: SurfaceControl? = null
+    private var genieScale = 1f
+    private val genieCrop = Rect()
+    private val genieMatrix = android.graphics.Matrix()
+
+    /** Nothing's own scale of the window this frame (its radius is in layer px at that scale). */
+    private var nothingScale = 1f
+
+    /** Surfaces given a genie this frame: a later clear in the same frame (another runner) is skipped. */
+    private val setThisFrame = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SurfaceControl, Boolean>())
+
+    /** Surfaces with a genie on them, cleared once a frame without one reaches them. */
+    private val stretched = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SurfaceControl, Boolean>())
+    private lateinit var propsSurface: Field
+    private lateinit var propsOuter: Field
+    private lateinit var outerTransaction: Field
+    private lateinit var setStretch: Method
+
+    /** The window matrix as Nothing set it, while its deformed copy is being applied ([LaunchHandoff]). */
+    @JvmStatic
+    var undeformed: android.graphics.Matrix? = null
+        private set
+
+    /** A swipe's velocity (px/ms) while `animateToProgressInternal` releases it toward home. */
+    private var release: PointF? = null
+
+    private lateinit var startRect: Field
+    private lateinit var targetRect: Field
+    private lateinit var currentRect: Field
+    private lateinit var centerX: Field
+    private lateinit var trackedY: Field
+    private lateinit var scaleProgress: Field
+    private lateinit var endedFlags: List<Field>
+    private lateinit var listeners: Field
+    private lateinit var listenerUpdate: Method
+    private lateinit var maybeOnEnd: Method
+    private lateinit var logError: (String, Throwable) -> Unit
+
+    private val frame = Choreographer.FrameCallback { now ->
+        posted = false
+        step(now)
+    }
+
+    /** Set once installed in this process: [LauncherAnimExpoHook] then gives the home screen iOS's springs. */
+    @Volatile
+    var active = false
+        private set
+
+    override fun install(ctx: HookContext) {
+        logError = { msg, t -> ctx.logError(msg, t) }
+        val anim = ctx.findClass("com.android.quickstep.util.RectFSpringAnim")
+        fun field(name: String) = anim.getDeclaredField(name).apply { isAccessible = true }
+        startRect = field("mStartRect")
+        targetRect = field("mTargetRect")
+        currentRect = field("mCurrentRect")
+        centerX = field("mCurrentCenterX")
+        trackedY = field("mCurrentY")
+        scaleProgress = field("mCurrentScaleProgress")
+        endedFlags = listOf("mRectXAnimEnded", "mRectYAnimEnded", "mRectScaleAnimEnded").map(::field)
+        listeners = field("mOnUpdateListeners")
+        maybeOnEnd = anim.getDeclaredMethod("maybeOnEnd").apply { isAccessible = true }
+        listenerUpdate = ctx.findClass("com.android.quickstep.util.RectFSpringAnim\$OnUpdateListener")
+            .getMethod("onUpdate", RectF::class.java, Float::class.javaPrimitiveType)
+
+        // Our flights' androidx springs are never started.
+        val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
+        val springTarget = spring.superclass.getDeclaredField("mTarget").apply { isAccessible = true }
+        ctx.module.hook(spring.getDeclaredMethod("start")).intercept { chain ->
+            val target = springTarget.get(chain.thisObject)
+            if (anim.isInstance(target) && flights.containsKey(target)) null else chain.proceed()
+        }
+
+        // The real transaction builder copies the matrix at once (its mock subclass keeps the
+        // reference, and overrides this without calling it).
+        val props = ctx.findClass("com.android.quickstep.util.SurfaceTransaction\$SurfaceProperties")
+        sfGenie = runCatching {
+            propsSurface = props.getDeclaredField("mSurface").apply { isAccessible = true }
+            propsOuter = props.getDeclaredField("this\$0").apply { isAccessible = true }
+            outerTransaction = ctx.findClass("com.android.quickstep.util.SurfaceTransaction")
+                .getDeclaredField("mTransaction").apply { isAccessible = true }
+            setStretch = SurfaceControl.Transaction::class.java.getDeclaredMethod(
+                "setStretchEffect", SurfaceControl::class.java, *Array(10) { Float::class.javaPrimitiveType },
+            ).apply { isAccessible = true }
+            systemProperty("debug.nothingkit.sf_genie") == "1"
+        }.onFailure { ctx.logError("Fluid window: no SF genie", it) }.getOrDefault(false)
+        ctx.log("Fluid window: SF genie ${if (sfGenie) "on" else "off (stock stretch shader)"}")
+        ctx.module.hook(props.getDeclaredMethod("setMatrix", android.graphics.Matrix::class.java)).intercept { chain ->
+            val m = chain.getArg(0) as? android.graphics.Matrix
+            if (genieActive && m != null) {
+                m.getValues(values)
+                val e = currentEnvelope
+                if (!(abs(values[0] - 1f) < 1e-4f && values[1] == 0f && values[3] == 0f) && e.width() > 1f && e.height() > 1f) {
+                    genieSurface = propsSurface.get(chain.thisObject) as? SurfaceControl
+                    // The window laid out to cover the whole rect, scaled past 1 if need be
+                    // (Nothing caps it at 1: a rect wider than the screen left its edges cut off
+                    // by the layer's bounds), centered across and top anchored: the rect crops
+                    // the rest (iOS's mask), and the shader samples through this transform.
+                    val screen = screen()
+                    val sc = maxOf(e.width() / screen.width(), e.height() / screen.height())
+                    genieScale = sc
+                    nothingScale = values[0]
+                    genieMatrix.setScale(sc, sc)
+                    genieMatrix.postTranslate(e.centerX() - sc * screen.width() / 2f, e.top)
+                    undeformed = m
+                    return@intercept try {
+                        chain.proceed(arrayOf<Any?>(genieMatrix))
+                    } finally {
+                        undeformed = null
+                    }
+                }
+            }
+            if (!deforming || m == null) return@intercept chain.proceed()
+            // Only the flying window's: it is scaled. Other targets in the same transaction (the
+            // launcher's own leash during a launch) get a plain translation.
+            m.getValues(values)
+            if (abs(values[0] - 1f) < 1e-4f && abs(values[4] - 1f) < 1e-4f && values[1] == 0f && values[3] == 0f) {
+                return@intercept chain.proceed()
+            }
+            if (!deformLogged) {
+                deformLogged = true
+                ctx.log("Fluid window: deforming window matrices")
+            }
+            deformed.set(m)
+            deformed.postConcat(deform)
+            undeformed = m
+            try {
+                chain.proceed(arrayOf<Any?>(deformed))
+            } finally {
+                undeformed = null
+            }
+        }
+        if (sfGenie) {
+            ctx.module.hook(props.getDeclaredMethod("setWindowCrop", Rect::class.java)).intercept { chain ->
+                val crop = chain.getArg(0) as? Rect
+                if (genieActive && crop != null && propsSurface.get(chain.thisObject) === genieSurface) {
+                    genieCrop.set(crop)
+                    // The genie shows the whole window squeezed into the rect (iOS), not its top:
+                    // the layer must not be cut to Nothing's crop.
+                    val sz = screen()
+                    val full = Rect(0, 0, sz.width().toInt().coerceAtLeast(crop.right), sz.height().toInt().coerceAtLeast(crop.bottom))
+                    chain.proceed(arrayOf<Any?>(full))
+                } else {
+                    chain.proceed()
+                }
+            }
+            ctx.module.hook(props.getDeclaredMethod("setCornerRadius", Float::class.javaPrimitiveType)).intercept { chain ->
+                // Display px: Nothing's radius at its scale; the layer now has ours.
+                val display = (chain.getArg(0) as Float) * nothingScale
+                val mine = genieActive && propsSurface.get(chain.thisObject) === genieSurface
+                val result = if (mine) chain.proceed(arrayOf<Any?>(display / genieScale.coerceAtLeast(0.01f))) else chain.proceed()
+                runCatching { applyGenie(chain.thisObject, display) }
+                    .onFailure { ctx.logError("Fluid window: genie failed", it) }
+                result
+            }
+        }
+        // setMatrix is tiny: keep the runners that call it from inlining it past the hook.
+        listOf(
+            "com.android.launcher3.remoteanimations.SpringAnimRunner" to "onUpdate",
+            "com.android.quickstep.SwipeUpAnimationLogic\$SpringAnimationRunner" to "onBuildTargetParams",
+            "com.android.quickstep.NTLauncherSwipeHandlerV2\$NTSpringAnimationRunner" to "onBuildTargetParams",
+            "com.android.quickstep.util.TaskViewSimulator" to "onBuildTargetParams",
+        ).forEach { (cls, name) ->
+            ctx.findClassOrNull(cls)?.declaredMethods?.filter { it.name == name }?.forEach { runCatching { ctx.deoptimize(it) } }
+        }
+
+        val start = anim.declaredMethods.single { it.name == "start" && it.parameterCount == 3 }
+        ctx.module.hook(start).intercept { chain ->
+            val self = chain.thisObject
+            // Subclasses (PiP) keep their own motion.
+            val flight = if (self.javaClass != anim) null else runCatching { newFlight(self) }
+                .onFailure { ctx.logError("Fluid window: kept Nothing's springs", it) }.getOrNull()
+            if (flight != null) flights[self] = flight else flights.remove(self)
+            try {
+                chain.proceed()
+            } catch (t: Throwable) {
+                flights.remove(self)
+                throw t
+            } finally {
+                if (flight != null && flights.containsKey(self)) {
+                    running.remove(self)
+                    running.add(self)
+                    post()
+                }
+            }
+        }
+
+        // Called by end() (and its springs, which never run here): hand the flight's rect over.
+        ctx.module.hook(anim.getDeclaredMethod("onUpdate")).intercept { chain ->
+            if (flights.containsKey(chain.thisObject)) {
+                dispatch(chain.thisObject)
+                null
+            } else {
+                chain.proceed()
+            }
+        }
+
+        ctx.module.hook(anim.getDeclaredMethod("end")).intercept { chain ->
+            try {
+                chain.proceed()
+            } finally {
+                running.remove(chain.thisObject)
+                if (sfGenie) runCatching { clearLeftovers() }
+            }
+        }
+
+        // A tap on the closing app's icon: Nothing records the turnaround (fields, y8.e) and
+        // retargets its springs to the app's rect; ours turn around with their velocity.
+        ctx.module.hook(anim.getDeclaredMethod("reverseToOpen", RectF::class.java)).intercept { chain ->
+            val self = chain.thisObject
+            val before = scaleProgress.getFloat(self)
+            val result = chain.proceed()
+            flights[self]?.let { f ->
+                runCatching {
+                    // Nothing now measures progress from the app's rect: carry on from where it
+                    // was instead of jumping (window alpha, radius, home fraction).
+                    f.reverseProgress = before
+                    f.reverseWidth = f.motion.window.width()
+                    f.reverseX = f.motion.window.centerX()
+                    f.reverseY = f.motion.window.centerY()
+                    f.opening = true
+                    f.startNanos = now()
+                    val to = RectF(chain.getArg(0) as RectF)
+                    val icon = targetRect.get(self) as RectF
+                    val p = openParams(icon, screen())
+                    f.params = p
+                    // Opening now: the rows far from the icon lead.
+                    f.motion.setGenie(-WindowMotion.genie(icon, screen()), to, now(), p, opening = true)
+                    if (self !in running) running.add(self)
+                    post()
+                }.onFailure { ctx.logError("Fluid window: reverse failed", it) }
+            }
+            result
+        }
+
+        // The icon moved (e.g. the workspace page settling): follow it.
+        ctx.module.hook(anim.getDeclaredMethod("onTargetPositionChanged")).intercept { chain ->
+            val result = chain.proceed()
+            val self = chain.thisObject
+            flights[self]?.let { f ->
+                if (self in running) f.motion.retarget(RectF(targetRect.get(self) as RectF), now(), f.params)
+            }
+            result
+        }
+
+        // Nothing's launch AnimatorSet holds a 500 ms placeholder; when the set ends the launch is
+        // finished and the shell puts the window on its final bounds, cutting a spring that is
+        // still settling (a jump at the end). It lasts as long as the flight will.
+        ctx.findClassOrNull("com.android.quickstep.NTQuickstepTransitionManager")?.declaredMethods
+            ?.singleOrNull { it.name == "getOpeningWindowSpringAnim" && it.parameterCount == 5 }
+            ?.let { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val set = chain.getArg(0) as android.animation.AnimatorSet
+                        if (result != null && result.javaClass == anim) {
+                            val ms = settleMillis(newFlight(result))
+                            set.childAnimations.filterIsInstance<android.animation.ValueAnimator>()
+                                .filter { it.duration == 500L }
+                                .forEach { it.duration = maxOf(500L, ms + 32L) }
+                        }
+                    }.onFailure { ctx.logError("Fluid window: launch length unchanged", it) }
+                    result
+                }
+            } ?: ctx.log("Fluid window: no launch placeholder to lengthen")
+
+        val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
+        val toProgress = handler.declaredMethods.single { it.name == "animateToProgressInternal" && it.parameterCount == 6 }
+        ctx.module.hook(toProgress).intercept { chain ->
+            val home = (chain.getArg(4) as? Enum<*>)?.name == "HOME"
+            release = if (home) (chain.getArg(5) as? PointF)?.let { PointF(it.x, it.y) } else null
+            try {
+                chain.proceed()
+            } finally {
+                release = null
+            }
+        }
+
+        // Small enough to inline the calls hooked above.
+        listOf("start", "end", "cancel", "reverseToOpen", "onTargetPositionChanged").forEach { name ->
+            anim.declaredMethods.filter { it.name == name }.forEach { runCatching { ctx.deoptimize(it) } }
+        }
+        spring.declaredMethods.filter { it.name == "animateToFinalPosition" }.forEach { runCatching { ctx.deoptimize(it) } }
+        active = true
+    }
+
+    /**
+     * The current frame's time while one is being drawn (locked by Choreographer), else now; same
+     * monotonic clock as Choreographer's frame times.
+     */
+    private fun now(): Long = android.view.animation.AnimationUtils.currentAnimationTimeMillis() * 1_000_000L
+
+    private fun post() {
+        if (posted || running.isEmpty()) return
+        posted = true
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
+
+    private fun newFlight(self: Any): Flight {
+        val from = RectF(startRect.get(self) as RectF)
+        val to = RectF(targetRect.get(self) as RectF)
+        val opening = to.width() * to.height() > from.width() * from.height()
+        // iOS measures the icon's row, the genie and the release against the screen, not the
+        // window (a released swipe has already shrunk it).
+        val window = screen()
+        val icon = if (opening) from else to
+        val v = release
+        val motion = WindowMotion()
+        val t = now()
+        val params: WindowParams
+        var vx = 0.0
+        var vy = 0.0
+        var vw = 0.0
+        when {
+            opening -> params = openParams(icon, window)
+            v != null -> {
+                val density = Resources.getSystem().displayMetrics.density.toDouble()
+                val vxS = v.x * 1000.0
+                val vyS = v.y * 1000.0
+                params = swipeHomeParams(icon, window, abs(vxS) / density, abs(vyS) / density)
+                vx = vxS
+                vy = 0.3 * vyS
+                // iOS's scale velocity (≈ the tracking's own rate of shrinking) in width px/s, but
+                // no faster than the scale spring's own pace over what is left: Nothing's tracking
+                // has already shrunk the window further than iOS's would, and the full push shot
+                // the width well past the icon, then let it swell back.
+                val h = window.height().toDouble().coerceAtLeast(1.0)
+                val raw = window.width() * (1.4 * vyS / h).coerceIn(-10.0, 10.0)
+                val cap = 2.0 * Math.PI / params.scale.response * abs(to.width() - from.width())
+                vw = raw.coerceIn(-cap, cap)
+            }
+            else -> params = BUTTON_CLOSE
+        }
+        // iOS: the rows nearest the icon lead into it on a close; opening, the far rows lead out
+        // and the near edge leaves the icon last.
+        val g = WindowMotion.genie(icon, window)
+        motion.start(from, to, vx, vy, vw, t, params, if (opening) -g else g, opening)
+        return Flight(motion, params, opening, t)
+    }
+
+    /** How long [f] runs, by evaluating it ahead (8 ms steps, at most [MAX_FLIGHT_NANOS]). */
+    private fun settleMillis(f: Flight): Long {
+        var t = 0L
+        while (t < MAX_FLIGHT_NANOS) {
+            t += 8_000_000L
+            f.motion.evaluate(f.startNanos + t)
+            if (f.motion.isSettled()) break
+        }
+        return t / 1_000_000L
+    }
+
+    private fun step(now: Long) {
+        setThisFrame.clear()
+        for (self in running.toTypedArray()) {
+            val f = flights[self]
+            if (f == null) {
+                running.remove(self)
+                continue
+            }
+            try {
+                f.motion.evaluate(now)
+                val r = f.motion.rect
+                val broken = r.left.isNaN() || r.top.isNaN() || r.right.isNaN() || r.bottom.isNaN()
+                val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || f.motion.isSettled()
+                if (settled) {
+                    f.motion.snap()
+                    f.ending = true
+                }
+                if (endedFlags.all { it.getBoolean(self) }) {
+                    running.remove(self)
+                    continue
+                }
+                writeState(self, f)
+                dispatch(self)
+                if (settled) finish(self)
+            } catch (t: Throwable) {
+                logError("Fluid window: frame failed, ending the flight", t)
+                runCatching { finish(self) }
+            }
+        }
+        post()
+    }
+
+    /** Nothing's own fields, for whoever reads them (end(), reverseToOpen). */
+    private fun writeState(self: Any, f: Flight) {
+        val r = f.motion.window
+        centerX.setFloat(self, r.centerX())
+        trackedY.setFloat(self, r.centerY())
+        scaleProgress.setFloat(self, progress(self, f))
+    }
+
+    /**
+     * How far from `mStartRect` to `mTargetRect` it is (0 after a turnaround): the lesser of the
+     * size's and the center's share, so the window's fade into the icon (Nothing's, by this
+     * progress) doesn't finish while the window is still on its way.
+     */
+    private fun progress(self: Any, f: Flight): Float {
+        val s = startRect.get(self) as RectF
+        val e = targetRect.get(self) as RectF
+        val r = f.motion.window
+        if (f.reverseProgress >= 0f) {
+            // Back toward the app (`mStartRect`): the progress it had, shrinking with what's left.
+            val ww = f.reverseWidth - s.width()
+            val lw = if (abs(ww) < 1f) 0f else (r.width() - s.width()) / ww
+            val cx = f.reverseX - s.centerX()
+            val cy = f.reverseY - s.centerY()
+            val c2 = cx * cx + cy * cy
+            val lc = if (c2 < 1f) 0f else ((r.centerX() - s.centerX()) * cx + (r.centerY() - s.centerY()) * cy) / c2
+            return (f.reverseProgress * maxOf(lw, lc).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        }
+        val dw = e.width() - s.width()
+        val pw = if (abs(dw) < 1f) 1f else (f.motion.width.toFloat() - s.width()) / dw
+        val dx = e.centerX() - s.centerX()
+        val dy = e.centerY() - s.centerY()
+        val d2 = dx * dx + dy * dy
+        val pc = if (d2 < 1f) 1f else ((r.centerX() - s.centerX()) * dx + (r.centerY() - s.centerY()) * dy) / d2
+        return minOf(pw, pc).coerceIn(0f, 1f)
+    }
+
+    private fun screen(): RectF {
+        val dm = Resources.getSystem().displayMetrics
+        return RectF(0f, 0f, dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
+    }
+
+    /** `onUpdate()`'s job: the flight's rect and the progress field to every listener. */
+    private fun dispatch(self: Any) {
+        val f = flights[self] ?: return
+        if (endedFlags.all { it.getBoolean(self) }) return
+        val list = listeners.get(self) as List<*>
+        if (list.isEmpty()) return
+        val rect = currentRect.get(self) as RectF
+        val p = scaleProgress.getFloat(self)
+        // The rect enclosing the genie: Nothing maps the window and the floating icon onto it.
+        rect.set(f.motion.rect)
+        if (sfGenie) {
+            currentEnvelope.set(f.motion.rect)
+            f.motion.genieShape(genieShape)
+            genieActive = !f.ending
+            // The row blend leans to the icon's side both ways (closing, its rows lead; opening,
+            // they trail), so a turnaround doesn't flip the curve between the rows.
+            val iconBelow = if (f.opening) f.motion.genieG < 0.0 else f.motion.genieG > 0.0
+            genieSign = if (iconBelow) -1f else 1f
+            genieSurface = null
+            genieCrop.setEmpty()
+        }
+        deforming = DEFORM && f.motion.deformation(deform)
+        try {
+            for (l in list.toTypedArray()) listenerUpdate.invoke(l, rect, p)
+        } finally {
+            deforming = false
+            genieActive = false
+            genieSurface = null
+        }
+    }
+
+    /**
+     * After Nothing set a window's radius (last of matrix, crop, alpha, radius in every runner):
+     * the genie on the flying window, or a clear on one that had it. The patched shader reads
+     * `setStretchEffect(width, height, vecX, vecY, maxX, maxY, left, top, right, bottom)` as:
+     * top / bottom row width (× crop width), their center offsets + 10 (so the vector is never
+     * zero, which SF treats as no effect), −γ of the row blend (negative = genie), the blend's
+     * side, and the crop, with the corner radius (2 px steps) and the AA width (¼ px) packed
+     * above 4096 into right / bottom. All in the window's layer px.
+     */
+    private fun applyGenie(props: Any, radius: Float) {
+        val sc = propsSurface.get(props) as? SurfaceControl ?: return
+        val t = outerTransaction.get(propsOuter.get(props)) as SurfaceControl.Transaction
+        val e = currentEnvelope
+        val c = genieCrop
+        if (genieActive && sc === genieSurface && !c.isEmpty && sc.isValid && e.width() > 1f && e.height() > 1f &&
+            e.right < 4096f && e.bottom < 4096f
+        ) {
+            // Like iOS, the mask crops the content: the setMatrix override already scales it to
+            // cover the rect (width-fit while the rect is wider than the screen's aspect), top
+            // anchored and centered across, so the rows map 1:1 (k = 1) and the bottom is cut.
+            val r = radius.roundToInt().coerceIn(0, 255)
+            putGenie(t, sc, e, 1f, r)
+            val icon = LaunchIconLift.liftedSurface
+            if (icon != null) putGenie(t, icon, e, 1f, r)
+        } else if (sc !in setThisFrame && stretched.remove(sc) && sc.isValid) {
+            clearGenie(t, sc)
+            LaunchIconLift.liftedSurface?.let { if (it !in setThisFrame && stretched.remove(it)) clearGenie(t, it) }
+        }
+    }
+
+    /**
+     * The patched shader works in display px for every layer under [sc] (it applies each layer's
+     * own transform): `setStretchEffect(width, height, vecX, vecY, maxX, maxY, left, top, right,
+     * bottom)` = top / bottom row width (× the rect's), their center offsets + 10 (the vector
+     * must not be zero, SF's "no effect"), −k (the content's height over the rect's; −(k + 1000)
+     * for the row blend leaning to the bottom), unused, the rect with the corner radius packed
+     * above 4096 into right.
+     */
+    private fun putGenie(t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int) {
+        if (!sc.isValid) return
+        val m = if (genieSign > 0f) k else k + 1000f
+        setStretch.invoke(
+            t, sc, genieShape[0], genieShape[2], genieShape[1] + 10f, genieShape[3] + 10f,
+            -m, 1f, e.left, e.top, e.right + 4096f * radius, e.bottom,
+        )
+        stretched.add(sc)
+        setThisFrame.add(sc)
+    }
+
+    /** The genie's rect this frame (Nothing's current rect). */
+    private val currentEnvelope = RectF()
+
+    private fun clearGenie(t: SurfaceControl.Transaction, sc: SurfaceControl) {
+        setStretch.invoke(t, sc, 1f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f)
+    }
+
+    private fun systemProperty(key: String): String = Class.forName("android.os.SystemProperties")
+        .getMethod("get", String::class.java).invoke(null, key) as String
+
+    private var deformLogged = false
+
+    /**
+     * Off: an affine matrix can only make the window a parallelogram, which read as a plain
+     * stretch, not iOS's genie (edge near the icon snapping to its width first).
+     */
+    private const val DEFORM = false
+
+    /** Longest a flight runs before it is snapped to its end (a stuck spring never holds the shell). */
+    private const val MAX_FLIGHT_NANOS = 1_200_000_000L
+
+    private fun finish(self: Any) {
+        running.remove(self)
+        for (flag in endedFlags) flag.setBoolean(self, true)
+        maybeOnEnd.invoke(self)
+        clearLeftovers()
+    }
+
+    /**
+     * No flight left but a surface still has a genie (a flight ended without a clean last frame):
+     * clear it on its own, or the app would stay bent.
+     */
+    private fun clearLeftovers() {
+        if (running.isNotEmpty() || stretched.isEmpty()) return
+        val t = SurfaceControl.Transaction()
+        for (sc in stretched) if (sc.isValid) clearGenie(t, sc)
+        t.apply()
+        // Kept in [stretched]: the last frame's transaction (with the genie at the old rect) may
+        // still be waiting for the launcher's next draw and land after this one, leaving the
+        // window clipped to that rect under a new gesture. The next frame that sets the surface's
+        // radius clears it again, in order.
+        stretched.removeAll { !it.isValid }
+    }
+
+    /**
+     * Every response × this. iOS's values, measured against iOS's geometry (its tracking shrinks
+     * the window less, so the flight home is longer), felt slow and soft here.
+     */
+    internal const val SPEED = 0.8
+
+    private val BUTTON_CLOSE = WindowParams(
+        SpringParams(1.0, 0.336 * SPEED), SpringParams(1.0, 0.336 * SPEED), SpringParams(1.0, 0.336 * SPEED),
+    )
+
+    /**
+     * Genie zoom-up, critically damped, fitted to an iOS 26 capture (edges of the mask per
+     * frame, 9 px rms): position 0.25 s, scale 0.295 s, layout 0.15 s, in real time (no
+     * [SPEED]); the icon-side edge trails (see `WindowMotion.OPEN_SLOW`).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun openParams(icon: RectF, window: RectF): WindowParams =
+        WindowParams(SpringParams(1.0, 0.25), SpringParams(1.0, 0.295), SpringParams(1.0, 0.15))
+
+    /** iOS's gesture-initiated icon zoom, by the icon's row and the flick's speed (dp/s). */
+    private fun swipeHomeParams(icon: RectF, window: RectF, vxDp: Double, vyDp: Double): WindowParams {
+        val row = if (window.height() > 0f) ((icon.centerY() - window.top) / window.height() - 0.12) / 0.78 else 0.5
+        val flick = lerp(1.0, 0.7, (vyDp - 3000.0) / 2000.0)
+        val sideways = lerp(1.0, 1.2, (vxDp - 1000.0) / 3000.0)
+        return WindowParams(
+            position = SpringParams(lerp(0.8, 0.86, row), lerp(0.45, 0.55, row) * sideways * SPEED),
+            scale = SpringParams(0.84, 0.55 * SPEED),
+            layout = SpringParams(1.1, lerp(0.425, 0.375, row) * flick * SPEED),
+        )
+    }
+}

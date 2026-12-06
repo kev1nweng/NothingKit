@@ -32,6 +32,10 @@ internal object LaunchIconLift {
     /** The floating view drawn here instead of in the launcher window. */
     private var lifted: View? = null
 
+    /** The layer (launcher window px) while it draws a floating icon, for [FluidWindowHook]'s genie. */
+    val liftedSurface: SurfaceControl?
+        get() = if (lifted != null) surface?.takeIf { it.isValid } else null
+
     /**
      * The anchor / window surface the layer is placed against. The one-layer blur re-creates its
      * anchor when the window's layer changes (a launch can stop the launcher, whose surface is

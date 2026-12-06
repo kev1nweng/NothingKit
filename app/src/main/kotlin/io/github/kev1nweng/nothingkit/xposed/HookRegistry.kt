@@ -4,6 +4,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.AppTransitionBlurHoo
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DrawerBackHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.ThumbReachHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.FluidWindowHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherAnimExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherGestureLeanHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
@@ -71,6 +72,7 @@ object HookRegistry {
         NavHandleFollowHook,
         ImeHideKeyboardButtonHook,
         LauncherAnimExpoHook,
+        FluidWindowHook,
         LauncherGestureLeanHook,
         BackGestureAospStyleHook,
         AospQuickSettingsHook,

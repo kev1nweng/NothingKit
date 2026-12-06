@@ -141,7 +141,8 @@ internal object LaunchHandoff {
         ctx.module.hook(tx.getMethod("setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java))
             .intercept { chain ->
                 val sc = chain.getArg(0) as? SurfaceControl
-                val mat = chain.getArg(1) as? Matrix
+                // A fluid window's deformation isn't motion: record the matrix before it.
+                val mat = FluidWindowHook.undeformed ?: chain.getArg(1) as? Matrix
                 if (sc != null && mat != null) synchronized(lock) {
                     mat.getValues(values)
                     if (values[Matrix.MSKEW_X] == 0f && values[Matrix.MSKEW_Y] == 0f && values[Matrix.MSCALE_X] == values[Matrix.MSCALE_Y]) {

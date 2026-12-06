@@ -50,6 +50,8 @@
     <string name="feature_app_transition_blur_summary">打开、关闭应用和进入多任务时，桌面壁纸和图标随过渡逐渐模糊（AOSP 的景深模糊），多任务背景为模糊的壁纸</string>
     <string name="feature_launcher_anim_expo_title">应用动画 easeOutExpo</string>
     <string name="feature_launcher_anim_expo_summary">打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo，桌面图标随之缩放（90%）；应用抽屉展开改为跟随松手速度的 easeOutExpo</string>
+    <string name="feature_launcher_fluid_window_title">流体应用窗口（iOS 26）</string>
+    <string name="feature_launcher_fluid_window_summary">打开和关闭应用时，窗口改由可打断的弹簧驱动，参数取自 iOS 26：上滑回桌面带上手指的速度，飞回途中再点图标会顺势折返而不停顿，靠近图标的一边先到（genie）</string>
     <string name="feature_launcher_gesture_lean_title">精简手势起手开销</string>
     <string name="feature_launcher_gesture_lean_summary">去掉桌面在每次导航手势开始时重复做的工作：只为写日志而生成的调用栈，以及每次都从资源重新读取的窗口圆角</string>
     <string name="feature_back_gesture_aosp_style_title">返回手势 AOSP 样式</string>

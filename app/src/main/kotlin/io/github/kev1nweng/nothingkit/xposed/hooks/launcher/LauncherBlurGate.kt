@@ -287,7 +287,9 @@ internal object LauncherBlurGate {
                     chain.proceed()
                 } else {
                     val args = chain.args.toTypedArray()
-                    args[0] = 1f - LaunchWindowFade.openAlpha
+                    // Under the fluid window the icon stays opaque below the app (iOS): crossfading
+                    // both left the app see-through mid-flight.
+                    args[0] = if (FluidWindowHook.active) 1f else 1f - LaunchWindowFade.openAlpha
                     chain.proceed(args)
                 }
                 lift(chain.thisObject as android.view.View)

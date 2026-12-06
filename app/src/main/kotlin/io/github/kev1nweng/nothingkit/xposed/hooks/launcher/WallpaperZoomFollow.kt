@@ -32,6 +32,9 @@ internal object WallpaperZoomFollow {
     /** Whether the zoom left 0 since following started (a launch starts at 0). */
     private var zoomedOut = false
 
+    private const val IOS_ICON_SCALE = 0.88f
+    private const val BACKGROUND_DEPTH = 0.7f
+
     private val minScale by lazy { systemFloat("config_wallpaperMinScale", 1f) }
     private val maxScale by lazy { systemFloat("config_wallpaperMaxScale", 1.1f) }
 
@@ -40,8 +43,13 @@ internal object WallpaperZoomFollow {
         res.getFloat(res.getIdentifier(name, "dimen", "android"))
     }.getOrDefault(default)
 
-    /** The wallpaper's scale at [zoom] relative to home (zoom 0). */
+    /**
+     * The icons' scale at [zoom]: the wallpaper's relative to home (zoom 0), or with
+     * [FluidWindowHook] iOS's: the wallpaper stays put and the icons shrink to 0.88 at
+     * BACKGROUND_APP's depth (0.7).
+     */
     fun scaleFor(zoom: Float): Float {
+        if (FluidWindowHook.active) return 1f - (1f - IOS_ICON_SCALE) * (zoom / BACKGROUND_DEPTH).coerceIn(0f, 1f)
         fun s(z: Float) = minScale + (maxScale - minScale) * (1f - z)
         return s(zoom.coerceIn(0f, 1f)) / s(0f)
     }
@@ -50,8 +58,13 @@ internal object WallpaperZoomFollow {
         val setZoom = android.app.WallpaperManager::class.java
             .getMethod("setWallpaperZoomOut", android.os.IBinder::class.java, Float::class.javaPrimitiveType)
         ctx.module.hook(setZoom).intercept { chain ->
-            val result = chain.proceed()
             val z = chain.getArg(1) as Float
+            // iOS doesn't zoom the wallpaper with app launches / going home.
+            val result = if (FluidWindowHook.active && targets.isNotEmpty()) {
+                chain.proceed(arrayOf(chain.getArg(0), 0f))
+            } else {
+                chain.proceed()
+            }
             runCatching { onZoom(z) }.onFailure { ctx.logError("Workspace zoom follow failed", it) }
             result
         }

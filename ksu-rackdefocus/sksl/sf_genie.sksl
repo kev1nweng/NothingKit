@@ -1,0 +1,71 @@
+uniform shader uContentTexture;
+uniform float uMaxStretchIntensity;
+uniform float uStretchAffectedDistX;
+uniform float uStretchAffectedDistY;
+uniform float uDistanceStretchedX;
+uniform float uDistanceStretchedY;
+uniform float uInverseDistanceStretchedX;
+uniform float uInverseDistanceStretchedY;
+uniform float uDistDiffX;
+uniform float uDistDiffY;
+uniform float uScrollX;
+uniform float uScrollY;
+uniform float uOverscrollX;
+uniform float uOverscrollY;
+uniform float viewportWidth;
+uniform float viewportHeight;
+uniform float uInterpolationStrength;
+// Patched createSkShader: uDistanceStretchedX = maxAmountX, uDistDiff = mappedChildBounds
+// right / bottom (raw), uInverseDistanceStretchedX/Y and uDistanceStretchedY = the layer's display
+// transform (scale, tx, ty). maxAmountX < 0: genie (NothingKit), else AOSP's stretch.
+float os(float p, float o, float d, float k) {
+  float q = p;
+  if (o > 0.) {
+    if (p <= 1.) q = d - (1. - p) / (1. + o * mix(1., 1. - p, k));
+    else if (p >= d) q = d - 1. + p;
+  }
+  if (o < 0.) {
+    if (p >= 0.) q = 1. - (d - p / (1. - o * mix(1., p, k)));
+    else q = 1. - d + p;
+  }
+  return q;
+}
+vec4 main(vec2 c) {
+  if (uDistanceStretchedX >= 0.) {
+    float u = c.x / viewportWidth + uScrollX;
+    float v = c.y / viewportHeight + uScrollY;
+    u = os(u, uOverscrollX, 1. / (1. + abs(uOverscrollX)), uInterpolationStrength);
+    v = os(v, uOverscrollY, 1. / (1. + abs(uOverscrollY)), uInterpolationStrength);
+    return uContentTexture.eval(vec2((u - uScrollX) * viewportWidth, (v - uScrollY) * viewportHeight));
+  }
+  // Genie, in display px: the rect L T R B the window is laid out in (R packs the corner radius
+  // above 4096), rows from its top (u 0) to its bottom (u 1) with center offset and width as
+  // fractions of its width, blended by u^0.5 or 1 - (1 - u)^0.5 (side by sign); the content's
+  // full height is k × the rect's.
+  float sc = uInverseDistanceStretchedX;
+  vec2 t = vec2(uInverseDistanceStretchedY, uDistanceStretchedY);
+  vec2 p = c * sc + t;
+  float m = -uDistanceStretchedX;
+  float sg = m > 500. ? -1. : 1.;
+  float k = m > 500. ? m - 1000. : m;
+  float L = uScrollX * viewportWidth;
+  float T = uScrollY * viewportHeight;
+  float r = floor(uDistDiffX / 4096.);
+  float R = uDistDiffX - r * 4096.;
+  float B = uDistDiffY;
+  float W = R - L;
+  float H = B - T;
+  float u = clamp((p.y - T) / H, 0., 1.);
+  float f = sg > 0. ? sqrt(u) : 1. - sqrt(1. - u);
+  float cx = mix(uOverscrollX, uOverscrollY, f) - 10.;
+  float w = max(mix(viewportWidth, viewportHeight, f), .001);
+  float xs = ((p.x - L) / W - .5 - cx) / w + .5;
+  float dx = min(xs, 1. - xs) * w * W;
+  float dy = min(p.y - T, B - p.y);
+  float d = min(dx, dy);
+  if (dx < r && dy < r) d = r - length(vec2(r - dx, r - dy));
+  float a = clamp(d + .5, 0., 1.);
+  if (a <= 0.) return vec4(0.);
+  vec2 q = vec2(L + clamp(xs, 0., 1.) * W, T + u * H * k);
+  return uContentTexture.eval((q - t) / sc) * a;
+}
