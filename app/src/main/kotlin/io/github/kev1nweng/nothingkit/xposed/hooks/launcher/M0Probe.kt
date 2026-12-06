@@ -298,37 +298,92 @@ internal object M0Probe {
             icon.getLocationInWindow(at)
             it.offset(at[0], at[1])
         }
+        private val size = bounds.width()
+
+        /** The visible circle's side: `ClipIconView.mStartRevealRect` is the icon scaled by 0.92. */
+        private val visible = size * 0.92f
         private val screenW = root.width
         private val screenH = root.height
         private val setStretch = SurfaceControl.Transaction::class.java.getDeclaredMethod(
             "setStretchEffect", SurfaceControl::class.java, *Array(10) { Float::class.javaPrimitiveType },
         ).apply { isAccessible = true }
+        private val setMatrix = SurfaceControl.Transaction::class.java.getMethod(
+            "setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java,
+        )
         private val layer = SurfaceControl.Builder().setName("nk-m0-icon").setParent(window).setHidden(true)
             .setFormat(android.graphics.PixelFormat.RGBA_8888).build()
 
-        /** The launcher's own icon bitmap ([q] 1) or the app's adaptive icon drawn [q]× larger, at the top of a [tall] buffer. */
-        private fun buffer(q: Int, tall: Boolean): Pair<android.hardware.HardwareBuffer, Int> {
-            val side = bounds.width() * q
-            val h = if (tall) side * screenH / screenW else side
-            // Recorded and rendered by the GPU: the launcher's icon bitmaps are hardware bitmaps.
+        /** The launcher's own full-resolution icon (what drags and launches draw), unmasked. */
+        private val full: android.graphics.drawable.Drawable = run {
+            val component = activity.javaClass.getMethod("getActivityComponent").invoke(activity)
+            val loader = component.javaClass.getMethod("getIconLoader").apply { isAccessible = true }.invoke(component)
+            val m = loader.javaClass.declaredMethods.first { it.name == "getFullDrawable" && it.parameterCount == 5 }
+            val result = m.invoke(loader, icon.tag, size, size, false, null)
+            result.javaClass.getField("icon").get(result) as android.graphics.drawable.Drawable
+        }
+        private val adaptive = full as? android.graphics.drawable.AdaptiveIconDrawable
+
+        /** Draws [d]'s layers unmasked into [side]² at [inset] (fraction of the side, per edge), circle-clipped if [clip]. */
+        private fun render(side: Int, height: Int, inset: Float, clip: Boolean): android.graphics.Bitmap {
             val picture = android.graphics.Picture()
-            val c = picture.beginRecording(side, h)
-            val d: android.graphics.drawable.Drawable = if (q == 1) {
-                icon.javaClass.getMethod("getIcon").invoke(icon) as android.graphics.drawable.Drawable
-            } else {
-                val info = icon.tag
-                val intent = info.javaClass.getMethod("getIntent").invoke(info) as android.content.Intent
-                val raw = activity.packageManager.getActivityIcon(intent)
-                c.clipPath(android.graphics.Path().apply { addCircle(side / 2f, side / 2f, side / 2f, android.graphics.Path.Direction.CW) })
-                raw
+            val c = picture.beginRecording(side, height)
+            if (clip) {
+                val r = side * 0.46f
+                c.clipPath(android.graphics.Path().apply { addCircle(side / 2f, side / 2f, r, android.graphics.Path.Direction.CW) })
             }
+            val i = (side * inset).toInt()
+            val layers = if (adaptive != null) listOfNotNull(adaptive.background, adaptive.foreground) else listOf(full)
+            for (d in layers) {
+                val old = android.graphics.Rect(d.bounds)
+                d.setBounds(i, i, side - i, side - i)
+                d.draw(c)
+                d.bounds = old
+            }
+            picture.endRecording()
+            return android.graphics.Bitmap.createBitmap(picture, side, height, android.graphics.Bitmap.Config.HARDWARE)
+        }
+
+        /** The inset that makes the unmasked layers, cut to the visible circle, match the real icon. */
+        private val inset: Float by lazy {
+            val picture = android.graphics.Picture()
+            val c = picture.beginRecording(size, size)
+            val d = icon.javaClass.getMethod("getIcon").invoke(icon) as android.graphics.drawable.Drawable
             val old = android.graphics.Rect(d.bounds)
-            d.setBounds(0, 0, side, side)
+            d.setBounds(0, 0, size, size)
             d.draw(c)
             d.bounds = old
             picture.endRecording()
-            val hw = android.graphics.Bitmap.createBitmap(picture, side, h, android.graphics.Bitmap.Config.HARDWARE)
-            return hw.hardwareBuffer to side
+            val real = android.graphics.Bitmap.createBitmap(picture, size, size, android.graphics.Bitmap.Config.HARDWARE)
+                .copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            var best = 0f
+            var bestErr = Double.MAX_VALUE
+            var f = -0.30f
+            while (f <= 0.12f) {
+                val cand = render(size, size, f, true).copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                val e = error(real, cand)
+                if (e < bestErr) { bestErr = e; best = f }
+                f += 0.005f
+            }
+            LauncherTrace.write("m0#4 fit: adaptive=${adaptive != null} inset $best error ${"%.2f".format(bestErr)}/255")
+            best
+        }
+
+        /** Mean channel difference inside the visible circle, 3 px in from its edge. */
+        private fun error(a: android.graphics.Bitmap, b: android.graphics.Bitmap): Double {
+            val r = size * 0.46f - 3f
+            val cx = size / 2f
+            var sum = 0L
+            var n = 0
+            for (y in 0 until size step 2) for (x in 0 until size step 2) {
+                val dx = x - cx
+                val dy = y - cx
+                if (dx * dx + dy * dy > r * r) continue
+                val p = a.getPixel(x, y)
+                val q = b.getPixel(x, y)
+                sum += Math.abs((p shr 16 and 255) - (q shr 16 and 255)) + Math.abs((p shr 8 and 255) - (q shr 8 and 255)) + Math.abs((p and 255) - (q and 255))
+                n += 3
+            }
+            return sum.toDouble() / n
         }
 
         private fun find(v: View): View? {
@@ -341,28 +396,28 @@ internal object M0Probe {
             return null
         }
 
-        private class Step(val name: String, val q: Int, val tall: Boolean, val scale: Float, val genie: android.graphics.RectF?, val bottomRow: Float = 1f)
+        /** [rect]: the genie's rect (the visible square at its top); [q] the source resolution. */
+        private class Step(val name: String, val rect: android.graphics.RectF?, val q: Int = 1, val bottomRow: Float = 1f)
 
         private val steps: List<Step> by lazy {
-            val w = bounds.width().toFloat()
-            fun tall(width: Float) = android.graphics.RectF((screenW - width) / 2f, 300f, (screenW + width) / 2f, 300f + width * 3.2f)
+            val cx = bounds.exactCenterX()
+            val cy = bounds.exactCenterY()
+            fun square(scale: Float) = (visible * scale / 2f).let { android.graphics.RectF(cx - it, cy - it, cx + it, cy + it) }
+            val w = visible * 3f
+            val tall = android.graphics.RectF((screenW - w) / 2f, 300f, (screenW + w) / 2f, 300f + w * 2.1f)
             listOf(
-                Step("real icon", 0, false, 0f, null),
-                Step("layer 1x", 1, true, 1f, null),
-                Step("bitmap 2x", 1, true, 2f, null),
-                Step("bitmap 3x", 1, true, 3f, null),
-                Step("bitmap 4x", 1, true, 4f, null),
-                Step("adaptive 2x", 3, true, 2f, null),
-                Step("adaptive 3x", 3, true, 3f, null),
-                Step("adaptive 4x", 3, true, 4f, null),
-                Step("genie tall, screen-ratio buffer", 3, true, 0f, tall(w * 3f)),
-                Step("genie tall, square buffer", 3, false, 0f, tall(w * 3f)),
-                Step("genie narrowing", 3, true, 0f, tall(w * 3f), 0.35f),
+                Step("real icon", null),
+                Step("square source 1x", square(1f)),
+                Step("square source 1x from 4x", square(1f), q = 4),
+                Step("square source 4x from 4x", square(4f), q = 4),
+                Step("genie tall", tall, q = 4),
+                Step("genie narrowing", tall, q = 4, bottomRow = 0.35f),
             )
         }
 
         fun start() {
-            LauncherTrace.write("m0#4 icon ${icon.javaClass.simpleName} bounds $bounds screen ${screenW}x$screenH")
+            LauncherTrace.write("m0#4 icon bounds $bounds full ${full.javaClass.simpleName} ${full.intrinsicWidth}px")
+            inset
             safeStep(0)
         }
 
@@ -376,33 +431,27 @@ internal object M0Probe {
                 return
             }
             val s = steps[i]
-            if (s.q == 0) {
+            val e = s.rect
+            if (e == null) {
                 t.setVisibility(layer, false)
             } else {
-                val (buf, side) = buffer(s.q, s.tall)
-                t.setBuffer(layer, buf)
+                // The whole icon square (bleed included), its visible square spanning the rect's width from its top.
+                val side = size * s.q
+                val scale = e.width() / (visible * s.q)
+                val height = (side * screenH / screenW)
+                t.setBuffer(layer, render(side, height, inset, false).hardwareBuffer)
+                val bleed = (size - visible) / 2f * s.q * scale
                 val m = Matrix()
-                if (s.genie == null) {
-                    // Uniform scale about the icon's center.
-                    val k = s.scale * bounds.width() / side
-                    m.setScale(k, k)
-                    m.postTranslate(bounds.exactCenterX() - side * k / 2f, bounds.exactCenterY() - side * k / 2f)
-                    setStretch.invoke(t, layer, 1f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f)
-                } else {
-                    val e = s.genie
-                    val k = e.width() / side
-                    m.setScale(k, k)
-                    m.postTranslate(e.left, e.top)
-                    val clamp = ((e.width() - 2f) / e.height()).coerceIn(0f, 1f)
-                    val radius = (e.width() / 2f).toInt().coerceAtMost(255)
-                    setStretch.invoke(t, layer, 1f, s.bottomRow, 10f, 10f, -(2000f + clamp), 1f, e.left, e.top, e.right + 4096f * radius, e.bottom)
-                }
-                SurfaceControl.Transaction::class.java.getMethod("setMatrix", SurfaceControl::class.java, Matrix::class.java, FloatArray::class.java)
-                    .invoke(t, layer, m, FloatArray(9))
+                m.setScale(scale, scale)
+                m.postTranslate(e.left - bleed, e.top - bleed)
+                setMatrix.invoke(t, layer, m, FloatArray(9))
+                // Rows below the visible square repeat its last row; the shader's corners make the circle.
+                val clamp = ((e.width() - 1f) / e.height()).coerceIn(0f, 1f)
+                val radius = (e.width() / 2f).toInt().coerceAtMost(4000)
+                setStretch.invoke(t, layer, 1f, s.bottomRow, 10f, 10f, -(2000f + clamp), 1f, e.left, e.top, e.right + 4096f * radius, e.bottom)
                 t.setLayer(layer, Int.MAX_VALUE).setVisibility(layer, true)
             }
-            icon.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType).invoke(icon, s.q == 0)
-            // Lands with the frame that hides the real icon.
+            icon.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType).invoke(icon, e == null)
             vri.javaClass.getMethod("applyTransactionOnDraw", SurfaceControl.Transaction::class.java).invoke(vri, t)
             root.invalidate()
             LauncherTrace.write("m0#4 step $i ${s.name}")
