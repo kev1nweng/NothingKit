@@ -49,10 +49,36 @@ internal object HomePeek {
      * Whether the icons still need the one-layer blur: they are shown or not yet faded out.
      * [LauncherBlurGate] leaves it for the tip or the cards only after.
      */
-    val holdsOneLayer get() = active && (target > 0f || shown > 0f)
+    val holdsOneLayer get() = active && (target > 0f || shown > 0f) || homeRelease
+
+    /**
+     * Released home, until the swipe home is over: the icons stay on the one-layer blur though
+     * RecentsView is still visible (alpha > 0 under a swipe slower than adb's). Leaving it at the
+     * release swapped the icons' blur for their own Gaussian `RenderEffect` (a flash as the close
+     * began) and took the flying icon off its lifted layer, so it landed without the genie's mask
+     * (its position jumped as it settled). [LauncherBlurGate] ends it once RecentsView is gone.
+     */
+    var homeRelease = false
+        private set
+
+    private val endHomeRelease = Runnable { homeRelease = false }
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /** The swipe home is over (RecentsView gone). */
+    fun homeReleaseDone() {
+        if (!homeRelease) return
+        homeRelease = false
+        main.removeCallbacks(endHomeRelease)
+    }
 
     /** Time (ms) until the icons are out, 0 when they are or are not fading out. */
-    fun outInMs(): Long = if (active && target == 0f && phase > 0f) (phase * FADE_MS).toLong() else 0L
+    fun outInMs(): Long = when {
+        !active -> 0L
+        // A verdict away from home waiting to settle ([AWAY_SETTLE_MS]): then the whole fade.
+        target == 1f && (attached || tip) -> AWAY_SETTLE_MS + FADE_MS.toLong()
+        target == 0f && phase > 0f -> (phase * FADE_MS).toLong()
+        else -> 0L
+    }
 
     /** Whether the icons are written by the gesture. */
     var active = false
@@ -79,6 +105,7 @@ internal object HomePeek {
     /** A swipe up from an app started over [launcher] (its [workspace] and [hotseat]). */
     fun begin(launcher: Any?, workspace: View?, hotseat: View?) {
         stop()
+        homeReleaseDone()
         val activity = launcher as? android.app.Activity ?: return
         views = listOfNotNull(workspace, hotseat)
         if (views.isEmpty()) return
@@ -108,6 +135,23 @@ internal object HomePeek {
     }
 
     /**
+     * A verdict away from home (the cards attached, the small-window tip) acts only once it has
+     * held for this long; back home acts at once. Nothing decides both on every move from the
+     * finger's height and speed, so a hand slowing near a threshold flips them within a few
+     * frames (cards attached for ≈120ms, the tip on and off in one): each flip faded the icons
+     * out and in, switched the one-layer blur (RackDefocus ↔ the icons' own Gaussian) and
+     * retargeted the zoom, and the home screen flickered.
+     */
+    private const val AWAY_SETTLE_MS = 150L
+
+    /** [homeRelease] ends by then anyway. */
+    private const val HOME_RELEASE_MAX_MS = 2000L
+
+    private val applyAway = Runnable {
+        if (active && !leaving && (attached || tip)) apply(true)
+    }
+
+    /**
      * The gesture was released toward [endTarget] (a `GestureEndTarget` name). Returns the icons'
      * alpha at the release, null if the gesture didn't write them.
      */
@@ -117,6 +161,9 @@ internal object HomePeek {
         val alpha = shown
         if (endTarget == "HOME") {
             stop()
+            homeRelease = true
+            main.removeCallbacks(endHomeRelease)
+            main.postDelayed(endHomeRelease, HOME_RELEASE_MAX_MS)
             // The window's landing rect is read from the icon right after: unzoomed, as Nothing
             // has it at a release (its zoom starts after, from where the icons are drawn).
             WallpaperZoomFollow.restForLanding()
@@ -132,8 +179,15 @@ internal object HomePeek {
     private var outFramed = false
 
     private fun retarget() {
-        target = if (attached || tip) 0f else 1f
-        WallpaperZoomFollow.setSwitcher(attached || tip)
+        val away = attached || tip
+        val d = decor
+        d?.removeCallbacks(applyAway)
+        if (!away || target == 0f || d == null) apply(away) else d.postDelayed(applyAway, AWAY_SETTLE_MS)
+    }
+
+    private fun apply(away: Boolean) {
+        target = if (away) 0f else 1f
+        WallpaperZoomFollow.setSwitcher(away)
         LauncherTrace.log { "peek target=$target attached=$attached tip=$tip" }
         outFramed = false
         decor?.postInvalidateOnAnimation()
@@ -184,6 +238,7 @@ internal object HomePeek {
         LauncherTrace.log { "peek stop shown=$shown" }
         active = false
         leaving = false
+        decor?.removeCallbacks(applyAway)
         observer?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
         decor?.viewTreeObserver?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
         observer = null

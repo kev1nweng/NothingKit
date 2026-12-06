@@ -390,7 +390,9 @@ internal object LauncherBlurGate {
             val base = baseField.get(controller) as android.view.SurfaceControl?
             // Icons shown under a swipe ([HomePeek]) keep it until they have faded out: leaving it
             // swaps their blur for their own Gaussian `RenderEffect` at once.
-            val on = wanted && base != null && base.isValid && (HomePeek.holdsOneLayer || !recentsShown(controller))
+            val recentsUp = base != null && recentsShown(controller)
+            if (!recentsUp) HomePeek.homeReleaseDone()
+            val on = wanted && base != null && base.isValid && (HomePeek.holdsOneLayer || !recentsUp)
             val current = overrideField.get(controller)
             val mine = current != null && current === anchor
             if (on != traceOn) {
