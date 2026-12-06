@@ -1,6 +1,6 @@
-# 桌面动画重写方案：过渡总控（Transition Director）v4.1
+# 桌面动画重写方案：过渡总控（Transition Director）v4.2
 
-> 状态：方案 v4，待你审阅，尚未改代码。经过四轮对抗式审查（报告 14–17）。
+> 状态：方案已批准，M0 进行中（8 项实验有结论，见报告 18），M1 的纯核心在写。经过四轮对抗式审查（报告 14–17）。手机上的行为还没有改。
 >
 > 依据：`docs/motion-research/` 下 05–16 号报告。05 iOS 架构；06 AOSP 架构；07 其他厂商；08 工程文献；09–11 三份逐项审计；12 ColorOS 反编译；13 iOS 落位测量；14 可行性审查；15 预演审查；16 对 v3 的复审。文中 `[14 §1b]` 这类标注指向报告章节。
 >
@@ -27,6 +27,20 @@
 | 先接管 Blur | 会比现在差：它依赖 HomeAlpha 和卡片门控 [14 §11、15 §8] | **HomeAlpha、Tip、卡片门控先行** |
 
 **v4 → v4.1**（一致性检查之后 [17]）：修正了"驻留"的条件（被盖住时 launcher 通常已回到静止状态）；给 `Unmanaged` 定了产生和结束的时机；补了模糊在"接管"和"宿主"之间切换的规则；改了两个按设计必然超出的惯性化预算；统一了降级的说法；定义了关闭契约结束后再点同一图标的情况。
+
+**v4.1 → v4.2**（M0 真机实验之后 [18]）：
+
+| v4.1 的说法 | 实验结果 | v4.2 |
+|---|---|---|
+| 取消时等 2 帧看有没有后继标记；"先后不定" | 50 次打断顺序固定：先取消（主线程），3–14ms 后才是起始事务（binder），recents 开始再晚 17–59ms | "取消时没有标记"是常态。等 50ms；等待期间快照继续外推（§2.3） |
+| 活动期间一律 `applyTransactionOnDraw` | 点图标约 190ms 后 launcher `onStop`，打开飞行的后 70 帧左右 launcher 根本不绘制 | 提交方式按"launcher 这一帧是否真的绘制"选，切换时先冲刷（§2.5） |
+| `RecentsAttached` 从接口默认方法取 | hook 从不触发 | 改 hook 调用方（§2.2） |
+| 飞行的空壳按"被接管的 leash"过滤 | 做得到，118–152 次写入全部吞掉，飞行正常结束。但 `forSurface` 也经过模糊层、launcher 窗口、壁纸 | 按图层身份过滤，不按名字（§5.1） |
+| 事件都在主线程到达 | 启动的开始和取消在 binder 线程到达 | EventTaps 统一投递到主线程，带到达时刻（§2.2） |
+| 探针和守卫各自 hook | 同一个方法上模块的第二个 hook 不触发（原因未查明） | 每个方法只装一个 hook，内部分发（§6.1） |
+| FrameDriver 的位置待验证 | 模块注册的 `CALLBACK_INSETS_ANIMATION` 每帧都跑，顺序 输入→动画→**我们**→遍历；Nothing 的后台门控对 launcher 恒为假 | 定下来，不需要 pre-draw 的备选 |
+
+另外把三个已测量的旧实现缺陷写成了验收指标（§8.2）。
 
 **v3 → v4**（第三轮复审之后 [16]）：
 
@@ -100,7 +114,7 @@
 
 ### 2.2 事件与 hook 点
 
-下表是事件和它的来源。"小"表示方法只有几条语句，后台 dexopt 后可能被内联，必须改 hook 它的调用方或对调用方去优化。依据是 [11 §3] 和 [14 §6]。标"待定"的是 M0 要在真机上确认的。所有方法体都在主线程执行，除非另有说明。按 lambda 名字 hook 一律禁止，因为名字随构建变化。
+下表是事件和它的来源。"小"表示方法只有几条语句，后台 dexopt 后可能被内联，必须改 hook 它的调用方或对调用方去优化。依据是 [11 §3] 和 [14 §6]。标"待定"的是 M0 要在真机上确认的。方法体在主线程执行，除非另有说明；M0 确认在 binder 线程到达的有：启动 runner 的 `onAnimationStart` / `onAnimationCancelled`、起始事务、返回手势的回调。EventTaps 把它们连同到达时刻投递到主线程，核心只在主线程 `step`。按 lambda 名字 hook 一律禁止，因为名字随构建变化。
 
 | 事件 | 来源 | 注意 |
 |---|---|---|
@@ -108,23 +122,23 @@
 | `AppSwipeStart(taskId, continued)` | `AbsSwipeUpHandler.onGestureStarted(boolean)` | 多任务键也会合成调用它 |
 | `HomeSwipeStart` / `HomeSwipeEnd` | `AbstractStateChangeTouchController.onDragStart`（按类过滤，动画中途会再次调用）；`NoButtonQuickSwitchTouchController` 的 `onDragStart(boolean)` / `onDragEnd(PointF)`（不是子类，签名不同） | 基类的 `onDragEnd` 没反编译出来，并且有子类跳过 `super`。结束改用 `StateTransition` 兜底 |
 | `SwipeSample(eventTime, …)` | 拖动时守卫处采样到的宿主写入（§5.1）；`updateDisplacement` 是"小"方法，不用 | 时间用 MotionEvent 时间；最后一个样本超过 40ms 视为速度 0 |
-| `PauseChanged` | `MotionPauseDetector` 的监听 | 宿主里是编号的匿名类，编号会变；改 hook `MotionPauseDetector` 一侧。待定 |
+| `PauseChanged` | `MotionPauseDetector.updatePaused` | 宿主的监听是编号的匿名类，编号会变，所以 hook 探测器一侧。每个样本触发两次，EventTaps 按值去重 [18] |
 | `TipState(bits)` | `NTLauncher.setTipsViewState(int)` | |
-| `RecentsAttached(b)` | `BaseContainerInterface$AnimationFactory.setRecentsAttachedToAppWindow` | 接口默认方法，hook 是否经由实现类触发**待定**（M0 实验） |
+| `RecentsAttached(b)` | `BaseActivityInterface$DefaultAnimationFactory.onAttachedToWindowStateUpdated` | 接口默认方法 `setRecentsAttachedToAppWindow` 上的 hook 从不触发（实验 8），所以取它的调用方 |
 | `SwipeRelease(v)` | `AbsSwipeUpHandler.onGestureEnded` | 只表示手指抬起，不带终点 |
-| `EndTarget(t, windowMode)` | `GestureState.setEndTarget` 的 2 参数重载（1 参数的是"小"方法） | 每次手势最多调用三次；允许重复和改变 |
+| `EndTarget(t, windowMode)` | `GestureState.setEndTarget` 的 2 参数重载 | 1 参数的重载在 `speed-profile` 下不触发（已内联）。每次手势最多调用三次；允许重复和改变 |
 | `SwipeCancel`、`HandlerInvalidated`、`ConsumerSwitched` | `onGestureCancelled`、`invalidateHandler`、`onConsumerAboutToBeSwitched` | |
 | `RecentsAnimStart` / `Canceled` / `Failed` | `onRecentsAnimationStart`、`onRecentsAnimationCanceled`、`cleanUpOnFailedRecentsAnimation(String)` | 超时那个方法是"小"方法，用后者 |
 | `RecentsFinishSent(toLauncher)` / `RecentsFinishCommitted` | `RecentsAnimationController.finishController`（5 参数）；往 `mPendingFinishCallbacks` 加回调 | 第一个参数是"回到 launcher" |
 | `LaunchRequested(view, slot)` | `QuickstepTransitionManager.getActivityLaunchOptions` | 只是构造启动参数：会被调用两次，小部件、卡片、从不播动画的启动也会调。只登记意图 |
-| `LaunchStarted(taskId, leash)` | `NTAppLaunchAnimationRunner.onAnimationStart`；并行多开走 `startOpenAppAnim` 和 `y8.e.e` | 有几条提前退出的分支不播动画 |
+| `LaunchStarted(taskId, leash)` | `NTAppLaunchAnimationRunner.onAnimationStart`；并行多开走 `startOpenAppAnim` 和 `y8.e.e` | binder 线程到达。有几条提前退出的分支不播动画。双击会在第一条 `Open` 还活着时再来一次：同一任务的重复开始只更新 leash，不新建记录 |
 | `LaunchEnded` | `AnimationResult.setAnimation` 的 5 参数重载里登记的结束 | `finish` 是私有的"小"方法，不用 |
 | `UncalledLaunch` | 合成事件：`ActivityFlags` 显示 launcher 不再处于启动状态，而此时没有任何 `Open` 记录或待定意图 | 对应无图标启动（通知、部分快捷方式）。产生一条 `Unmanaged(正在打开)`，随即因"被盖住"结束 |
 | `LaunchAborted` | `y8.e.B`（"onStartAppAbort"）和 runner 里传 null 动画的分支 | 没有它，待定的记录会泄漏 |
-| `CloseStarted(kind, taskId, slot, v)` | `getClosingWindowAnimators`（按键、返回提交）；`getWindowAnimationToHomeInternal`（上滑，私有，每个目标调一次） | 打开还是关闭由这些工厂方法决定 |
+| `CloseStarted(kind, taskId, slot, v)` | `getClosingWindowAnimators`（按键、返回提交）；`SwipeUpAnimationLogic.getWindowAnimationToHomeInternal`（上滑，私有，每个目标调一次；不在 `AbsSwipeUpHandler` 里） | 打开还是关闭由这些工厂方法决定 |
 | `BackDragStart` / `Commit` / `CancelFinished` / `Finished` | `LauncherBackAnimationController` 的 `tryStartBackAnimation`（最多进两次）、`startTransition`、`onCancelFinished`、`finishAnimation` | 都是私有方法；回调先到 binder 线程再投递到主线程 |
 | `StateTransition(from, to, animated)` / `StateSettled` | `StateManager.onStateTransitionStart` / `End`、`createAtomicAnimation`、`goToStateAnimated` | 这个类被三种容器共用，按容器过滤；取消和整理模式下没有 End |
-| `FlightEndRequested` / `FlightCanceled` / `FlightReversed` | `RectFSpringAnim.end` / `cancel` / `reverseToOpen` | `cancel()` 不会通知取消，所有成功监听都会收到"成功" |
+| `FlightEndRequested` / `FlightCanceled` / `FlightReversed` | `RectFSpringAnim.end` / `cancel` / `reverseToOpen` | `cancel()` 不会通知取消，所有成功监听都会收到"成功"。正常跑完的打开飞行**不调用** `end()`：飞行的结束以 `LaunchEnded` 和我们自己的到位判断为准，不等这个事件。启动被打断时的顺序是 `putData` → `end` → `cancel` |
 | `LeashAttached(taskId, gen, snapshotVersion)` / `LeashInvalid` | 起始事务 hook（§2.3）；Sink 的有效性检查 | |
 | `TransactionCommitted(seq)` | SurfaceSink | 带超时 |
 | `PageScroll`、`SlotGone`、`Rebound`、`IconDragStart`、`ThumbGather` | 桌面内容变化；`ThumbReachHook` 开始聚拢 | 影响图标部分 |
@@ -174,6 +188,7 @@
 - hook 读到快照后，**当场为这个任务标记"有后继"**，并记下它用的快照版本。
 - 主线程随后处理 `LeashAttached` 时，从 hook 用过的那个版本重新定基，不从通道的当前状态定基。否则快速飞行时两者相差几十到上百像素，新 leash 会跳一下。
 - 起始事务和主线程第一次写入之间，新 leash 是静止的（原生也是这样）。这一点接受。
+- **取消之后快照不停**。M0 测得顺序固定：取消在前，起始事务在 3–14ms 之后（中位 5ms）才来读快照 [18 实验 10]。所以取消时窗口状态不冻结，核心继续按取消瞬间的值和速度外推并发布快照，直到后继接上或等待到期。否则起始事务画的是取消那一刻的旧位置，比屏幕上最后一帧落后一帧多。
 - Sink 每次写入前检查 leash 是否有效；`TransactionCommitted` 带超时。
 - leash 比较用 `isSameSurface`。
 - 每帧一个事务，外加每个后继 leash 的起始事务。
@@ -183,8 +198,8 @@
 | 事件 | 做什么 |
 |---|---|
 | `FlightEndRequested` | 契约同步完成；画面不变，视觉继续 |
-| `FlightCanceled`，起始事务 hook 已为这个任务标记后继 | 运动状态交给后继 |
-| `FlightCanceled`，没有标记 | 等一个有界的时间（先定 2 帧）看标记是否出现。启动的取消和 recents 的开始是两条独立投递的消息，先后不定。之后仍没有，窗口状态 `jump("leash lost")` 到这个类型的终态 |
+| `FlightCanceled`，没有标记 | **这是正常情况**（50 次打断全部如此）。窗口状态进入"等后继"：继续外推，等 50ms（实测最晚 14ms）。标记出现就把运动状态交给后继；到期仍没有，`jump("leash lost")` 到这个类型的终态 |
+| `FlightCanceled`，起始事务 hook 已为这个任务标记后继 | 实测没有出现过，仍然支持：运动状态直接交给后继 |
 | `RecentsAnimCanceled` / `Failed` | 同上，并且手势区域回到"无" |
 
 **其他规则**：
@@ -297,13 +312,15 @@ BackDrag
 - 事件时间和运动时间之间只有一处换算。
 - 系统动画缩放：运动时钟除以缩放系数。系数为 0 时所有 `animTo` 退化为 `jump`。
 
-**FrameDriver 的位置**：Choreographer 的 `CALLBACK_INSETS_ANIMATION`，在所有 animator 之后、同帧绘制之前 [14 §5a]。M0 验证。Nothing 在 Choreographer 和 ViewRootImpl 里有一个按后台状态跳帧的门控（`getBgStatus()`），什么时候为真要先在真机上摸清。
+**FrameDriver 的位置**：Choreographer 的 `CALLBACK_INSETS_ANIMATION`。M0 已验证 [18 实验 1、2]：模块注册的回调每帧都跑，一帧的顺序是 输入 → 动画（框架 animator、androidx 弹簧）→ **我们** → 遍历（pre-draw、绘制）→ 提交；回调里 invalidate 的根视图同帧绘制。Nothing 在 Choreographer 和 ViewRootImpl 里按后台状态跳帧的门控（`getBgStatus()`）对 launcher 在手势开始和飞行期间都是假，仍然每次唤醒时读一次，为真就记录并降级。
+
+**launcher 不绘制的帧**：点图标约 190ms 后 launcher 进入 `onStop`，此后打开飞行的大部分帧（约 70 帧）没有 pre-draw 和绘制，Choreographer 的回调照常跑。FrameDriver 不依赖绘制，但跟帧提交在这些帧上不会执行。
 
 **提交规则**：
 
-- 活动期间每帧都 invalidate launcher 根视图，事务一律用 `applyTransactionOnDraw` 跟随这一帧。
-- launcher 的图层无效时（已停止），用 `applyTransactionInOrder`。
-- 同一个图层不混用两种提交方式；必须切换时先冲刷。
+- 提交方式按 **launcher 这一帧会不会绘制**选，不按"是否活动"选。会绘制（已启动、根视图已附着、ViewRootImpl 没有停止）：invalidate 根视图，事务用 `applyTransactionOnDraw` 跟随这一帧。不会绘制（`onStop` 之后，或图层无效）：直接按序提交。
+- 同一个图层不混用两种提交方式。M0 实测混用 180 帧里出现 10 次次序颠倒，各自单用为 0 [18 实验 3]。
+- 模式切换只发生在 `onStop` / `onStart` 这两个边界，并且先冲刷：跟帧 → 直接时，把还挂着的跟帧事务合并进第一笔直接事务；直接 → 跟帧时，第一笔跟帧事务等上一笔直接事务的 `TransactionCommitted`（带超时）。
 - launcher 停止时丢弃挂起的跟帧事务。
 - 每个图层的写入带序号，`TransactionCommitted` 回报。
 
@@ -374,7 +391,7 @@ recentsAttached，或"已暂停且不能进小窗"     → 多任务
 
 **两种机制**（v3 只说了一种，而且那一种做不到 [16 a1]）：
 
-- **飞行**：对被接管的 leash，让 `SurfaceTransaction.forSurface` 返回宿主自带的空壳属性对象。Nothing 每帧的写入落进空壳，不到达事务。显示和层级由我们自己设置，因为空壳也会吞掉它们。
+- **飞行**：对被接管的 leash，让 `SurfaceTransaction.forSurface` 返回宿主自带的空壳属性对象。Nothing 每帧的写入落进空壳，不到达事务。显示和层级由我们自己设置，因为空壳也会吞掉它们。M0 已验证 [18 实验 11]：三次飞行分别吞掉 118、152、120 次写入，到达 leash 的矩阵写入为 0，飞行正常结束。`forSurface` 还会经过别的图层（模糊层、launcher 自己的窗口、壁纸的 leash），所以过滤用记录持有的 leash 做 `isSameSurface` 比较，不按名字、也不按"飞行期间的一切"。
 - **拖动**：在 `TaskViewSimulator.onBuildTargetParams` 之后。这里能拿到真实的属性对象和目标。读出宿主刚写的矩阵，采样；有偏移时把"矩阵 × 偏移"再写一次到同一个属性对象上。偏移在屏幕坐标系下后乘。按 `isSameSurface` 过滤，因为一个模拟器会写所有应用目标。
 
 **拖动时的速度**：来自上面那个采样点，时间用 MotionEvent 时间。宿主的写入也可能由 animator 或翻页触发，这时没有 MotionEvent，用帧时间。最后一个样本超过 40ms 视为速度 0。
@@ -383,7 +400,7 @@ recentsAttached，或"已暂停且不能进小窗"     → 多任务
 
 1. 新 leash 的起始事务带上屏幕上真实的状态（§2.3）。
 2. Nothing 自己的线性混合关掉。做法是在我们写完起始事务之后，清掉这个任务的打断数据。宿主的结束事务是否还需要这份数据，M0 确认。
-3. 偏移不为零期间，FrameDriver 每帧调一次宿主的 `applyScrollAndTransform()`。原生只在位移变化时才写窗口，手指不动时偏移会停止衰减，再动时跳一下。
+3. 偏移不为零期间，FrameDriver 每帧调一次宿主的 `applyScrollAndTransform()`。原生只在位移变化时才写窗口，手指不动时偏移会停止衰减，再动时跳一下。M0 已验证写入路径 [18 实验 12]：手指静止时偏移每 8ms 继续衰减；还没有用图层轨迹核对到屏的值，留到 M5。
 4. 偏移只能带矩阵。偏移存续期间，形变和透明度由我们在同一个采样点写：形变按自己的弹簧归零，透明度是宿主的值乘以我们的值。
 5. 偏移还没归零就松手去了多任务或回应用：记录变成 `Unmanaged`，偏移继续衰减到零再放手；偏移不为零时卡片不入场。
 
@@ -552,6 +569,7 @@ Icons（图标可见；有模糊时是 Layered） ⇄ Empty（都不可见，可
 - **接管阶段：拦下并记入账本。**
 - 守卫的状态由区域状态决定，只在阶段边界切换，并且在 `step` 里同步切换。
 - **探针和守卫用同一个 hook**：这个 hook 失效（被内联、改名）时，事件和接管一起消失，行为退回原生，不会出现"事件没了但守卫还在吞"。[15 §7.2]
+- **每个方法全模块只装一个 hook**，在里面分发给探针、守卫和还没删掉的旧功能。M0 里同一个方法上的第二个 hook（`RectFSpringAnim.end` / `onUpdate`）没有触发过，原因没查明 [18]；在查明之前不依赖多个 hook 的叠加。安装处登记"方法 → 持有者"，重复登记是启动时的错误。
 
 ### 6.2 宿主真值账本、驻留与静止对账
 
@@ -666,6 +684,13 @@ Icons（图标可见；有模糊时是 Layered） ⇄ Empty（都不可见，可
 - **场景脚本**用真实触摸轨迹回放，不用匀速的 `input swipe`。场景包括：快甩回桌面（上、中、下三排图标）；人手速度先快后慢地回桌面；在阈值附近犹豫后回桌面；上滑停住进多任务再回桌面；清空多任务；关闭中点另一个图标或同一个图标；启动中上滑打断；进多任务的各条路径；文件夹、拖动图标、抽屉。另外加上：从文件夹、抽屉、小部件、通知启动；快速切换；预测性返回；三键导航；分屏；横屏应用；温控关模糊；动画缩放 0 和 5；锁屏进应用；以及其他 launcher hook 开着时的情况（单手聚拢、Lucent 主题、抽屉模糊开和关）。
 - **独立判据**：SurfaceFlinger 的图层轨迹按 vsync 和我们的每帧日志对账，区分"值算错了"和"帧晚了"，也用来核对事务顺序。
 - **录屏检测**保留作为最后一道。
+- **三个已测量的旧缺陷作为验收指标** [18]。指标都按帧从录屏算，场景用触摸回放：
+
+| 缺陷（旧实现） | 测到的数值 | 通过标准 | 对应步骤 |
+|---|---|---|---|
+| 松手瞬间背景抽动 | 背景梯度能量 0.77 → 0.85 → 0.80，左下条带亮度 153.8 → 166–179 → 158–164 | 松手前后 5 帧内，梯度能量和条带亮度相邻帧的变化不反号超过一次，且不超过前 5 帧平均变化的 2 倍 | M3、M4 |
+| 松手后约 0.4 秒模糊方式切换可见 | 梯度能量一帧内 0.63 → 1.19 | 方式切换的那一帧，梯度能量相邻帧变化 ≤ 5% | M3 |
+| 慢速进多任务时卡片是模糊的 | 判定为多任务之后 257ms 才离开单层模糊 | 卡片可见量 > ε 的每一帧，卡片区域不在模糊层下（图层轨迹核对） | M2、M3 |
 
 ### 8.3 自检、降级、安全模式
 
@@ -762,7 +787,7 @@ Icons（图标可见；有模糊时是 Layered） ⇄ Empty（都不可见，可
 
 M5 不拆成几个分别发布的小步。原因是窗口和图标是同一个画面的两半：关闭归新路径、打开归旧路径的中间版本里，点正在关闭的图标反向重开时，窗口要从新记录交给旧的打开路径，两套速度来源、两套图标规则，比现在更容易出问题。[16 i1–i2]
 
-M0 和 M1 都不改变手机上的行为。**手机接回来之后的第一件事是 M0。** 在那之前可以先做的只有 M1 里不依赖真机的部分：弹簧数学、通道、时钟、日志骨架、测试框架。区域的转移表要等 M0 的结果，因为有几行事件的来源还待定。
+M0 和 M1 都不改变手机上的行为。M0 里事件来源的待定项已经定下来（实验 8、9、10），所以区域和转移表可以在电脑上先写。剩下的 M0 实验（4–7、13–16、18、20、21）都属于 M2 之后的通道，不挡 M1；M0 的其余杂项（DexKit 查询、零风险删除、基线采集）等手机接回来再做。
 
 ## 12. 风险
 
@@ -806,7 +831,7 @@ M0 和 M1 都不改变手机上的行为。**手机接回来之后的第一件�
 
 ## 附录 B：M0 的真机实验
 
-每项都有通过标准和不通过时的做法。结果决定方案对应的章节是否要改。
+每项都有通过标准和不通过时的做法。结果决定方案对应的章节是否要改。结果的细节在报告 18；表后是状态。
 
 | # | 实验 | 通过标准 | 不通过时 | 影响章节 |
 |---|---|---|---|---|
@@ -831,3 +856,19 @@ M0 和 M1 都不改变手机上的行为。**手机接回来之后的第一件�
 | 19 | iOS 第二段录屏：dock 图标、远角图标的关闭落位 | 与 [13] 的结论一致 | 重新定落位目标 | §5.1 |
 | 20 | 清掉打断数据后，宿主的结束事务是否正常 | 正常 | 只关掉混合，保留数据 | §5.1 |
 | 21 | 推迟宿主的两次调用（活动卡片压到模糊层下、相邻卡片吸附）到方式切换之后 | 推迟后宿主行为正常，卡片入场不受影响 | 改为先切换方式、再让图标淡出在窗口遮挡下完成 | §5.5 |
+
+**状态**（v4.2）：
+
+| # | 状态 | 结论 |
+|---|---|---|
+| 1 | 通过 | 门控对 launcher 恒为假 |
+| 2 | 通过 | 每帧都跑，位置在动画之后、遍历之前 |
+| 3 | 结论明确 | 混用会颠倒，各自单用不会；规则保留并收紧（§2.5） |
+| 8 | 不通过 | 改 hook 调用方（§2.2） |
+| 9 | 放弃对比 | 未编译状态的对照没做成；`speed-profile` 下除接口默认方法和 1 参数 `setEndTarget` 外全部触发 |
+| 10 | 不通过原标准 | 顺序固定但与假设相反；§2.3 已改 |
+| 11 | 通过 | 飞行部分；按身份过滤 |
+| 12 | 通过 | 写入路径；到屏的值留到 M5 核对 |
+| 17 | 推迟 | 放到 M1 影子模式里用真实使用来统计 |
+| 19 | 通过 | iOS 27 模拟器；落位目标是静止槽位，中心沿运动方向过冲约 2pt，尺寸不过冲 |
+| 4–7、13–16、18、20、21 | 未做 | 需要手机 |
