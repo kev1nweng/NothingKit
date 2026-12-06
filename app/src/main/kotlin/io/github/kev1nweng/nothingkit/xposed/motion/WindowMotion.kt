@@ -325,9 +325,9 @@ class WindowMotion {
     private fun rows() = arrayOf(mid, plain, topRow, bottomRow)
 
     companion object {
-        private const val EPS_PX = 2.0
-        private const val EPS_RATIO = 4e-3
-        private const val NEAR_PX = 3.0
+        private const val EPS_PX = 0.5
+        private const val EPS_RATIO = 2e-3
+        private const val NEAR_PX = 1.0
 
         /** Stretch at [STRAIN_SPEED] px/s or faster: 8% longer along the motion, 7% narrower. */
         private const val STRAIN_MAX = 0.08
