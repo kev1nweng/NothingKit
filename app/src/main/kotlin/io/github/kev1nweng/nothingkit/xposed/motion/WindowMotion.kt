@@ -122,6 +122,7 @@ class WindowMotion {
         for (r in rows()) r.start(from, to, vx, vy, vw, t, params)
         w0 = from.width().toDouble()
         cx0 = from.centerX().toDouble()
+        top0 = from.top.toDouble()
         val tf = trailFactor()
         trailW.start(w0, vw, to.width().toDouble(), t, params.scale.response * tf, params.scale.damping)
         trailCx.start(cx0, vx, to.centerX().toDouble(), t, params.position.response * tf, params.position.damping)
@@ -156,6 +157,7 @@ class WindowMotion {
         val rvx = if (bottomTrails) bCxv else tCxv
         w0 = rw
         cx0 = rcx
+        top0 = rect.top.toDouble()
         trailW.start(rw, rvw, mid.w.target, t, params.scale.response, params.scale.damping)
         trailCx.start(rcx, rvx, mid.cx.target, t, params.position.response, params.position.damping)
         retarget(to, t, params)
@@ -211,6 +213,10 @@ class WindowMotion {
         bW = between(rowValue(bottomRow, trailW, mid.w.value, bottomRow.w.value, plain.w.value, wT), w0, wT).coerceAtLeast(1.0)
         var gt = lead(window.top.toDouble(), topRow.top, plain.top, topT).toFloat()
         var gb = lead(window.bottom.toDouble(), bottomRow.bottom, plain.bottom, bottomT).toFloat()
+        // The content hangs from the top edge: trailing, it may lag but never back away from its
+        // target (an app opening from the upper half sank below its place, then slid up). The
+        // bottom edge may (iOS: it first rises with the window).
+        if (topRow.factor > 1.0) gt = between(gt.toDouble(), top0, topT).toFloat()
         if (gb < gt + 1f) {
             val c = (gt + gb) / 2f
             gt = c - 0.5f
@@ -248,6 +254,7 @@ class WindowMotion {
 
     /** The window's width and center when the flight (or its last turnaround) started. */
     private var w0 = 0.0
+    private var top0 = 0.0
     private var cx0 = 0.0
 
     /** [window]'s value scaled toward [target] by the fast row's remaining share of the plain row's. */

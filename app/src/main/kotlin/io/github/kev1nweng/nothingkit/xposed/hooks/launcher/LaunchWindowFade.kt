@@ -97,9 +97,31 @@ internal object LaunchWindowFade {
         ctx.module.hook(update).intercept { chain ->
             val result = chain.proceed()
             val fiv = chain.thisObject
-            if (!isOpening.getBoolean(fiv)) return@intercept result
+            val genie = FluidWindowHook.iconUnderGenie
+            if (!genie && !isOpening.getBoolean(fiv)) return@intercept result
             val cv = clipOf.get(fiv) as? View ?: return@intercept result
             if (!adaptive.getBoolean(cv)) return@intercept result
+            if (genie) {
+                // Both ways under the genie: the icon's visible square, square corners (the
+                // genie's mask rounds them and its shader extends the last row; Nothing's circle
+                // → rounded-rect morph cut through the glyph). `FluidWindowHook` lays the view out
+                // so this square spans the genie's rect.
+                val from = start.get(cv) as Rect
+                rect.set(from)
+                if (cv.width > 0) FluidWindowHook.iconInset = from.left.toFloat() / cv.width
+                val holder = own ?: newWrapper.newInstance().also { own = it }
+                val path = pathOf.invoke(holder) as Path
+                path.rewind()
+                path.addRect(rect, Path.Direction.CW)
+                clipPath.set(cv, holder)
+                // Its outline clip too (`mOutline` rounded by the window's radius, half the
+                // icon at the end of a close): the last row sat on that circle's bottom, and the
+                // extension below it was a thin stick.
+                radius.setFloat(cv, 0f)
+                cv.invalidateOutline()
+                cv.invalidate()
+                return@intercept result
+            }
             val out = outline.get(cv) as Rect
             val from = start.get(cv) as Rect
             val r = radius.getFloat(cv)

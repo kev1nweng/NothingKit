@@ -37,6 +37,13 @@ internal object LaunchIconLift {
         get() = if (lifted != null) surface?.takeIf { it.isValid } else null
 
     /**
+     * The floating icon is drawn by the layer alone (it drew it, the launcher window no longer
+     * does), so the layer's genie masks every copy of it on screen.
+     */
+    val drawnByLayer: Boolean
+        get() = lifted != null && proxyReady && liftedSurface != null
+
+    /**
      * The anchor / window surface the layer is placed against. The one-layer blur re-creates its
      * anchor when the window's layer changes (a launch can stop the launcher, whose surface is
      * then replaced mid-animation): placed relative to a released anchor, the layer vanished

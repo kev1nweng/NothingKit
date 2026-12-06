@@ -85,7 +85,32 @@ object FluidWindowHook : Hook {
      * it onto is the shape's envelope.
      */
     private var sfGenie = false
-    private var genieActive = false
+    /**
+     * The launch icon's visible part inside the rect Nothing animates it to (an adaptive icon's
+     * bleed around it), per side as a fraction of the rect's width; read from `ClipIconView`'s
+     * `mStartRevealRect` (`LaunchWindowFade`). Under the genie the flight's icon end is the
+     * visible icon, which is what Nothing shows when it takes over at the end (the 236 px rect
+     * left a larger icon that snapped to the 218 px one).
+     */
+    @Volatile
+    var iconInset = 9f / 236f
+
+    private fun visibleIcon(r: RectF): RectF {
+        val d = r.width() * iconInset
+        return RectF(r.left + d, r.top + d, r.right - d, r.bottom - d)
+    }
+
+    /**
+     * The launch icon is drawn the iOS way (a square, its last row extended): the genie is on and
+     * only the lifted layer, which carries the genie, draws the icon. In the launcher window (the
+     * first frames, before the layer drew it) the square showed unmasked for a frame.
+     */
+    val iconUnderGenie: Boolean
+        get() = genieActive && LaunchIconLift.drawnByLayer
+
+    /** True while a flight's frame is dispatched with the genie on (listeners read it). */
+    var genieActive = false
+        private set
     private val genieShape = FloatArray(4)
     private var genieSign = 1f
     private var genieSurface: SurfaceControl? = null
@@ -243,6 +268,8 @@ object FluidWindowHook : Hook {
                 result
             }
         }
+        if (sfGenie) runCatching { squareLaunchIcon(ctx) }.onFailure { ctx.logError("Fluid window: icon keeps the rect's shape", it) }
+
         // setMatrix is tiny: keep the runners that call it from inlining it past the hook.
         listOf(
             "com.android.launcher3.remoteanimations.SpringAnimRunner" to "onUpdate",
@@ -327,7 +354,8 @@ object FluidWindowHook : Hook {
             val result = chain.proceed()
             val self = chain.thisObject
             flights[self]?.let { f ->
-                if (self in running) f.motion.retarget(RectF(targetRect.get(self) as RectF), now(), f.params)
+                val target = RectF(targetRect.get(self) as RectF)
+                if (self in running) f.motion.retarget(if (sfGenie && !f.opening) visibleIcon(target) else target, now(), f.params)
             }
             result
         }
@@ -386,9 +414,10 @@ object FluidWindowHook : Hook {
     }
 
     private fun newFlight(self: Any): Flight {
-        val from = RectF(startRect.get(self) as RectF)
-        val to = RectF(targetRect.get(self) as RectF)
+        var from = RectF(startRect.get(self) as RectF)
+        var to = RectF(targetRect.get(self) as RectF)
         val opening = to.width() * to.height() > from.width() * from.height()
+        if (sfGenie) if (opening) from = visibleIcon(from) else to = visibleIcon(to)
         // iOS measures the icon's row, the genie and the release against the screen, not the
         // window (a released swipe has already shrunk it).
         val window = screen()
@@ -565,7 +594,10 @@ object FluidWindowHook : Hook {
             val r = radius.roundToInt().coerceIn(0, 255)
             putGenie(t, sc, e, 1f, r)
             val icon = LaunchIconLift.liftedSurface
-            if (icon != null) putGenie(t, icon, e, 1f, r)
+            // The icon is drawn as a full square at the rect's top, unclipped (see the
+            // FloatingIconView hook and `LaunchWindowFade`; the shader rounds the corners): rows
+            // below the square repeat its last row.
+            if (icon != null) putGenie(t, icon, e, 1f, r, ((e.width() - 2f) / e.height()).coerceIn(0f, 1f))
         } else if (sc !in setThisFrame && stretched.remove(sc) && sc.isValid) {
             clearGenie(t, sc)
             LaunchIconLift.liftedSurface?.let { if (it !in setThisFrame && stretched.remove(it)) clearGenie(t, it) }
@@ -580,15 +612,45 @@ object FluidWindowHook : Hook {
      * for the row blend leaning to the bottom), unused, the rect with the corner radius packed
      * above 4096 into right.
      */
-    private fun putGenie(t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int) {
+    private fun putGenie(t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int, clamp: Float = -1f) {
         if (!sc.isValid) return
-        val m = if (genieSign > 0f) k else k + 1000f
+        val m = when {
+            clamp >= 0f -> (if (genieSign > 0f) 2000f else 3000f) + clamp
+            genieSign > 0f -> k
+            else -> k + 1000f
+        }
         setStretch.invoke(
             t, sc, genieShape[0], genieShape[2], genieShape[1] + 10f, genieShape[3] + 10f,
             -m, 1f, e.left, e.top, e.right + 4096f * radius, e.bottom,
         )
         stretched.add(sc)
         setThisFrame.add(sc)
+    }
+
+    /**
+     * iOS draws the launch icon width-fit at the top of the window's shape and extends its bottom
+     * row down the rest: the floating icon gets a square at the rect's top (its background no
+     * longer stretched over a tall capsule, its glyph no longer centered in it), and the genie
+     * shader repeats the square's last row below ([applyGenie]).
+     */
+    private fun squareLaunchIcon(ctx: HookContext) {
+        val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
+        val f = Float::class.javaPrimitiveType
+        val update = floating.getMethod(
+            "update", f, RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+        ctx.module.hook(update).intercept { chain ->
+            val r = chain.getArg(1) as? RectF
+            if (!iconUnderGenie || r == null || r.width() <= 0f) return@intercept chain.proceed()
+            // The icon's visible square spans the rect's width from its top; its bleed hangs
+            // outside (the genie's mask cuts it).
+            val side = r.width() / (1f - 2f * iconInset)
+            val left = r.centerX() - side / 2f
+            val top = r.top - iconInset * side
+            val args = chain.args.toTypedArray()
+            args[1] = RectF(left, top, left + side, top + side)
+            chain.proceed(args)
+        }
     }
 
     /** The genie's rect this frame (Nothing's current rect). */

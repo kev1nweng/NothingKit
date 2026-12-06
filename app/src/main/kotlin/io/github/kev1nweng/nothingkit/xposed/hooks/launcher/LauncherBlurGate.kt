@@ -283,13 +283,19 @@ internal object LauncherBlurGate {
                 "update", f, android.graphics.RectF::class.java, f, f, f, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             )
             ctx.module.hook(update).intercept { chain ->
-                val result = if (!active || !opening.getBoolean(chain.thisObject)) {
+                val fluid = FluidWindowHook.active && opening.getBoolean(chain.thisObject)
+                val result = if (fluid) {
+                    // Under the fluid window the icon stays opaque below the app (iOS), also when
+                    // Nothing hides it for a splash screen (`iconAlphaStart` 0: a cold start
+                    // showed the app fading in over nothing).
+                    val args = chain.args.toTypedArray()
+                    args[0] = 1f
+                    chain.proceed(args)
+                } else if (!active || !opening.getBoolean(chain.thisObject)) {
                     chain.proceed()
                 } else {
                     val args = chain.args.toTypedArray()
-                    // Under the fluid window the icon stays opaque below the app (iOS): crossfading
-                    // both left the app see-through mid-flight.
-                    args[0] = if (FluidWindowHook.active) 1f else 1f - LaunchWindowFade.openAlpha
+                    args[0] = 1f - LaunchWindowFade.openAlpha
                     chain.proceed(args)
                 }
                 lift(chain.thisObject as android.view.View)
