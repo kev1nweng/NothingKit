@@ -211,11 +211,13 @@ class WindowMotion {
         tW = between(rowValue(topRow, trailW, mid.w.value, topRow.w.value, plain.w.value, wT), w0, wT).coerceAtLeast(1.0)
         bCx = between(rowValue(bottomRow, trailCx, mid.cx.value, bottomRow.cx.value, plain.cx.value, cxT), cx0, cxT)
         bW = between(rowValue(bottomRow, trailW, mid.w.value, bottomRow.w.value, plain.w.value, wT), w0, wT).coerceAtLeast(1.0)
-        var gt = lead(window.top.toDouble(), topRow.top, plain.top, topT).toFloat()
+        // The content hangs from the top edge: trailing (an icon in the upper half), it keeps the
+        // window's own pace (lagging further, the whole app sat low, then slid up); the genie is
+        // its narrow, slower row.
+        var gt = lead(window.top.toDouble(), topRow.top, plain.top, topT, if (topRow.factor > 1.0) 1.0 else SLOW_CAP).toFloat()
         var gb = lead(window.bottom.toDouble(), bottomRow.bottom, plain.bottom, bottomT).toFloat()
-        // The content hangs from the top edge: trailing, it may lag but never back away from its
-        // target (an app opening from the upper half sank below its place, then slid up). The
-        // bottom edge may (iOS: it first rises with the window).
+        // Never backing away from its target either (the bottom edge may: iOS's first rises with
+        // the window).
         if (topRow.factor > 1.0) gt = between(gt.toDouble(), top0, topT).toFloat()
         if (gb < gt + 1f) {
             val c = (gt + gb) / 2f
@@ -258,9 +260,9 @@ class WindowMotion {
     private var cx0 = 0.0
 
     /** [window]'s value scaled toward [target] by the fast row's remaining share of the plain row's. */
-    private fun lead(window: Double, fast: Double, plain: Double, target: Double): Double {
+    private fun lead(window: Double, fast: Double, plain: Double, target: Double, cap: Double = SLOW_CAP): Double {
         val rest = plain - target
-        val share = if (abs(rest) < 1e-6) 0.0 else ((fast - target) / rest).coerceIn(0.0, SLOW_CAP)
+        val share = if (abs(rest) < 1e-6) 0.0 else ((fast - target) / rest).coerceIn(0.0, cap)
         return target + (window - target) * share
     }
 
