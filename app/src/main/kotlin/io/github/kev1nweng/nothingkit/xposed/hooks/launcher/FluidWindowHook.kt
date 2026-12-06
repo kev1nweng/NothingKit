@@ -554,6 +554,9 @@ object FluidWindowHook : Hook {
     private fun followIcon(self: Any, f: Flight, now: Long) {
         val rest = f.restTarget ?: RectF(targetRect.get(self) as RectF).also { f.restTarget = it }
         if (WallpaperZoomFollow.iconScale() == null) return
+        // Only while the icons come home: when the next launch zooms them out again, a close still
+        // landing chased them, never settled, and its floating icon stayed on its lifted layer
+        // (sharp above the blur, unzoomed) until the next gesture. Its target stays where it was.
         val lead = (f.params.position.response / Math.PI * 1e9).toLong()
         val s = WallpaperZoomFollow.iconScaleAt(now + lead) ?: return
         if (abs(s - f.targetScale) < 1e-4f) return

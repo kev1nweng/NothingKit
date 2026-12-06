@@ -312,9 +312,9 @@ internal object WallpaperZoomFollow {
     /** The icons' drawn scale while iOS's zoom holds them (about the display center), else null. */
     fun iconScale(): Float? = if (ios) targets.keys.firstOrNull()?.let { HomeScalePresenter.shown(it) } else null
 
-    /** Where [iconScale] will be at [timeNanos] (uptime), else null. */
+    /** Where [iconScale] will be at [timeNanos] (uptime), while the icons head home; else null. */
     fun iconScaleAt(timeNanos: Long): Float? =
-        if (ios) targets.keys.firstOrNull()?.let { HomeScalePresenter.predict(it, timeNanos) } else null
+        if (ios && towardHome) targets.keys.firstOrNull()?.let { HomeScalePresenter.predict(it, timeNanos) } else null
 
     /** A swipe's verdict changed: the app switcher ([on]: recents, the small-window tip) or not. */
     fun setSwitcher(on: Boolean) {
