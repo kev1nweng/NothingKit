@@ -9,6 +9,8 @@ import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
+import io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve
+import io.github.kev1nweng.nothingkit.xposed.motion.SpringParams
 import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
 import java.lang.reflect.Field
 import java.util.Collections
@@ -19,7 +21,9 @@ import kotlin.math.ln
 import kotlin.math.pow
 
 /**
- * Nothing Launcher's app window transitions, all switched to [DURATION_MS] with easeOutExpo:
+ * Nothing Launcher's app window transitions, all switched to [DURATION_MS] with easeOutExpo
+ * (with [FluidWindowHook] on, the shift releases, recents launches, home → recents, the drawer and
+ * recents reflow run its critically damped springs instead: [IOS_SYSTEM], [IOS_LAUNCH]):
  *
  * - App open (`NTQuickstepTransitionManager.getOpeningWindowSpringAnim`) and swipe to home
  *   (`AbsSwipeUpHandler.animateToProgressInternal` → `createWindowAnimationToHome`) move the window
@@ -207,6 +211,18 @@ object LauncherAnimExpoHook : Hook {
 
     private val TEN_LN2 = 10f * ln(2f)
 
+    /**
+     * With [FluidWindowHook] the launcher's remaining transitions run on its spring engine
+     * ([SpringCurve], critically damped like iOS's system motion) instead of [DURATION_MS] of
+     * easeOutExpo: [IOS_SYSTEM] is the pace of the fluid window's button close (releases to
+     * recents / back to the app, home → recents, the drawer, recents reflow), [IOS_LAUNCH] its
+     * opening scale (a recents card launching its app).
+     */
+    private val IOS_SYSTEM = SpringParams(1.0, 0.336 * FluidWindowHook.SPEED)
+    private val IOS_LAUNCH = SpringParams(1.0, 0.295)
+
+    private fun springs() = FluidWindowHook.active
+
     /** iOS's home screen opacity behind an app. */
     private const val IOS_HOME_ALPHA = 0.95f
     /**
@@ -319,6 +335,7 @@ object LauncherAnimExpoHook : Hook {
         if (slot.fade) return Timed(slot.from ?: current, target, rebase = false, soft = false, lead = true, fade = true)
         if (!slot.window && !slot.background) {
             // Recents reflow: the dismiss's own motion carries on.
+            if (springs()) return Timed(current, target, slot.rebase, soft = false, lead = false, ios = IOS_SYSTEM, startVelocity = velocity)
             return Timed(current, target, slot.rebase, soft = false, lead = false)
         }
         val momentum = android.os.SystemClock.uptimeMillis() <= momentumUntil
@@ -485,12 +502,22 @@ object LauncherAnimExpoHook : Hook {
                 val from = start ?: (animator.animatedValue as? Float) ?: 0f
                 // progress per ms, signed like the progress
                 val speed = (chain.getArg(3) as Float) * multiplier.getFloat(self)
-                val r = if (abs(end - from) > 1e-3f) ReleaseSpring(speed * 1000f / (end - from)) else ReleaseSpring(0f)
-                val total = DURATION_MS / 1000f
-                animator.apply {
-                    setFloatValues(from, end)
-                    duration = DURATION_MS
-                    interpolator = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
+                val rate = if (abs(end - from) > 1e-3f) speed * 1000f / (end - from) else 0f
+                if (springs()) {
+                    val c = SpringCurve(IOS_SYSTEM, rate.toDouble())
+                    animator.apply {
+                        setFloatValues(from, end)
+                        duration = c.durationMs
+                        interpolator = c
+                    }
+                } else {
+                    val r = ReleaseSpring(rate)
+                    val total = DURATION_MS / 1000f
+                    animator.apply {
+                        setFloatValues(from, end)
+                        duration = DURATION_MS
+                        interpolator = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
+                    }
                 }
             }
             result
@@ -521,12 +548,14 @@ object LauncherAnimExpoHook : Hook {
                 slots[ANIM_WORKSPACE_FADE] = homeFade
                 slots[ANIM_HOTSEAT_FADE] = homeFade
                 if (!(userControlled.invoke(cfg) as Boolean)) {
-                    durationField.setLong(cfg, if (open) ATOMIC_OPEN_MS else ATOMIC_CLOSE_MS)
+                    val c = if (springs()) SpringCurve(IOS_SYSTEM) else null
+                    durationField.setLong(cfg, c?.durationMs ?: if (open) ATOMIC_OPEN_MS else ATOMIC_CLOSE_MS)
+                    val curve: Interpolator = c ?: EaseOutExpo
                     @Suppress("UNCHECKED_CAST")
                     val array = interpolators.get(cfg) as Array<Interpolator?>
                     for (i in array.indices) {
                         val orig = array[i] ?: continue
-                        array[i] = if (i == 0) EaseOutExpo else Interpolator { orig.getInterpolation(easeOutExpo(it)) }
+                        array[i] = if (i == 0) curve else Interpolator { orig.getInterpolation(curve.getInterpolation(it)) }
                     }
                 }
                 result
@@ -771,9 +800,16 @@ object LauncherAnimExpoHook : Hook {
             if (target in SHIFT_RELEASES && finger != null && abs(to - from) > 1e-3f) runCatching {
                 val length = dragLength.getInt(chain.thisObject).toFloat()
                 if (length > 0f) {
-                    val r = ReleaseSpring(-finger.y / length * 1000f / (to - from))
-                    val total = DURATION_MS / 1000f
-                    args[3] = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
+                    val rate = -finger.y / length * 1000f / (to - from)
+                    if (springs()) {
+                        val c = SpringCurve(IOS_SYSTEM, rate.toDouble())
+                        args[2] = c.durationMs
+                        args[3] = c
+                    } else {
+                        val r = ReleaseSpring(rate)
+                        val total = DURATION_MS / 1000f
+                        args[3] = Interpolator { x -> if (x >= 1f) 1f else r.progress(x * total) }
+                    }
                 }
             }.onFailure { ctx.logError("Shift release keeps easeOutExpo", it) }
             // Read when the window springs start, after the launcher adjusted it for the orientation.
@@ -959,8 +995,14 @@ object LauncherAnimExpoHook : Hook {
         ctx.module.hook(compose).intercept { chain ->
             val result = chain.proceed()
             (chain.getArg(0) as AnimatorSet).apply {
-                duration = DURATION_MS
-                interpolator = SoftExpo // a tap on a card: nothing to carry
+                if (springs()) {
+                    val c = SpringCurve(IOS_LAUNCH) // a tap on a card: from rest
+                    duration = c.durationMs
+                    interpolator = c
+                } else {
+                    duration = DURATION_MS
+                    interpolator = SoftExpo // a tap on a card: nothing to carry
+                }
             }
             result
         }
@@ -1024,7 +1066,9 @@ object LauncherAnimExpoHook : Hook {
             val fromState = chain.getArg(0)
             if (chain.getArg(1) === overview && from.any { it === fromState }) {
                 val cfg = chain.getArg(2)
-                durationField.setLong(cfg, DURATION_MS)
+                val c = if (springs()) SpringCurve(IOS_SYSTEM) else null
+                durationField.setLong(cfg, c?.durationMs ?: DURATION_MS)
+                val curve: Interpolator = c ?: EaseOutExpo
                 @Suppress("UNCHECKED_CAST")
                 val array = interpolators.get(cfg) as Array<Interpolator?>
                 // Nothing's curves here are mostly OvershootInterpolator(1.2), itself front-loaded:
@@ -1033,7 +1077,7 @@ object LauncherAnimExpoHook : Hook {
                 // the cards are seen sliding in (adjacent page offset 1 → 0).
                 for (i in array.indices) {
                     val orig = array[i]
-                    if (orig == null || orig.getInterpolation(0.01f) < 0.99f) array[i] = EaseOutExpo
+                    if (orig == null || orig.getInterpolation(0.01f) < 0.99f) array[i] = curve
                 }
             }
             result
