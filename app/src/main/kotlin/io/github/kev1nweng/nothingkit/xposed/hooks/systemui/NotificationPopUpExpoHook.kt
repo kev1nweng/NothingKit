@@ -18,7 +18,8 @@ import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.util.GlassRim
-import kotlin.math.pow
+import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
+import io.github.kev1nweng.nothingkit.xposed.util.SpeedSamples
 
 /**
  * Dragging a heads-up notification down into a pop-up window (`HeadsUpTouchHelperEx`) resizes
@@ -31,7 +32,8 @@ import kotlin.math.pow
  * Here the row's drag path (`createMoveToSmallPopWindowAnimator`) ends at the real window bounds:
  * the predicted rect is replaced with one whose 2/3 is the target, the drag scrubs that path
  * linearly up to [DRAG_SHARE] of it (so an overlong drag still eases in), and the release finishes
- * it with a 500ms easeOutExpo from where the finger left it.
+ * it from where the finger left it with the release spring ([ReleaseSpring], 500ms), carrying the
+ * drag's speed along the path.
  * Then the overlay is shown at the target and the pop-up is launched, skipping the grow step. The
  * real bounds are only known once WM starts the pop-up (`startLaunchHandoffMorph`), so the target
  * is the last pop-up's bounds for the same screen / app orientation (kept in SystemUI's
@@ -39,7 +41,7 @@ import kotlin.math.pow
  * Nothing's handoff morph corrects the rest.
  *
  * A release short of the launch threshold (`restoreDragToLaunchPop`, `trackingAnimator.reverse()`)
- * runs the path back with the same 500ms easeOutExpo from where the finger left it.
+ * runs the path back the same way.
  *
  * With translucent rows (`ShadeBlurHook` / card blur) the growing row showed the blurred material
  * and then cut to Nothing's opaque cover overlay. Along the path the row's tint goes from its own
@@ -60,8 +62,11 @@ object NotificationPopUpExpoHook : Hook {
     /** Duration of the path in Nothing's scrub time (it seeks progress × 500ms). */
     private val PATH_MS = (500 / DRAG_SHARE).toLong()
 
-    private val EXPO_SCALE = 1f - 2f.pow(-10f)
-    private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / EXPO_SCALE
+    /** Path fraction over time while the finger drags (main thread). */
+    private val dragSamples = SpeedSamples()
+
+    /** One of our release drivers moves the path (its frames are not the finger's). */
+    private var driving = false
 
     /** Target pop-up bounds (screen px) by [key]; main thread. */
     private val popUpTargets = HashMap<String, Rect>()
@@ -152,6 +157,13 @@ object NotificationPopUpExpoHook : Hook {
                 }
             }
             solidColor = null
+            // The drag's speed along the path, for the release to carry on with it.
+            dragSamples.clear()
+            val owner = chain.thisObject
+            (set.childAnimations.firstOrNull() as? ValueAnimator)?.addUpdateListener {
+                if (driving) return@addUpdateListener
+                runCatching { dragSamples.add(android.os.SystemClock.uptimeMillis(), (fProgress.get(owner) as Float) * DRAG_SHARE) }
+            }
             runCatching {
                 val picked = chain.getArg(0)
                 releaseTint(updateTint)
@@ -194,7 +206,7 @@ object NotificationPopUpExpoHook : Hook {
             chain.proceed()
         }
 
-        // A release short of the threshold runs the path back on easeOutExpo, not Nothing's linear reverse.
+        // A release short of the threshold runs the path back on the release spring, not Nothing's linear reverse.
         val restoreDefault = helper.declaredMethods.firstOrNull { it.name == "restoreState\$default" }?.apply { isAccessible = true }
         ctx.module.hook(helper.getDeclaredMethod("restoreDragToLaunchPop", hum, row, panel, Boolean::class.javaPrimitiveType)).intercept { chain ->
             val self = chain.thisObject
@@ -204,17 +216,20 @@ object NotificationPopUpExpoHook : Hook {
             val picked = chain.getArg(1)
             val panelArg = chain.getArg(2)
             val start = tracking.currentPlayTime
+            val release = ReleaseSpring.of(dragSamples.rate(), start.toFloat() / PATH_MS, 0f)
+            driving = true
             val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
             driver.interpolator = LinearInterpolator()
             driver.addUpdateListener { a ->
                 if (fTracking.get(self) !== tracking) { a.cancel(); return@addUpdateListener }
-                runCatching { tracking.currentPlayTime = (start * (1f - easeOutExpo(a.animatedFraction))).toLong() }
+                runCatching { tracking.currentPlayTime = (start * (1f - release.at(a.animatedFraction))).toLong() }
                     .onFailure { ctx.logError("Pop-up restore drive failed", it); a.cancel() }
             }
             driver.addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationCancel(animation: Animator) { cancelled = true; driving = false }
                 override fun onAnimationEnd(animation: Animator) {
+                    driving = false
                     if (cancelled) return
                     runCatching {
                         restoreDefault.invoke(null, self, headsUp, picked, panelArg, false, false, false, 48, null)
@@ -263,18 +278,21 @@ object NotificationPopUpExpoHook : Hook {
             val panelArg = chain.getArg(2)
             val from = ((fProgress.get(self) as Float) * DRAG_SHARE).coerceIn(0f, 1f)
             val total = PATH_MS
+            val release = ReleaseSpring.of(dragSamples.rate(), from, 1f)
+            driving = true
             val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
             driver.interpolator = LinearInterpolator()
             driver.addUpdateListener { a ->
                 if (fTracking.get(self) !== tracking) { a.cancel(); return@addUpdateListener }
-                val f = from + (1f - from) * easeOutExpo(a.animatedFraction)
+                val f = from + (1f - from) * release.at(a.animatedFraction)
                 runCatching { tracking.currentPlayTime = (f * total).toLong() }
                     .onFailure { ctx.logError("Pop-up drive failed", it); a.cancel() }
             }
             driver.addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationCancel(animation: Animator) { cancelled = true; driving = false }
                 override fun onAnimationEnd(animation: Animator) {
+                    driving = false
                     if (cancelled || fShouldLaunch.get(self) != true) return
                     runCatching {
                         if (fScreenOn.get(self) != true) {

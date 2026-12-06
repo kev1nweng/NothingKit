@@ -22,9 +22,16 @@ import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
  *   [CLEAR_BY_DEPTH], like AOSP's home reveal (`ScalingWorkspaceRevealAnim`, blur gone in the first
  *   2/3 of 350ms): with Nothing's critically damped spring that is ≈160ms, so home is readable
  *   long before the spring's tail settles. Leaving overview (a ≈180ms linear depth tween while the
- *   cards fly out) clears over the whole fall instead, and so does a depth on the window's tween
- *   ([depthTweened], [LauncherAnimExpoHook]): its fall is already fast, so the early clear left
- *   the blur gone in ≈35ms. The workspace and hotseat icons are blurred too.
+ *   cards fly out) clears over the whole fall instead. A depth on the window's tween
+ *   ([depthTweened], [LauncherAnimExpoHook]) falls on easeOutExpo (half gone in ≈50ms) while the
+ *   home icons crossfade in on a smoothstep: following the depth, the blur was gone before the icons
+ *   showed. With the icons visible under the gesture ([HomePeek]) the blur follows the depth like the
+ *   zoom; when they were hidden at the release ([iconsHiddenAtRelease]) it clears on their own
+ *   smoothstep instead ([LauncherAnimExpoHook.CROSSFADE_PART]
+ *   of [LauncherAnimExpoHook.DURATION_MS] from the fall's start), so the icons fade in blurred and
+ *   sharpen as they land. Not longer: Nothing's spring stops (depth 0) once the tween's tail is
+ *   below its threshold, ≈350ms in, and a blur still left was cut. The workspace and hotseat icons
+ *   are blurred too.
  */
 internal object LauncherBlurGate {
     /** Depth with full blur outside the drawer (BACKGROUND_APP and OVERVIEW are 0.7). */
@@ -36,6 +43,9 @@ internal object LauncherBlurGate {
     /** Whether Nothing's depth spring runs the window's tween ([LauncherAnimExpoHook]). */
     @Volatile var depthTweened = false
 
+    /** Whether the home icons were (mostly) hidden when the last swipe was released home. */
+    @Volatile var iconsHiddenAtRelease = false
+
     /** Last depth mapped outside the drawer and whether it was falling; main thread. */
     private var lastDepth = 0f
     /** The launcher's depth controller, from its last blur update. */
@@ -43,6 +53,10 @@ internal object LauncherBlurGate {
     private var lastDepthController: java.lang.ref.WeakReference<Any>? = null
 
     private var falling = false
+
+    /** Uptime (ms) and depth when the current fall started. */
+    private var fallStart = 0L
+    private var fallFrom = 0f
 
     @Volatile private var drawer = false
     @Volatile private var transitions = false
@@ -197,8 +211,19 @@ internal object LauncherBlurGate {
             if (applyingDrawer) return@intercept chain.proceed()
             if (applyingArrange) return@intercept 0f
             val depth = chain.getArg(0) as Float
+            val wasFalling = falling
             if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
+            if (falling && !wasFalling) {
+                fallStart = android.os.SystemClock.uptimeMillis()
+                fallFrom = lastDepth
+            }
             lastDepth = depth
+            if (falling && depthTweened && iconsHiddenAtRelease && !applyingFromOverview) {
+                if (depth <= 1e-3f) return@intercept 0f
+                val t = ((android.os.SystemClock.uptimeMillis() - fallStart).toFloat() /
+                    (LauncherAnimExpoHook.CROSSFADE_PART * LauncherAnimExpoHook.DURATION_MS)).coerceIn(0f, 1f)
+                return@intercept (fallFrom / FULL_BLUR_DEPTH).coerceIn(0f, 1f) * (1f - t * t * (3f - 2f * t))
+            }
             // Overview → home is a short linear tween, not the spring's long tail: clear over all of it.
             val from = if (falling && !applyingFromOverview && !depthTweened) CLEAR_BY_DEPTH else 0f
             ((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f)
@@ -218,7 +243,7 @@ internal object LauncherBlurGate {
      * `mBaseSurfaceOverride`, which then takes the blur instead of the window's background) is
      * anchored under an empty layer on top of the launcher's own children, so SurfaceFlinger blurs
      * the icons and the wallpaper together. Off in the drawer, while arranging and around overview
-     * (its cards are drawn in the launcher window and must stay sharp): there the wallpaper
+     * (its cards, and the small-window tip, are drawn in the launcher window and must stay sharp): there the wallpaper
      * blurs behind the window and the icons with their own `RenderEffect`, as before.
      */
     private class OneLayerBlur(ctx: HookContext, depthController: Class<*>) {
@@ -335,7 +360,9 @@ internal object LauncherBlurGate {
 
         private fun updateTraced(controller: Any, wanted: Boolean) {
             val base = baseField.get(controller) as android.view.SurfaceControl?
-            val on = wanted && base != null && base.isValid && !recentsShown(controller)
+            // Icons shown under a swipe ([HomePeek]) keep it until they have faded out: leaving it
+            // swaps their blur for their own Gaussian `RenderEffect` at once.
+            val on = wanted && base != null && base.isValid && (HomePeek.holdsOneLayer || !recentsShown(controller))
             val current = overrideField.get(controller)
             val mine = current != null && current === anchor
             // An override of AOSP's own (overview's live tile) is left alone.
@@ -377,7 +404,28 @@ internal object LauncherBlurGate {
                 recentsOf = if (recents != null) launcher else null
             }
             val recents = recents
-            return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f
+            return recents != null && recents.visibility == android.view.View.VISIBLE && recents.alpha > 0f ||
+                tipShown(launcher)
+        }
+
+        /**
+         * Nothing's small-window tip (`overview_tip`, in the drag layer under the cards) shows
+         * while a swipe up from an app holds high, before the cards do: on the one layer it was
+         * blurred with the home screen.
+         */
+        private var tipOf: Any? = null
+        private var tip: android.view.View? = null
+
+        private fun tipShown(launcher: Any?): Boolean {
+            if (tipOf !== launcher) {
+                tip = runCatching {
+                    val activity = launcher as android.app.Activity
+                    val id = activity.resources.getIdentifier("overview_tip", "id", activity.packageName)
+                    if (id != 0) activity.findViewById<android.view.View>(id) else null
+                }.getOrNull()
+                tipOf = launcher
+            }
+            return tip?.visibility == android.view.View.VISIBLE
         }
 
         private var watched: android.view.View? = null
@@ -391,7 +439,7 @@ internal object LauncherBlurGate {
             if (watched === decor) return
             watched = decor
             decor.viewTreeObserver.addOnPreDrawListener {
-                if (active && recentsShown(controller)) update(controller, false)
+                if (active && !HomePeek.holdsOneLayer && recentsShown(controller)) update(controller, false)
                 true
             }
         }
@@ -399,7 +447,12 @@ internal object LauncherBlurGate {
         private fun call(controller: Any, layer: android.view.SurfaceControl?) {
             switching = true
             try {
-                setOverride.invoke(controller, layer, false)
+                // Removing an override, `setBaseSurfaceOverride(null, false)` applies the blur's
+                // move behind the window at once, while the window's buffer still holds the icons
+                // drawn sharp for the one layer: a frame of sharp icons (the home screen showing
+                // under a swipe, [HomePeek], as the cards came). With `true` it goes with the next
+                // frame (`SurfaceTransactionApplier`), the one whose icons have their `RenderEffect`.
+                setOverride.invoke(controller, layer, layer == null)
             } finally {
                 switching = false
             }

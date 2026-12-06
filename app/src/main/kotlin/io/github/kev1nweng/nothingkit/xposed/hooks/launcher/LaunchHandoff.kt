@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.view.SurfaceControl
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -20,18 +21,12 @@ import kotlin.math.exp
  *
  * The handoff now carries the launch's motion: the snapshot keeps moving at the launch's last
  * velocity (fitted over its last frames from the layer's `setMatrix` / `setWindowCrop`), decaying
- * exponentially ([COAST_RATE]), while the blend toward the gesture is the module's easeOutExpo
- * from rest ([LauncherAnimExpoHook.softExpo]) over [LauncherAnimExpoHook.DURATION_MS].
+ * like a critically damped spring, while the blend toward the gesture is the release spring from
+ * rest ([ReleaseSpring], 95% there with easeOutExpo) over [LauncherAnimExpoHook.DURATION_MS].
  * The blend starts with zero slope, so the window leaves at the launch's speed and settles under
  * the finger. Matrix values per second; main thread except the layer history (locked).
  */
 internal object LaunchHandoff {
-    /**
-     * Decay rate (1/s) of the launch's motion carried by the snapshot: 1.5 × easeOutExpo's, so it
-     * coasts ≈v × 48ms and is spent while the blend is still ramping up.
-     */
-    private val COAST_RATE = 1.5f * 10f * kotlin.math.ln(2f) * 1000f / LauncherAnimExpoHook.DURATION_MS
-
     private const val SAMPLES = 6
     private const val SAME_FRAME_NS = 2_000_000L
     private const val FIT_MS = 50L
@@ -78,6 +73,7 @@ internal object LaunchHandoff {
         val getData = helper.getMethod("getData", Int::class.javaPrimitiveType)
         val simulator = ctx.findClass("com.android.quickstep.util.TaskViewSimulator")
         val dataField = simulator.getDeclaredField("mTransitionData").apply { isAccessible = true }
+        val release = ReleaseSpring(0f)
         val totalSec = LauncherAnimExpoHook.DURATION_MS / 1000f
 
         recordLayers(ctx)
@@ -113,8 +109,8 @@ internal object LaunchHandoff {
             val sec = ((System.nanoTime() - h.since) / 1e9f).coerceIn(0f, totalSec)
             val v = h.velocity
             if (v != null) {
-                // The launch's motion, decaying: ∫ e^(−kt) dt.
-                val g = (1f - exp(-COAST_RATE * sec)) / COAST_RATE
+                // The launch's motion, decaying at the blend's rate: ∫ e^(−ωt) dt.
+                val g = (1f - exp(-release.w * sec)) / release.w
                 val mv = h.matrix.copyOf()
                 mv[Matrix.MTRANS_X] += v[0] * g
                 mv[Matrix.MTRANS_Y] += v[1] * g
@@ -127,7 +123,7 @@ internal object LaunchHandoff {
                     (h.crop.right + v[5] * g).toInt(), (h.crop.bottom + v[6] * g).toInt(),
                 )
             }
-            val p = if (f >= 1f) 1f else LauncherAnimExpoHook.softExpo(sec / totalSec).first.coerceIn(0f, 1f)
+            val p = if (f >= 1f) 1f else release.progress(sec).coerceIn(0f, 1f)
             val args = chain.args.toTypedArray()
             args[0] = p
             val result = chain.proceed(args)
