@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "NothingKit"
 include(":app")
+include(":director-core")
