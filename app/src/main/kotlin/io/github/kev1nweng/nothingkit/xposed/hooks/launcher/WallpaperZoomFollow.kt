@@ -248,12 +248,19 @@ internal object WallpaperZoomFollow {
                 return
             } else if (z > 0f) {
                 zoomedOut = true
+                peakZoom = maxOf(peakZoom, z)
+                // Going home by a state change that skips Nothing's zoom (overview → home: the
+                // last card cleared, the home key): its depth falls over ≈200ms. Waiting for 0
+                // held the icons at 0.88 through it and then handed them to the state's quick
+                // spring, a 12% jump in ≈100ms; they go home on iOS's spring from the start of
+                // the fall instead. Not under a swipe (its window carries the depth).
+                if (!HomePeek.active && z < peakZoom - FALL_START) goHome()
             } else if (zoomedOut && !HomePeek.active) {
                 // Back at home by a state change that skipped Nothing's zoom (overview → home).
                 // Not under a swipe: one started right after a launch sees the launcher stop
                 // then (depth reset to 0), and releasing the icons to the state showed them at
                 // BACKGROUND_APP's 0.72 under the gesture, then bouncing back at the release.
-                end()
+                goHome()
             }
             return
         }
@@ -272,6 +279,19 @@ internal object WallpaperZoomFollow {
         if (z > 0f) zoomedOut = true
         // Back at home by a gesture that skipped Nothing's zoom.
         else if (zoomedOut) end()
+    }
+
+    /** The highest zoom since the icons zoomed out ([onZoom], iOS). */
+    private var peakZoom = 0f
+
+    /** A fall of the zoom this far below its peak is a state change toward home. */
+    private const val FALL_START = 0.1f
+
+    /** iOS: the icons go home on iOS's home spring, as a close's do; following ends there. */
+    private fun goHome() {
+        towardHome = true
+        LauncherTrace.log { "zoom home by state at $zoom" }
+        for (view in targets.keys.toList()) holdIos(view, 1f, null, null)
     }
 
     /** A rising zoom below this (rounding of a falling one) doesn't take over from going home. */
@@ -303,6 +323,7 @@ internal object WallpaperZoomFollow {
         val fresh = view !in targets
         if (targets.isEmpty()) {
             zoomedOut = zoom > 0f
+            peakZoom = zoom
             switcher = false
         }
         towardHome = target >= 1f
