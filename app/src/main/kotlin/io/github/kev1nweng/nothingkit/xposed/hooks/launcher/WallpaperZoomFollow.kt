@@ -241,8 +241,11 @@ internal object WallpaperZoomFollow {
                 return
             } else if (z > 0f) {
                 zoomedOut = true
-            } else if (zoomedOut) {
+            } else if (zoomedOut && !HomePeek.active) {
                 // Back at home by a state change that skipped Nothing's zoom (overview → home).
+                // Not under a swipe: one started right after a launch sees the launcher stop
+                // then (depth reset to 0), and releasing the icons to the state showed them at
+                // BACKGROUND_APP's 0.72 under the gesture, then bouncing back at the release.
                 end()
             }
             return
