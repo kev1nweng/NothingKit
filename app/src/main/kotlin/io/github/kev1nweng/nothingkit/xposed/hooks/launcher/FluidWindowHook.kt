@@ -557,7 +557,11 @@ object FluidWindowHook : Hook {
         // Only while the icons come home: when the next launch zooms them out again, a close still
         // landing chased them, never settled, and its floating icon stayed on its lifted layer
         // (sharp above the blur, unzoomed) until the next gesture. Its target stays where it was.
-        val lead = (f.params.position.response / Math.PI * 1e9).toLong()
+        // The lead fades out as the window closes in (within a quarter of the icon's width):
+        // the flight ends where the icon is drawn now, which is where the launcher shows it next
+        // frame. With the full lead it landed where the icon would be ≈0.1 s later, and the icon
+        // taking over stood a few px off (it jumped at the hand-over).
+        val lead = (f.params.position.response / Math.PI * 1e9 * leadShare(f, self)).toLong()
         val s = WallpaperZoomFollow.iconScaleAt(now + lead) ?: return
         if (abs(s - f.targetScale) < 1e-4f) return
         f.targetScale = s
@@ -572,6 +576,20 @@ object FluidWindowHook : Hook {
         (targetRect.get(self) as RectF).set(scaled)
         f.motion.retarget(if (sfGenie) visibleIcon(scaled) else scaled, now, f.params)
     }
+
+    /** [followIcon]'s lead, 1 far from the icon down to 0 on it (smoothstep). */
+    private fun leadShare(f: Flight, self: Any): Double {
+        val w = f.motion.window
+        val e = targetRect.get(self) as RectF
+        val near = (e.width() * LEAD_FADE).coerceAtLeast(1f)
+        val d = kotlin.math.hypot((w.centerX() - e.centerX()).toDouble(), (w.centerY() - e.centerY()).toDouble()) +
+            abs(w.width() - e.width() * (if (sfGenie) 1f - 2f * iconInset else 1f))
+        val x = (d / near).coerceIn(0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+    }
+
+    /** [followIcon]'s lead fades out within this share of the icon's width. */
+    private const val LEAD_FADE = 0.25f
 
     /** Nothing's own fields, for whoever reads them (end(), reverseToOpen). */
     private fun writeState(self: Any, f: Flight) {
@@ -627,7 +645,12 @@ object FluidWindowHook : Hook {
         if (sfGenie) {
             currentEnvelope.set(f.motion.rect)
             f.motion.genieShape(genieShape)
-            genieActive = !f.ending
+            // A close's last frame keeps it: the icon is drawn the same way to the end and its
+            // layer keeps the mask until it is hidden with the launcher's frame showing the icon
+            // in place (`LaunchIconLift.land`). Dropped here, the icon showed as Nothing draws it
+            // (the rest rect taken for the whole icon, so ≈8% smaller) and then, its mask cleared
+            // by [clearLeftovers], as a bare square for the frame before the layer hid.
+            genieActive = !f.ending || !f.opening
             // The row blend leans to the icon's side both ways (closing, its rows lead; opening,
             // they trail), so a turnaround doesn't flip the curve between the rows.
             val iconBelow = if (f.opening) f.motion.genieG < 0.0 else f.motion.genieG > 0.0
@@ -767,13 +790,19 @@ object FluidWindowHook : Hook {
     private fun clearLeftovers() {
         if (running.isNotEmpty() || stretched.isEmpty()) return
         val t = SurfaceControl.Transaction()
-        for (sc in stretched) if (sc.isValid) clearGenie(t, sc)
+        // A lifted icon keeps its mask until its layer hides ([clearStretch]).
+        for (sc in stretched) if (sc.isValid && !LaunchIconLift.isLifted(sc)) clearGenie(t, sc)
         t.apply()
         // Kept in [stretched]: the last frame's transaction (with the genie at the old rect) may
         // still be waiting for the launcher's next draw and land after this one, leaving the
         // window clipped to that rect under a new gesture. The next frame that sets the surface's
         // radius clears it again, in order.
         stretched.removeAll { !it.isValid }
+    }
+
+    /** [sc]'s genie cleared in [t] (a lifted icon's layer, hidden in the same transaction). */
+    fun clearStretch(t: SurfaceControl.Transaction, sc: SurfaceControl) {
+        if (stretched.remove(sc) && sc.isValid) clearGenie(t, sc)
     }
 
     /**

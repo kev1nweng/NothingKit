@@ -65,6 +65,9 @@ internal object LaunchIconLift {
      * [fiv] is drawn by its layer alone (it drew it, the launcher window no longer does), so the
      * layer's genie masks every copy of it on screen.
      */
+    /** Whether [sc] is a layer drawing an icon now (its genie stays until it hides). */
+    fun isLifted(sc: SurfaceControl): Boolean = lifts.values.any { it.surface === sc }
+
     fun drawnByLayer(fiv: View?): Boolean = fiv?.let { lifts[it] }?.let { it.ready && it.surface.isValid } ?: false
 
     private lateinit var ctx: HookContext
@@ -137,6 +140,7 @@ internal object LaunchIconLift {
             done()
         }
         val t = SurfaceControl.Transaction().setVisibility(l.surface, false)
+        FluidWindowHook.clearStretch(t, l.surface)
         t.addTransactionCommittedListener(fiv.context.mainExecutor) { run.run() }
         attached.applyTransactionOnDraw(t)
         root.invalidate()
@@ -201,6 +205,7 @@ internal object LaunchIconLift {
             return
         }
         val t = SurfaceControl.Transaction().setVisibility(l.surface, false)
+        FluidWindowHook.clearStretch(t, l.surface)
         val attached = root?.takeIf { it.isAttachedToWindow }?.rootSurfaceControl
         if (attached != null) {
             l.hiding = true
