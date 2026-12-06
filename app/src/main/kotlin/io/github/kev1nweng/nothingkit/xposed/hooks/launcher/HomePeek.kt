@@ -1,6 +1,5 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
-import android.util.FloatProperty
 import android.view.View
 import android.view.ViewTreeObserver
 import io.github.kev1nweng.nothingkit.xposed.HookContext
@@ -60,9 +59,6 @@ internal object HomePeek {
         private set
 
 
-    private var workspaceScale: FloatProperty<*>? = null
-    private var hotseatScale: FloatProperty<*>? = null
-
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         step()
         true
@@ -78,15 +74,6 @@ internal object HomePeek {
             }
             result
         }
-        runCatching {
-            val utils = ctx.findClass("com.android.launcher3.LauncherAnimUtils")
-            fun property(name: String): FloatProperty<*>? {
-                val f = utils.getField(name).get(null) ?: return null
-                return f.javaClass.getMethod("get", Integer::class.java).invoke(f, SCALE_INDEX) as? FloatProperty<*>
-            }
-            workspaceScale = property("WORKSPACE_SCALE_PROPERTY_FACTORY")
-            hotseatScale = property("HOTSEAT_SCALE_PROPERTY_FACTORY")
-        }.onFailure { ctx.logError("Home peek: icons won't zoom with the wallpaper during the gesture", it) }
     }
 
     /** A swipe up from an app started over [launcher] (its [workspace] and [hotseat]). */
@@ -97,8 +84,8 @@ internal object HomePeek {
         if (views.isEmpty()) return
         LauncherAnimExpoHook.cancelFade(views)
         // Zoomed out with the wallpaper (Nothing's own zoom only starts at the release).
-        workspace?.let { v -> workspaceScale?.let { WallpaperZoomFollow.follow(v, it, AWAY_SCALE) } }
-        hotseat?.let { v -> hotseatScale?.let { WallpaperZoomFollow.follow(v, it, AWAY_SCALE) } }
+        workspace?.let { WallpaperZoomFollow.follow(it, AWAY_SCALE) }
+        hotseat?.let { WallpaperZoomFollow.follow(it, AWAY_SCALE) }
         shown = views.minOf { it.alpha }
         phase = shown
         attached = false
@@ -130,9 +117,9 @@ internal object HomePeek {
         val alpha = shown
         if (endTarget == "HOME") {
             stop()
-            // The window's landing rect is read from the icon as it is now: unzoomed, as Nothing
-            // has it at a release (its zoom starts after, and follows the wallpaper from here).
-            WallpaperZoomFollow.end()
+            // The window's landing rect is read from the icon right after: unzoomed, as Nothing
+            // has it at a release (its zoom starts after, from where the icons are drawn).
+            WallpaperZoomFollow.restForLanding()
         } else {
             // Behind the app or the cards from here on: out, then Nothing's state has them.
             leaving = true
@@ -202,9 +189,6 @@ internal object HomePeek {
         decor = null
         views = emptyList()
     }
-
-    /** Nothing's index of its launch / home zoom in the views' multi-scale properties. */
-    private const val SCALE_INDEX = 2
 
     /** Any Nothing scale target below 1: [WallpaperZoomFollow] then follows away from home. */
     private const val AWAY_SCALE = 0.95f

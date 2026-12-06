@@ -1,7 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
 import android.animation.AnimatorSet
-import android.util.FloatProperty
 import android.view.View
 import android.view.animation.Interpolator
 import io.github.kev1nweng.nothingkit.shared.Features
@@ -602,14 +601,19 @@ object LauncherAnimExpoHook : Hook {
         }
         // The zoom follows the wallpaper's (the launcher's depth) instead of its own spring.
         WallpaperZoomFollow.install(ctx)
+        runCatching { HomeScalePresenter.install(ctx) }.onFailure { ctx.logError("Home scale presenter unavailable", it) }
+        // Nothing's call is skipped: it set the state's scale index (2) and sprang it, sharing that
+        // index with the state animations; [HomeScalePresenter] holds the scale instead.
         ctx.module.hook(scale).intercept { chain ->
-            val result = chain.proceed()
             runCatching {
                 scaleSpring.get(chain.thisObject)?.let { it.javaClass.getMethod("cancel").invoke(it) }
                 val view = viewField.get(chain.thisObject) as View
-                WallpaperZoomFollow.follow(view, chain.getArg(2) as FloatProperty<*>, chain.getArg(1) as Float)
-            }.onFailure { ctx.logError("Workspace zoom not following the wallpaper", it) }
-            result
+                WallpaperZoomFollow.follow(view, chain.getArg(1) as Float)
+            }.onFailure {
+                ctx.logError("Workspace zoom not following the wallpaper", it)
+                return@intercept chain.proceed()
+            }
+            chain.thisObject
         }
     }
 
