@@ -76,6 +76,13 @@ internal object WallpaperZoomFollow {
     private const val IOS_RESPONSE = 0.7
     private const val IOS_DAMPING = 0.88
 
+    /**
+     * Going home: a quicker start on the same damping, handing over to an exponential tail
+     * ([HomeScalePresenter] `accelTail`) so 95% is still at ≈433ms and the end eases out like an
+     * easeOutExpo (99% ≈630ms) instead of the spring's near-linear stop.
+     */
+    private const val HOME_RESPONSE = 0.58
+
     /** With [FluidWindowHook]: targets on iOS's spring instead of following the depth. */
     private val ios get() = FluidWindowHook.active
 
@@ -309,9 +316,11 @@ internal object WallpaperZoomFollow {
     private fun holdIos(view: View, value: Float, pivotX: Float?, pivotY: Float?) {
         // Home: following is over once the icons have settled there.
         val done: (() -> Unit)? = if (value >= 1f) ({ if (towardHome) end() }) else null
-        // Home: iOS's spring for the start, an accelerating exponential tail to settle (an
-        // easeOutExpo's end instead of the spring's long one).
-        HomeScalePresenter.hold(view, value, pivotX, pivotY, IOS_RESPONSE, IOS_DAMPING, done, accelTail = value >= 1f)
+        val home = value >= 1f
+        HomeScalePresenter.hold(
+            view, value, pivotX, pivotY, if (home) HOME_RESPONSE else IOS_RESPONSE, IOS_DAMPING, done,
+            accelTail = home,
+        )
     }
 
     /** The icons' drawn scale while iOS's zoom holds them (about the display center), else null. */

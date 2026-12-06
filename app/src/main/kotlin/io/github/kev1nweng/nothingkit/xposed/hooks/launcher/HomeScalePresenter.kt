@@ -41,16 +41,18 @@ internal object HomeScalePresenter {
     private const val EPSILON = 1e-4
 
     /**
-     * Accelerating tail ([hold] `accelTail`): once the spring closes in at this rate (its speed
-     * over the distance left, 1/s; ≈58% of the way on iOS's 0.7 / 0.88 from rest) the rest
-     * decays exponentially at a rate rising from there to [TAIL_RATE] over [TAIL_RAMP] s:
-     * position and speed stay continuous, and it settles like an easeOutExpo instead of the
-     * spring's long tail (95% at ≈380ms instead of 433, 99% ≈470 instead of 540). The spring
-     * alone can't: its own rate peaks near 11/s.
+     * Exponential tail ([hold] `accelTail`): once the spring closes in at [TAIL_RATE] (its speed
+     * over the distance left, 1/s; it rises from 0 on a spring started at rest) the rest decays at
+     * that constant rate, an easeOutExpo's end: position and speed stay continuous, and the speed
+     * keeps falling in proportion instead of the spring's near-linear stop (its rate keeps rising).
+     * [TAIL_RAMP] eases the rate onto [TAIL_RATE] if a frame overshot the hand-over.
      */
-    private const val TAIL_SWITCH = 6.9
-    private const val TAIL_RATE = 16.0
+    private const val TAIL_SWITCH = 8.0
+    private const val TAIL_RATE = 8.0
     private const val TAIL_RAMP = 0.06
+
+    /** Settled on the tail (scale): its last 0.03% is under a pixel. */
+    private const val TAIL_EPSILON = 3e-4
 
     /** An exponential tail toward [target] from [r1] left at [t1] (ns), its rate rising from [k1]. */
     private class Tail(val t1: Long, val r1: Double, val k1: Double, val target: Double) {
@@ -135,7 +137,7 @@ internal object HomeScalePresenter {
             val on = tail
             if (on != null) {
                 val (r, _) = on.at(t)
-                settled = kotlin.math.abs(r) < EPSILON
+                settled = kotlin.math.abs(r) < TAIL_EPSILON
                 shown = if (settled) goal.toFloat() else (on.target - r).toFloat()
                 if (settled) {
                     tail = null
