@@ -10,7 +10,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * TRACE`). Flags: `e` logs every event source of the transition director's hook table
  * (docs/launcher-director.md §2.2) with thread, arguments and time, plus the hooks' own trace
  * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
- * of work inside a frame ([FrameProbe]); digits and capitals run [M0Probe]'s experiments. Without the property
+ * of work inside a frame ([FrameProbe]); `s` runs the transition director in shadow mode
+ * ([DirectorShadow], on its own); digits and capitals run [M0Probe]'s experiments. Without the property
  * nothing is hooked.
  */
 internal object LauncherTrace {
@@ -51,8 +52,10 @@ internal object LauncherTrace {
         val flags = flags()
         if (flags.isEmpty() || flags == "0") return
         this.ctx = ctx
-        on = true
+        // Shadow mode alone keeps the hooks' own per-frame trace lines off.
+        on = flags.any { it != 's' }
         ctx.log("TRACE on: $flags")
+        if ('s' in flags) runCatching { DirectorShadow.install(ctx) }.onFailure { ctx.logError("TRACE shadow", it) }
         if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)

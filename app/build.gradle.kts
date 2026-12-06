@@ -77,6 +77,8 @@ dependencies {
     implementation(libs.libxposed.service)
     // Finds obfuscated classes / members in the hooked apps by content (strings, calls, signatures).
     implementation(libs.dexkit)
+    // The transition director's core (docs/launcher-director.md); only the launcher trace's shadow mode uses it so far.
+    implementation(project(":director-core"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
