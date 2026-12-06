@@ -87,8 +87,10 @@ internal object WallpaperZoomFollow {
             .getMethod("setWallpaperZoomOut", android.os.IBinder::class.java, Float::class.javaPrimitiveType)
         ctx.module.hook(setZoom).intercept { chain ->
             val z = chain.getArg(1) as Float
-            // iOS doesn't zoom the wallpaper with app launches / going home.
-            val result = if (FluidWindowHook.active && targets.isNotEmpty()) {
+            // iOS doesn't zoom the wallpaper with app launches / going home. Always 0, not only
+            // while following: the wallpaper jumped to the live depth when following ended mid-way
+            // (a swipe up from home right after closing an app).
+            val result = if (FluidWindowHook.active) {
                 chain.proceed(arrayOf(chain.getArg(0), 0f))
             } else {
                 chain.proceed()
@@ -159,15 +161,42 @@ internal object WallpaperZoomFollow {
         }
     }
 
+    /**
+     * Where each view was when a transition took over from the zoom toward home, over the depth's
+     * scale: decays over [HANDOFF_MS] (the two curves differ by a few percent).
+     */
+    private var handoff: Map<View, Float> = emptyMap()
+    private var handoffStart = 0L
+    private const val HANDOFF_MS = 120f
+
     private fun onZoom(z: Float) {
+        val rising = z > zoom + 1e-4f
         zoom = z
-        if (targets.isEmpty() || home != null) return
+        if (targets.isEmpty()) return
+        val running = home
+        if (running != null) {
+            // Another transition zooms out again while the icons come home (a swipe up from home
+            // right after closing an app): follow the depth from here instead of pulling toward 1.
+            if (!rising || z < HANDOFF_MIN_ZOOM) return
+            home = null
+            running.cancel()
+            towardHome = false
+            handoff = targets.entries.associate { (v, t) -> v to ((t.property.get(v) ?: 1f) - iconScaleFor(z)) }
+            handoffStart = android.os.SystemClock.uptimeMillis()
+            LauncherTrace.log { "zoom handoff at $z" }
+        }
         val scale = iconScaleFor(z)
-        for ((view, target) in targets) target.property.setValue(view, scale)
+        val decay = if (handoff.isEmpty()) 0f
+        else kotlin.math.exp(-(android.os.SystemClock.uptimeMillis() - handoffStart) / HANDOFF_MS)
+        if (decay < 0.01f) handoff = emptyMap()
+        for ((view, target) in targets) target.property.setValue(view, scale + (handoff[view] ?: 0f) * decay)
         if (z > 0f) zoomedOut = true
         // Back at home by a gesture that skipped Nothing's zoom.
         else if (towardHome || zoomedOut) end()
     }
+
+    /** A rising zoom below this (rounding of a falling one) doesn't take over from going home. */
+    private const val HANDOFF_MIN_ZOOM = 0.02f
 
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private var ending = false
@@ -184,9 +213,11 @@ internal object WallpaperZoomFollow {
     }
 
     private fun endInternal() {
+        LauncherTrace.log { "zoom end scales=${targets.map { (v, t) -> t.property.get(v) }} zoom=$zoom" }
         val running = home
         home = null
         running?.cancel()
+        handoff = emptyMap()
         for ((view, target) in targets) {
             target.property.setValue(view, 1f)
             if (!target.pivotSet) view.resetPivot()

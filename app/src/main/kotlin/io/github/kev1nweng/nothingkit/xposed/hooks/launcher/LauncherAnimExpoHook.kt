@@ -361,6 +361,7 @@ object LauncherAnimExpoHook : Hook {
     private val asyncHolders = Collections.synchronizedMap(WeakHashMap<Any, Timed>())
 
     override fun install(ctx: HookContext) {
+        runCatching { LauncherTrace.install(ctx) }.onFailure { ctx.logError("Trace failed", it) }
         runCatching { hookRectSprings(ctx) }.onFailure { ctx.logError("RectFSpringAnim hook failed", it) }
         runCatching { LaunchWindowFade.install(ctx) }.onFailure { ctx.logError("Opening window fade unchanged", it) }
         runCatching { WindowModeTip.install(ctx) }.onFailure { ctx.logError("Small-window tip unchanged", it) }
@@ -931,6 +932,7 @@ object LauncherAnimExpoHook : Hook {
         fun release(generation: Int) {
             if (homeFinishPending != generation) return
             homeFinishPending = 0
+            LauncherTrace.log { "home finish released gen=$generation deferred=${deferredLaunches.size}" }
             if (deferredLaunches.isEmpty()) return
             val launches = deferredLaunches.toList()
             deferredLaunches.clear()
@@ -973,6 +975,7 @@ object LauncherAnimExpoHook : Hook {
                 }.onFailure { ctx.logError("Deferred launch failed", it) }
             }
             ctx.log("Launch tapped while the swipe home is finishing: deferred until WM has it")
+            LauncherTrace.log { "launch deferred gen=$homeFinishPending" }
             list
         }
     }

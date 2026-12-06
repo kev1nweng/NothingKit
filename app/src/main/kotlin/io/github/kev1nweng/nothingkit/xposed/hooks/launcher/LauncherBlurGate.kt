@@ -92,6 +92,14 @@ internal object LauncherBlurGate {
         "HINT_STATE", "HINT_STATE_TWO_BUTTON",
     )
 
+    /**
+     * The deepest arranging state (spring-loaded / edit mode, 0.15): an arranging state removes
+     * only the blur of its own depth. Depth above that is left from the transition before (a swipe
+     * up from home right after closing an app enters HINT_STATE at 0.4): zeroing it showed the
+     * home screen sharp and unzoomed for a few frames between two blurred ones.
+     */
+    private const val ARRANGE_DEPTH = 0.15f
+
     /** Installs the gate for one user: the drawer ([forDrawer]) or app transitions. */
     fun install(ctx: HookContext, forDrawer: Boolean) {
         if (forDrawer) drawer = true else transitions = true
@@ -156,6 +164,7 @@ internal object LauncherBlurGate {
         val unify = runCatching { OneLayerBlur(ctx, depthController) }
             .onFailure { ctx.logError("One-layer launcher blur unavailable; icons blur on their own", it) }.getOrNull()
         val currentBlur = depthController.getDeclaredField("mCurrentBlur").apply { isAccessible = true }
+        val depthField = depthController.getDeclaredField("mDepth").apply { isAccessible = true }
         val blurSurface = depthController.getDeclaredField("mBlurSurface").apply { isAccessible = true }
         val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
         val setBlurRadius = android.view.SurfaceControl.Transaction::class.java
@@ -189,8 +198,9 @@ internal object LauncherBlurGate {
             applyingDrawer = drawer && allApps in states
             applyingFromOverview = states.getOrNull(2) === overview
             applyingArrange = states.any { it in arrange }
+            val leftover = depthField.getFloat(chain.thisObject) > ARRANGE_DEPTH + 1e-3f
             if (unify != null && !unify.switching) runCatching {
-                unify.update(chain.thisObject, !applyingDrawer && !applyingArrange && overview !in states)
+                unify.update(chain.thisObject, !applyingDrawer && (!applyingArrange || leftover) && overview !in states)
             }.onFailure { ctx.logError("One-layer launcher blur failed", it) }
             try {
                 chain.proceed()
@@ -209,8 +219,12 @@ internal object LauncherBlurGate {
         ctx.deoptimize(map)
         ctx.module.hook(map).intercept { chain ->
             if (applyingDrawer) return@intercept chain.proceed()
-            if (applyingArrange) return@intercept 0f
-            val depth = chain.getArg(0) as Float
+            val raw = chain.getArg(0) as Float
+            if (applyingArrange) {
+                // Only what is left above the arranging state's own depth (see ARRANGE_DEPTH).
+                return@intercept ((raw - ARRANGE_DEPTH) / (FULL_BLUR_DEPTH - ARRANGE_DEPTH)).coerceIn(0f, 1f)
+            }
+            val depth = raw
             val wasFalling = falling
             if (depth < lastDepth) falling = true else if (depth > lastDepth) falling = false
             if (falling && !wasFalling) {
@@ -358,6 +372,8 @@ internal object LauncherBlurGate {
             }
         }
 
+        private var traceOn = false
+
         private fun updateTraced(controller: Any, wanted: Boolean) {
             val base = baseField.get(controller) as android.view.SurfaceControl?
             // Icons shown under a swipe ([HomePeek]) keep it until they have faded out: leaving it
@@ -365,6 +381,10 @@ internal object LauncherBlurGate {
             val on = wanted && base != null && base.isValid && (HomePeek.holdsOneLayer || !recentsShown(controller))
             val current = overrideField.get(controller)
             val mine = current != null && current === anchor
+            if (on != traceOn) {
+                traceOn = on
+                LauncherTrace.log { "oneLayer ${if (on) "ON" else "OFF"} wanted=$wanted peek=${HomePeek.holdsOneLayer} recents=${base?.let { recentsShown(controller) }}" }
+            }
             // An override of AOSP's own (overview's live tile) is left alone.
             if (current != null && !mine) {
                 active = false

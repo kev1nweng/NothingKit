@@ -110,6 +110,7 @@ internal object HomePeek {
         decor = activity.window?.decorView
         observer = decor?.viewTreeObserver?.also { it.addOnPreDrawListener(preDraw) }
         decor?.postInvalidateOnAnimation()
+        LauncherTrace.log { "peek begin alpha=$shown" }
     }
 
     /** Nothing's small-window tip shows or hides. */
@@ -124,6 +125,7 @@ internal object HomePeek {
      * alpha at the release, null if the gesture didn't write them.
      */
     fun release(endTarget: String?): Float? {
+        LauncherTrace.log { "peek release $endTarget active=$active shown=$shown" }
         if (!active) return null
         val alpha = shown
         if (endTarget == "HOME") {
@@ -144,6 +146,7 @@ internal object HomePeek {
 
     private fun retarget() {
         target = if (attached || tip) 0f else 1f
+        LauncherTrace.log { "peek target=$target attached=$attached tip=$tip" }
         outFramed = false
         decor?.postInvalidateOnAnimation()
     }
@@ -190,6 +193,7 @@ internal object HomePeek {
 
     private fun stop() {
         if (!active) return
+        LauncherTrace.log { "peek stop shown=$shown" }
         active = false
         leaving = false
         observer?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }

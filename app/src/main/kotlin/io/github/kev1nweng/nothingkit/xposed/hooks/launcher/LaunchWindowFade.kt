@@ -97,7 +97,7 @@ internal object LaunchWindowFade {
         ctx.module.hook(update).intercept { chain ->
             val result = chain.proceed()
             val fiv = chain.thisObject
-            val genie = FluidWindowHook.iconUnderGenie
+            val genie = FluidWindowHook.iconUnderGenie(fiv as View)
             if (!genie && !isOpening.getBoolean(fiv)) return@intercept result
             val cv = clipOf.get(fiv) as? View ?: return@intercept result
             if (!adaptive.getBoolean(cv)) return@intercept result

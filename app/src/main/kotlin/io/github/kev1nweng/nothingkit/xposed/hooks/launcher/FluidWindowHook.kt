@@ -105,8 +105,11 @@ object FluidWindowHook : Hook {
      * only the lifted layer, which carries the genie, draws the icon. In the launcher window (the
      * first frames, before the layer drew it) the square showed unmasked for a frame.
      */
-    val iconUnderGenie: Boolean
-        get() = genieActive && LaunchIconLift.drawnByLayer
+    fun iconUnderGenie(fiv: android.view.View): Boolean = genieActive && LaunchIconLift.drawnByLayer(fiv)
+
+    /** The flight whose frame is being dispatched, and each flight's floating icon (several can fly). */
+    private var dispatching: Any? = null
+    private val flightIcon = java.util.WeakHashMap<Any, android.view.View>()
 
     /** True while a flight's frame is dispatched with the genie on (listeners read it). */
     var genieActive = false
@@ -563,11 +566,13 @@ object FluidWindowHook : Hook {
         }
         deforming = DEFORM && f.motion.deformation(deform)
         try {
+            dispatching = self
             for (l in list.toTypedArray()) listenerUpdate.invoke(l, rect, p)
         } finally {
             deforming = false
             genieActive = false
             genieSurface = null
+            dispatching = null
         }
     }
 
@@ -593,14 +598,15 @@ object FluidWindowHook : Hook {
             // anchored and centered across, so the rows map 1:1 (k = 1) and the bottom is cut.
             val r = radius.roundToInt().coerceIn(0, 255)
             putGenie(t, sc, e, 1f, r)
-            val icon = LaunchIconLift.liftedSurface
+            val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
             // The icon is drawn as a full square at the rect's top, unclipped (see the
             // FloatingIconView hook and `LaunchWindowFade`; the shader rounds the corners): rows
             // below the square repeat its last row.
             if (icon != null) putGenie(t, icon, e, 1f, r, ((e.width() - 2f) / e.height()).coerceIn(0f, 1f))
         } else if (sc !in setThisFrame && stretched.remove(sc) && sc.isValid) {
             clearGenie(t, sc)
-            LaunchIconLift.liftedSurface?.let { if (it !in setThisFrame && stretched.remove(it)) clearGenie(t, it) }
+            LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
+                ?.let { if (it !in setThisFrame && stretched.remove(it)) clearGenie(t, it) }
         }
     }
 
@@ -641,7 +647,9 @@ object FluidWindowHook : Hook {
         )
         ctx.module.hook(update).intercept { chain ->
             val r = chain.getArg(1) as? RectF
-            if (!iconUnderGenie || r == null || r.width() <= 0f) return@intercept chain.proceed()
+            val fiv = chain.thisObject as android.view.View
+            dispatching?.let { if (genieActive) flightIcon[it] = fiv }
+            if (!iconUnderGenie(fiv) || r == null || r.width() <= 0f) return@intercept chain.proceed()
             // The icon's visible square spans the rect's width from its top; its bleed hangs
             // outside (the genie's mask cuts it).
             val side = r.width() / (1f - 2f * iconInset)
