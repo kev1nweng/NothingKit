@@ -26,7 +26,8 @@ class FrameInput {
  * [Director]'s [HomeDemand] once a frame on one [MotionClock].
  *
  * HomeAlpha is taken (guards hold the host's writes back) while the home screen peeks under an
- * app swipe or hides for the switcher, and from there until it is home at rest; everything else
+ * app swipe or hides for the switcher, and kept until the host shows the same value at rest
+ * (home, or wherever the gesture went: then it follows the host's value there); everything else
  * passes through to the host, which keeps the launch and state fades as they are (§9: the current
  * feel first). [step] keeps ownership in sync with the regions, so guards switch with the event
  * (§6.1); [frame] moves the channels and finds what time tells (a settle, a dwell cap).
@@ -62,7 +63,11 @@ class Home(val director: Director, val journal: Journal? = null) {
     var forcedSwitches = 0
         private set
 
-    private var homeLatch = false
+    /** The host never came to agree and was given the property back anyway. */
+    var forcedHandbacks = 0
+        private set
+
+    private var handbackSince = NEVER
     private var taken = false
     private var emptySince = 0L
     private var switcherSince = NEVER
@@ -83,16 +88,11 @@ class Home(val director: Director, val journal: Journal? = null) {
     }
 
     private fun syncOwnership(d: HomeDemand) {
-        val owns = when (d) {
-            HomeDemand.PEEK, HomeDemand.SWITCHER -> true
-            HomeDemand.HOME -> homeLatch
-            HomeDemand.HOLD -> ownsAlpha
-            else -> false
-        }
-        if (d != HomeDemand.HOLD) homeLatch = owns
-        if (owns != ownsAlpha) {
-            ownsAlpha = owns
-            if (owns) taken = false else alphaTarget = Double.NaN
+        // Taken with the event; handed back only in [frame], once the host shows what we do.
+        if ((d == HomeDemand.PEEK || d == HomeDemand.SWITCHER) && !ownsAlpha) {
+            ownsAlpha = true
+            taken = false
+            alphaTarget = Double.NaN
         }
         if (d != HomeDemand.SWITCHER && d != HomeDemand.HOLD) switcherSince = NEVER
     }
@@ -112,14 +112,17 @@ class Home(val director: Director, val journal: Journal? = null) {
         if (d == HomeDemand.HOLD) return t
 
         if (d == HomeDemand.SWITCHER && switcherSince == NEVER) switcherSince = realNanos
-        // A switcher verdict acts once it has held (current feel, until the verdict inputs get
-        // their own hysteresis, plan §4); back home acts at once.
-        val settledSwitcher = switcherSince != NEVER && realNanos - switcherSince >= SWITCHER_SETTLE_NANOS
+        // A switcher verdict under the finger acts once it has held (current feel, until the
+        // verdict inputs get their own hysteresis, plan §4); a quick switch, a release and back
+        // home act at once.
+        val actsNow = director.gesture != Gesture.APP_SWIPE || director.verdict == Verdict.QUICK_SWITCH ||
+            switcherSince != NEVER && realNanos - switcherSince >= SWITCHER_SETTLE_NANOS
         heading = when {
             !ownsAlpha -> null
-            d == HomeDemand.SWITCHER && settledSwitcher -> Content.CARDS
-            d == HomeDemand.SWITCHER -> heading ?: Content.ICONS
-            else -> Content.ICONS
+            d == HomeDemand.SWITCHER -> if (actsNow) Content.CARDS else heading ?: Content.ICONS
+            d == HomeDemand.PEEK || d == HomeDemand.HOME -> Content.ICONS
+            // Still ours elsewhere (released to recents, a launch…): follow the host, then hand back.
+            else -> null
         }
 
         if (ownsAlpha && !taken) {
@@ -130,7 +133,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         val iconsShown = if (ownsAlpha) alpha.value(t) else input.hostAlpha
         advanceContent(t, realNanos, iconsShown, input)
 
-        if (ownsAlpha) driveAlpha(t, d)
+        if (ownsAlpha) driveAlpha(t, realNanos, d, input)
         driveTip(t, input)
         return t
     }
@@ -163,17 +166,33 @@ class Home(val director: Director, val journal: Journal? = null) {
         }
     }
 
-    private fun driveAlpha(t: Long, d: HomeDemand) {
+    private fun driveAlpha(t: Long, realNanos: Long, d: HomeDemand, input: FrameInput) {
+        val host = input.hostAlpha.coerceIn(0.0, 1.0)
         val h = heading
-        val to = if (h == Content.ICONS && content == Content.ICONS) 1.0 else 0.0
-        if (to != alphaTarget) {
+        val to = when (h) {
+            Content.ICONS -> if (content == Content.ICONS) 1.0 else 0.0
+            Content.CARDS, Content.EMPTY -> 0.0
+            null -> host
+        }
+        if (alphaTarget.isNaN() || kotlin.math.abs(to - alphaTarget) > EPSILON / 2) {
             alphaTarget = to
-            if (to == 1.0) alpha.animTo(1.0, IN, t) else alpha.animTo(0.0, OUT, t)
+            alpha.animTo(to, if (to == 0.0 && h != null) OUT else IN, t)
         }
         if (alpha.isDone(t, EPSILON) && alpha.value(t) != to) alpha.jump(to, Reason.SETTLED, t)
-        if (d == HomeDemand.HOME && to == 1.0 && alpha.value(t) == 1.0) {
-            // Home at rest: hand back to the host (the adapter writes its truth first, §6.2).
-            homeLatch = false
+        if (d == HomeDemand.PEEK || d == HomeDemand.SWITCHER) {
+            handbackSince = NEVER
+            return
+        }
+        if (handbackSince == NEVER) handbackSince = realNanos
+        // Rest reconciliation (§6.2): back to the host once it shows what we do, so nothing jumps.
+        val agreed = alpha.isDone(t, EPSILON) && kotlin.math.abs(alpha.value(t) - host) <= EPSILON &&
+            (h != Content.ICONS || content == Content.ICONS)
+        val late = realNanos - handbackSince >= HANDBACK_MAX_NANOS
+        if (agreed || late) {
+            if (!agreed) {
+                forcedHandbacks++
+                journal?.record(FORCED, t, -1, realNanos - handbackSince, 0L, alpha.value(t), host, 0.0)
+            }
             ownsAlpha = false
             alphaTarget = Double.NaN
             heading = null
@@ -207,6 +226,9 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         /** `HomePeek`'s AWAY_SETTLE_MS: a switcher verdict acts once it has held this long. */
         const val SWITCHER_SETTLE_NANOS = 150_000_000L
+
+        /** Ours past the gesture and the host still disagrees: handed back anyway (plan §6.2's deadline is 2s). */
+        const val HANDBACK_MAX_NANOS = 1_000_000_000L
 
         private const val NEVER = Long.MIN_VALUE
 

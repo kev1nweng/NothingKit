@@ -86,9 +86,51 @@ class HomeTest {
         send(Ev.RECENTS_ATTACHED, flag = true)
         send(Ev.SWIPE_RELEASE)
         send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
-        // Overview is the host's; its alpha is 0 like ours.
-        assertFalse(h.ownsAlpha)
         assertTrue(h.cardsMayEnter)
+        // Overview is the host's; its alpha is 0 like ours: handed back on the next frame.
+        frames(10)
+        assertFalse(h.ownsAlpha)
+        assertEquals(0, h.forcedHandbacks)
+    }
+
+    @Test
+    fun aFlickToRecentsFromThePeekFadesToTheHost() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(300)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        // The host has the icons hidden in overview; ours fade there instead of popping.
+        frames(10)
+        assertTrue(h.ownsAlpha)
+        assertTrue(h.alpha.value(t) > 0.5)
+        frames(400)
+        assertFalse(h.ownsAlpha)
+        assertTrue(maxStep < 0.2)
+    }
+
+    @Test
+    fun homeIsHandedBackOnlyOnceTheHostsFadeArrives() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        frames(400)
+        send(Ev.PAUSE_CHANGED, flag = false)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        // The host fades its own way, slower than ours.
+        var hostT = 0
+        val end = now + 600_000_000L
+        while (now < end) {
+            hostT++
+            input.hostAlpha = minOf(1.0, hostT / 50.0)
+            frames(8)
+            if (input.hostAlpha < 1.0 - Home.EPSILON) assertTrue(h.ownsAlpha)
+        }
+        assertFalse(h.ownsAlpha)
+        assertTrue(maxStep < 0.2)
+        assertEquals(0, h.forcedHandbacks)
     }
 
     @Test
