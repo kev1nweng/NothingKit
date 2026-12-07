@@ -161,4 +161,9 @@
     <string name="pkg_system">系统框架</string>
     <string name="feature_debug_sf_frame_overlay_title">SurfaceFlinger 帧率浮窗</string>
     <string name="feature_debug_sf_frame_overlay_summary">浮窗显示 SurfaceFlinger 近期的帧率（蓝线）和帧时间（柱，最近 5 秒），数据来自其 TimeStats。开启需重启</string>
+    <string name="health_title">桌面动画健康状态</string>
+    <string name="health_unknown">桌面没有回应 · 点按重新查询</string>
+    <string name="health_ok">级别 L%1$d · 无违规</string>
+    <string name="health_degraded">级别 L%1$d · 已降级 · 点按查看详情</string>
+    <string name="health_last_violation">最近一次违规：%1$s</string>
 </resources>

@@ -115,7 +115,10 @@ internal object DirectorShadow {
         }
 
         group("lifecycle") {
-            after(launcher, "onCreate") { emit(Ev.INIT, arg = LauncherState.NORMAL.ordinal) }
+            after(launcher, "onCreate") { c ->
+                (c.thisObject as? android.content.Context)?.applicationContext?.let(LauncherHealth::register)
+                emit(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+            }
             after(launcher, "onDestroy") { emit(Ev.LAUNCHER_DESTROYED) }
             after(launcher, "onStart") { c ->
                 if (director.screenOff) emit(Ev.SCREEN_ON)
@@ -357,6 +360,14 @@ internal object DirectorShadow {
             }
         }
         LauncherTrace.write("S installed, $missing source groups failed")
+        // §8.3: a level needing a source that failed stops below it (shadow only).
+        LauncherHealth.install(ctx)
+        if (drive && missing > 0) {
+            DirectorDrive.degrade("$missing event source groups failed")
+            LauncherHealth.installed("$missing event source groups failed")
+        } else {
+            LauncherHealth.installed("")
+        }
     }
 
     /** The launcher is no longer shown: by the screen going off, or by an app. */
@@ -428,7 +439,7 @@ internal object DirectorShadow {
         counts[type.ordinal]++
         LauncherTrace.write("S E $type $task $arg ${if (flag) 1 else 0} $time$note")
         runCatching { home.step(event.set(type, time, task, arg, flag)) }
-            .onFailure { ctx.logError("TRACE S step $type", it) }
+            .onFailure { LauncherHealth.violation("event $type", it) }
         // Animator listeners and posted runnables call this outside any tap: nothing may escape.
         runCatching {
             changed()
@@ -457,6 +468,15 @@ internal object DirectorShadow {
             lastLine = line
             LauncherTrace.write("S = $line")
         }
+    }
+
+    fun isInstalled(): Boolean = installed
+
+    /** Event sources fired and silent since start, and the core's anomalies (§8.3's health page). */
+    fun healthLine(): String {
+        val fired = Ev.values().filter { counts[it.ordinal] > 0 }.joinToString(" ") { "$it×${counts[it.ordinal]}" }
+        val silent = Ev.values().filter { counts[it.ordinal] == 0 }.joinToString(" ")
+        return "events: $fired\nnever: $silent\nanomalies ${director.anomalies} · jumps ${director.jumps}"
     }
 
     private fun summary() {

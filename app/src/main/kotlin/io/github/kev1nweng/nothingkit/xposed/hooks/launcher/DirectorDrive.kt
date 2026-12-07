@@ -88,8 +88,33 @@ internal object DirectorDrive {
 
     private val callback = Runnable {
         posted = false
-        runCatching { frame() }.onFailure { ctx.logError("TRACE M frame", it) }
+        runCatching { frame() }.onFailure { LauncherHealth.violation("frame", it) }
     }
+
+    fun isOn(): Boolean = on
+
+    /**
+     * §8.3: every channel back to the host at once (held calls replayed, our writes undone), the
+     * drive off for the rest of the process. Never throws.
+     */
+    fun degrade(reason: String) {
+        if (!on) return
+        on = false
+        LauncherTrace.write("M degraded: $reason")
+        runCatching { releaseScale() }
+        runCatching { releaseAttach() }
+        runCatching { releaseLiveTile() }
+        runCatching { CardsRise.apply(recents, 0f) }
+        runCatching { WindowModeTip.drive(0f, false) }
+        runCatching { HomeDim.clear() }
+        runCatching { LauncherBlurGate.reapply() }
+        runCatching { root?.invalidate() }
+    }
+
+    /** Forced hand-overs so far (§8.3's health page). */
+    fun healthLine(): String = if (!::home.isInitialized) "drive: not installed" else
+        "forced: switches ${home.forcedSwitches} · alpha ${home.forcedHandbacks} · modes ${home.forcedModes} · blur ${home.forcedBlurHandbacks} · scale ${home.forcedScaleHandbacks}"
+
 
     fun install(ctx: HookContext, home: Home) {
         this.ctx = ctx
@@ -320,7 +345,15 @@ internal object DirectorDrive {
         written = value
     }
 
+    /** Trace flag `!`: a frame throws once (the §8.3 degradation, tested on the phone). */
+    private val injectFault by lazy { LauncherTrace.has('!') }
+    private var faultInjected = false
+
     private fun frame() {
+        if (injectFault && !faultInjected && frames == 30) {
+            faultInjected = true
+            throw IllegalStateException("injected fault (trace flag !)")
+        }
         val choreographer = Choreographer.getInstance()
         // The frame's vsync time (hidden API), else now: both CLOCK_MONOTONIC, like event times.
         val now = (frameTime?.invoke(choreographer) as? Long) ?: android.os.SystemClock.uptimeNanos()

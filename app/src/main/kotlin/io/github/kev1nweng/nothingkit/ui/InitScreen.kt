@@ -262,7 +262,7 @@ private const val COLUMNS = 4
 private val CELL_GAP = 6.dp
 
 @Composable
-private fun doneColor() = if (isSystemInDarkTheme()) Color(0xFF4CD787) else Color(0xFF1E9E54)
+internal fun doneColor() = if (isSystemInDarkTheme()) Color(0xFF4CD787) else Color(0xFF1E9E54)
 
 @Composable
 private fun Legend(color: Color, text: String) {

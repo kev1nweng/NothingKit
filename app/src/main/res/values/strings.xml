@@ -162,4 +162,9 @@
     <string name="pkg_system">System framework</string>
     <string name="feature_debug_sf_frame_overlay_title">SurfaceFlinger frame overlay</string>
     <string name="feature_debug_sf_frame_overlay_summary">A floating window with SurfaceFlinger\'s recent frame rate (blue line) and frame times (bars, last 5 s), read from its TimeStats. Turning it on needs a reboot</string>
+    <string name="health_title">Launcher animation health</string>
+    <string name="health_unknown">No answer from the launcher · Tap to ask again</string>
+    <string name="health_ok">Level L%1$d · No violations</string>
+    <string name="health_degraded">Level L%1$d · Degraded · Tap for details</string>
+    <string name="health_last_violation">Last violation: %1$s</string>
 </resources>
