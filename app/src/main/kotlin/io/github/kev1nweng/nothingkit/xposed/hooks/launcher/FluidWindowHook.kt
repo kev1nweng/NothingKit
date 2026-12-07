@@ -640,7 +640,7 @@ object FluidWindowHook : Hook {
         val hostScale = if (hostMatrix != null) sinkValues[0] else 1f
         val plainHost = hostMatrix == null ||
             (abs(sinkValues[0] - 1f) < 1e-4f && sinkValues[1] == 0f && sinkValues[3] == 0f)
-        val radius = mockRadius.getFloat(p.mock) * hostScale
+        var radius = mockRadius.getFloat(p.mock) * hostScale
         if (alpha >= 0f) t.setAlpha(leash, alpha)
         t.setVisibility(leash, true)
         if (!p.genie || plainHost || e.width() <= 1f || e.height() <= 1f) {
@@ -652,6 +652,22 @@ object FluidWindowHook : Hook {
             return
         }
         val screen = screen()
+        // A flight that takes the window from a seam starts from what the seam showed: the
+        // launch's mask stopped short of the window's bottom and had the launch's corners, and
+        // the flight's rect is the whole window with the host's (its first frame showed the
+        // app's bottom bar and near-square corners, then the flight's own shrink).
+        seam?.let { s ->
+            val sl = s.leash
+            if (!s.flightOwned || sl == null || !sameAs(sl, leash)) return@let
+            val q = seamQ(s)
+            val l = s.last
+            if (q >= 1f || l.cropH <= 0 || e.width() <= 1f) return@let
+            val k = e.width() / screen.width()
+            val shown = (l.mask.height() / l.cropH).coerceIn(0f, 1f)
+            val full = screen.height() * k
+            if (e.height() > full * shown) e.bottom = minOf(e.bottom, e.top + full * (shown + (1f - shown) * q))
+            radius += (l.radius * k - radius) * (1f - q)
+        }
         val sc = maxOf(e.width() / screen.width(), e.height() / screen.height()).coerceAtLeast(0.01f)
         val tx = e.centerX() - sc * screen.width() / 2f
         val ty = e.top
