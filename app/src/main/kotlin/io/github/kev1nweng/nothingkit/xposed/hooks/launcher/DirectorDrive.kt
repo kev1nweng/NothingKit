@@ -369,6 +369,8 @@ internal object DirectorDrive {
             blurValid = false
         }
         tip = home.tip.value(t).toFloat()
+        val sw = root?.width?.toFloat() ?: 0f
+        val dimBusy = sw > 0f && HomeDim.frame(now, home.director.demand, sw, sw * ICON_FRACTION)
         CardsRise.apply(recents, home.rise.value(t).toFloat())
         if (wasGated && home.cardsMayEnter) {
             releaseAttach()
@@ -385,7 +387,7 @@ internal object DirectorDrive {
         // A mode waiting for its moment, or a layer kept until the blur is gone (home, overview…).
         val modeWaits = home.mode != home.wantMode || home.mode == BlurMode.LAYERED &&
             (d == HomeDemand.HOME || d == HomeDemand.OVERVIEW || d == HomeDemand.PASS_THROUGH)
-        val active = modeWaits || home.blurBusy || home.scaleBusy || home.ownsScale != scaleHeld || home.ownsAlpha || home.riseBusy || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
+        val active = dimBusy || modeWaits || home.blurBusy || home.scaleBusy || home.ownsScale != scaleHeld || home.ownsAlpha || home.riseBusy || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -426,4 +428,7 @@ internal object DirectorDrive {
     }
 
     private const val CALLBACK_INSETS_ANIMATION = 2
+
+    /** A home-screen icon's width over the screen's, for [HomeDim]'s progress of a dragged window. */
+    private const val ICON_FRACTION = 0.19f
 }

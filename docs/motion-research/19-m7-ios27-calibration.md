@@ -97,3 +97,12 @@ while the shape was taller than 600 px, so it never saw the tail, where far rows
 (position ζ ≈ 0.84) landed ≈300 ms after the window and left the icon lopsided. With the cap the
 fit is unchanged (27.8 px); on the phone (Chrome, dock) the top row at 310 ms is 0.96 of the
 window's width with offset −0.01 (was 0.90 / −0.05).
+
+## Home screen dimming
+
+Mean luma of the home screen outside the window (12 px margin, status bar excluded) over the same
+pixels at rest, dock recording: 0.49 under the full-screen app (a black layer at ≈0.51 blended in
+the encoded space). It follows the window's width progress p (icon 0 → screen 1): a close (the drag
+and the flight) dims by min(1, 1.25 p) (p 0.54 → 0.66, 0.29 → 0.37, 0.12 → 0.16), an open by ≈p^1.5
+(0.52 → 0.38, 0.74 → 0.58). Shipped as `HomeDim`; on the phone (Chrome) the dim drops 0.51 → 0.24
+while the drag shrinks the window and clears ≈300 ms after the release home.

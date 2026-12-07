@@ -129,6 +129,19 @@ internal object WindowVelocity {
         return floatArrayOf(slope(t, t.left), slope(t, t.top), slope(t, t.right), slope(t, t.bottom))
     }
 
+    /** While recording: the width of the window the gesture drags (the layer updated last), else null. */
+    fun width(): Float? {
+        if (!recording) return null
+        var best: Track? = null
+        for (t in tracks.values) {
+            if (t.count < 1) continue
+            if (best == null || newest(t) > newest(best)) best = t
+        }
+        val t = best ?: return null
+        val i = (t.head + SAMPLES - 1) % SAMPLES
+        return t.right[i] - t.left[i]
+    }
+
     private fun newest(t: Track) = t.time[(t.head + SAMPLES - 1) % SAMPLES]
 
     /** Least-squares slope (px/ms) of [v] over the samples within [WINDOW_MS] of the newest. */

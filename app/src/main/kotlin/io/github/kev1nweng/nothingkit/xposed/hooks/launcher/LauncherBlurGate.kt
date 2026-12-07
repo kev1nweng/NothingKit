@@ -138,6 +138,24 @@ internal object LauncherBlurGate {
         if (max <= 0) 0f else (currentBlurField?.getInt(c) ?: 0).toFloat() / max
     }.getOrDefault(0f)
 
+    private var blurSurfaceField: java.lang.reflect.Field? = null
+    private var baseSurfaceField: java.lang.reflect.Field? = null
+
+    /**
+     * Where [HomeDim] hangs: over the blur, whichever layer carries it. On the one layer, a child
+     * of AOSP's blur surface (above the blur, under the anchor, so over icons and wallpaper);
+     * otherwise a child of the launcher window under its content (z −1: over the wallpaper,
+     * under the cards), which the window's own background blur then covers too (a uniform layer
+     * blurs to itself).
+     */
+    fun dimParent(): Pair<android.view.SurfaceControl, Int>? = runCatching {
+        val c = lastDepthController?.get() ?: return null
+        val blur = blurSurfaceField?.get(c) as? android.view.SurfaceControl
+        if (blur != null && blur.isValid && oneLayerActive()) return blur to 1
+        val base = baseSurfaceField?.get(c) as? android.view.SurfaceControl
+        if (base != null && base.isValid) base to -1 else null
+    }.getOrNull()
+
     /** While on the one layer: the launcher window's surface and the blur's anchor under it, to draw above ([TipLift]). */
     fun liftTarget(): Pair<android.view.SurfaceControl, android.view.SurfaceControl>? = oneLayer?.liftTarget()
 
@@ -216,6 +234,8 @@ internal object LauncherBlurGate {
         val depthField = depthController.getDeclaredField("mDepth").apply { isAccessible = true }
         val blurSurface = depthController.getDeclaredField("mBlurSurface").apply { isAccessible = true }
         val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
+        blurSurfaceField = blurSurface
+        baseSurfaceField = baseSurface
         val setBlurRadius = android.view.SurfaceControl.Transaction::class.java
             .getMethod("setBackgroundBlurRadius", android.view.SurfaceControl::class.java, Int::class.javaPrimitiveType)
         fun clearNow(controller: Any) = runCatching {

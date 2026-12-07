@@ -91,6 +91,8 @@ object FluidWindowHook : Hook {
         var leash: SurfaceControl? = null
         var leashLooked = false
 
+        /** The icon's width (the small end), for [HomeDim]'s size progress. */
+        var iconW = 0f
     }
 
     /** RectFSpringAnims we drive (read from any thread by the spring start hook). */
@@ -997,6 +999,7 @@ object FluidWindowHook : Hook {
         val g = WindowMotion.genie(icon, window)
         motion.start(from, to, vx, vy, vw, t, params, if (opening) -g else g, opening)
         return Flight(motion, params, opening, t).also {
+            it.iconW = icon.width()
             it.readScale = DirectorDrive.homeViewScale() ?: 1f
             // The home screen is someone else's from here: icons still placed go back on their slot.
             if (sinkOn && opening) IconHandover.endAll("launch")
@@ -1225,6 +1228,7 @@ object FluidWindowHook : Hook {
         val p = scaleProgress.getFloat(self)
         // The rect enclosing the genie: Nothing maps the window and the floating icon onto it.
         rect.set(f.motion.rect)
+        HomeDim.flight(f.motion.window.width(), f.iconW, screen().width(), f.opening)
         if (sfGenie) {
             currentEnvelope.set(f.motion.rect)
             f.motion.genieShape(genieShape)
@@ -1461,33 +1465,30 @@ object FluidWindowHook : Hook {
     }
 
     /**
-     * Every response × this. iOS's values, measured against iOS's geometry (its tracking shrinks
-     * the window less, so the flight home is longer), felt slow and soft here.
+     * Home-key close, critically damped. The closing responses here are iOS 26's decompiled values
+     * × 0.8: iOS 27's recorded closes (docs/motion-research/19) fit them with a common factor of
+     * 1.06, so the 0.8 is iOS 27's pace, not a speed-up of our own.
      */
-    internal const val SPEED = 0.8
-
-    private val BUTTON_CLOSE = WindowParams(
-        SpringParams(1.0, 0.336 * SPEED), SpringParams(1.0, 0.336 * SPEED), SpringParams(1.0, 0.336 * SPEED),
-    )
+    private val BUTTON_CLOSE = WindowParams(SpringParams(1.0, 0.269), SpringParams(1.0, 0.269), SpringParams(1.0, 0.269))
 
     /**
      * Genie zoom-up, critically damped, fitted to iOS 27 with the mesh (docs/motion-research/19:
      * six icon slots, edges of the mask per frame): position 0.255 s, scale 0.288 s, layout
-     * 0.248 s, in real time (no [SPEED]); the icon's rows trail (`WindowMotion.M_OPEN`).
+     * 0.248 s, the icon's rows trail (`WindowMotion.M_OPEN`).
      */
     @Suppress("UNUSED_PARAMETER")
     private fun openParams(icon: RectF, window: RectF): WindowParams =
         WindowParams(SpringParams(1.0, 0.255), SpringParams(1.0, 0.288), SpringParams(1.0, 0.248))
 
-    /** iOS's gesture-initiated icon zoom, by the icon's row and the flick's speed (dp/s). */
+    /** iOS's gesture-initiated icon zoom (iOS 27's pace, see [BUTTON_CLOSE]), by the icon's row and the flick's speed (dp/s). */
     private fun swipeHomeParams(icon: RectF, window: RectF, vxDp: Double, vyDp: Double): WindowParams {
         val row = if (window.height() > 0f) ((icon.centerY() - window.top) / window.height() - 0.12) / 0.78 else 0.5
         val flick = lerp(1.0, 0.7, (vyDp - 3000.0) / 2000.0)
         val sideways = lerp(1.0, 1.2, (vxDp - 1000.0) / 3000.0)
         return WindowParams(
-            position = SpringParams(lerp(0.8, 0.86, row), lerp(0.45, 0.55, row) * sideways * SPEED),
-            scale = SpringParams(0.84, 0.55 * SPEED),
-            layout = SpringParams(1.1, lerp(0.425, 0.375, row) * flick * SPEED),
+            position = SpringParams(lerp(0.8, 0.86, row), lerp(0.36, 0.44, row) * sideways),
+            scale = SpringParams(0.84, 0.44),
+            layout = SpringParams(1.1, lerp(0.34, 0.30, row) * flick),
         )
     }
 }

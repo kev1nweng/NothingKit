@@ -314,11 +314,12 @@ object LauncherAnimExpoHook : Hook {
      * Nothing's launch / home background springs. With [FluidWindowHook] they follow iOS 26's home
      * screen instead (`SBHomeScreenViewController` in-app values): the icons fade to 0.95 (not
      * 0.5) on a 1.0 / 0.23 spring; the depth (blur, and the icons' 0.88 zoom through
-     * [WallpaperZoomFollow]) on the blur's 0.776 / 0.574 spring; responses × the window's speed-up.
+     * [WallpaperZoomFollow]) on the blur's 0.776 / 0.574 spring; responses × 0.8, the pace iOS 27's
+     * recorded closes have against iOS 26's values (docs/motion-research/19).
      */
     enum class HomeKind(val damping: Double, val response: Double) {
-        FADE(1.0, 0.23),
-        DEPTH(0.776, 0.574),
+        FADE(1.0, 0.23 * 0.8),
+        DEPTH(0.776, 0.574 * 0.8),
     }
 
     /** The curve for [slot]'s spring on its first step, at [velocity]. */
@@ -326,7 +327,7 @@ object LauncherAnimExpoHook : Hook {
         val home = slot.home
         if (home != null && FluidWindowHook.active) {
             return Timed(current, target, rebase = true, soft = false, lead = true,
-                ios = io.github.kev1nweng.nothingkit.xposed.motion.SpringParams(home.damping, home.response * FluidWindowHook.SPEED),
+                ios = io.github.kev1nweng.nothingkit.xposed.motion.SpringParams(home.damping, home.response),
                 startVelocity = velocity)
         }
         if (slot.fade) return Timed(slot.from ?: current, target, rebase = false, soft = false, lead = true, fade = true)
