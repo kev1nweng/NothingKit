@@ -79,7 +79,7 @@ class HomeTest {
         assertEquals(Content.ICONS, h.content)
         assertFalse(h.cardsMayEnter)
         assertEquals(0.0, input.cardsVisible, 0.0)
-        frames(200)
+        frames(450)
         assertEquals(Content.CARDS, h.content)
         assertEquals(0.0, h.alpha.value(t), 0.0)
         assertTrue(input.cardsVisible > 0.5)
@@ -140,7 +140,7 @@ class HomeTest {
         frames(100)
         send(Ev.PAUSE_CHANGED, flag = true)
         cardsWanted = true
-        frames(400)
+        frames(650)
         assertEquals(Content.CARDS, h.content)
         // The hand moves on: verdict home again, the host withdraws the cards.
         send(Ev.PAUSE_CHANGED, flag = false)
@@ -185,7 +185,7 @@ class HomeTest {
                 }
             }
         }
-        stuck.run(600)
+        stuck.run(900)
         assertEquals(Content.CARDS, h.content)
         assertEquals(1, h.forcedSwitches)
     }
@@ -200,7 +200,7 @@ class HomeTest {
         send(Ev.PAUSE_CHANGED, flag = true)
         frames(100)
         assertEquals(0.0, h.tip.value(t), 0.0)
-        frames(600)
+        frames(850)
         assertEquals(Content.CARDS, h.content)
         assertEquals(1.0, h.tip.value(t), 0.0)
         input.tipWanted = false

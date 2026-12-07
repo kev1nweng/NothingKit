@@ -240,8 +240,8 @@ class Home(val director: Director, val journal: Journal? = null) {
         /** iOS's alpha spring (plan §2.4a). */
         val IN = Spring(0.23, 1.0)
 
-        /** The switcher fade-out, at most 100ms (§5.5). */
-        val OUT = Timed(0.1, Easings.Smoothstep)
+        /** The switcher fade-out (§5.5): 100ms read as a cut on the phone; the cards wait for it. */
+        val OUT = Timed(0.35, Easings.Smoothstep)
 
         /** Tip fly-in / out: critically damped, to be fitted (`WindowModeTip` was 450 / 300ms). */
         val TIP = Spring(0.45, 1.0)
