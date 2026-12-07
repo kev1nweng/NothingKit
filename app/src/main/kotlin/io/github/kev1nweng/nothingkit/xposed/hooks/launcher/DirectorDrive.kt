@@ -189,6 +189,7 @@ internal object DirectorDrive {
         input.tipWanted = tipWanted
         input.layered = LauncherBlurGate.oneLayerActive()
         input.layerPossible = LauncherBlurGate.oneLayerPossible()
+        input.tipLifts = TipLift.enabled
         val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
         alpha = home.alpha.value(t).toFloat()

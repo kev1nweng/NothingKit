@@ -28,7 +28,8 @@ class HomeTest {
         val end = now + ms * 1_000_000L
         while (now < end) {
             now += FRAME
-            input.layered = h.wantLayered
+            // The adapter's shim: the one layer stays while icons show (`DirectorDrive.holdsOneLayer`).
+            input.layered = h.wantLayered || h.ownsAlpha && h.alpha.value(t) > Home.EPSILON
             val cardsTarget = if (cardsWanted && h.cardsMayEnter) 1.0 else 0.0
             input.cardsVisible += (cardsTarget - input.cardsVisible).coerceIn(-0.1, 0.1)
             t = h.frame(now, FRAME, input)
@@ -207,6 +208,27 @@ class HomeTest {
         send(Ev.TIP_STATE, flag = false)
         frames(600)
         assertEquals(0.0, h.tip.value(t), 0.0)
+    }
+
+    @Test
+    fun aLiftedTipEntersWithTheFadeOut() {
+        input.tipLifts = true
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1, arg = 1)
+        frames(100)
+        input.tipWanted = true
+        send(Ev.TIP_STATE, flag = true)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        // The verdict's settle: still icons, no tip.
+        frames(100)
+        assertEquals(0.0, h.tip.value(t), 0.0)
+        // Once it acts, the tip flies in while the icons are still fading on the one layer.
+        frames(150)
+        assertTrue("icons still fading", h.alpha.value(t) > Home.EPSILON)
+        assertTrue("tip entering", h.tip.value(t) > 0.1)
+        frames(600)
+        assertEquals(Content.CARDS, h.content)
+        assertEquals(1.0, h.tip.value(t), 0.0)
     }
 
     @Test

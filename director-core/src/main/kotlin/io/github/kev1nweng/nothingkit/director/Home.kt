@@ -19,6 +19,12 @@ class FrameInput {
 
     /** The one layer can be on at all (blur enabled, not throttled). Without it no mode waits. */
     @JvmField var layerPossible = true
+
+    /**
+     * The tip can be drawn above the one-layer blur (experiment, `TipLift`): it may then enter
+     * with the icons' fade-out instead of after the mode switch.
+     */
+    @JvmField var tipLifts = false
 }
 
 /**
@@ -205,7 +211,9 @@ class Home(val director: Director, val journal: Journal? = null) {
     }
 
     private fun driveTip(t: Long, input: FrameInput) {
-        val to = if (input.tipWanted && cardsMayEnter && heading != Content.ICONS) 1.0 else 0.0
+        val mayShow = cardsMayEnter && heading != Content.ICONS ||
+            input.tipLifts && input.layered && heading == Content.CARDS
+        val to = if (input.tipWanted && mayShow) 1.0 else 0.0
         if (to != tipTarget) {
             tipTarget = to
             tip.animTo(to, if (to > 0.0) TIP else TIP_OUT, t)

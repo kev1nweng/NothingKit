@@ -293,3 +293,7 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 **守卫推迟到 M4**：宿主对 HomeAlpha 的写入分散在几层（工作区和 Hotseat 的 alpha、每页 `ShortcutAndWidgetContainer` 的 alpha、Hotseat 的可见性、上移 112px），而且都在 `setWorkspaceProperty` / `applyChildState` 和 `y8.l` / `y8.w` 里与缩放、位移一起写。缩放要到 M4 才由总控接管，如果现在在这些咽喉点只拦 alpha，就得把一次写入拆开处理。M2 期间继续用 `HomePeek` 在 pre-draw 里覆盖：它在绘制前执行，宿主的值不会出现在任何一帧里；宿主真值靠回读拿到。M4 一并在这些咽喉点装守卫。
 
 **切换器淡出延长到 250ms**（用户反馈：100ms 看着像一下切掉，350ms 太长）。卡片和提示仍等淡出结束、模糊离开单层之后才入场，所以停顿后约 400ms（150ms 确认 + 250ms 淡出）才开始进来。从桌面进多任务（宿主的原子状态切换，`LauncherAnimExpoHook`）的图标淡出（config 第 3、16 路）同样改为 250ms smoothstep，原来跟着 easeOutExpo / iOS 弹簧，约 150ms 就看不见了。
+
+**实验：小窗提示抬到模糊层之上**（标志 `t`，配合 `m`；`TipLift`）。仿照启动图标的做法（`LaunchIconLift`）：一个全窗口透明层（`SurfaceControlViewHost`），挂在 launcher 窗口的 surface 下、相对模糊锚点 +1，按提示自身的矩阵和飞入的 alpha 画它；窗口里那份在这一层画过之后设为 alpha 0（可见性保持 Nothing 的，别处要读）。单层模糊离开时，这一层随 launcher 的下一帧隐藏。核心里 `FrameInput.tipLifts` 为真且仍在单层时，提示在 heading 变成 Cards 的那一帧就开始飞入，不等图标淡完和方式切换。
+
+真机（Photos，慢速上滑过 22% 后停顿，再拉回松手）：判定生效 12ms 后开始抬层飞入，图标淡完时提示已到 0.83，随后单层关闭、交回窗口；拉回时单层恢复，提示在飞出途中再次抬层。录屏 60fps 逐帧：抬层期间文字清晰，交接两处都没有空帧或模糊帧。下一步：相邻卡片能否同样处理（它们和活动卡片的叠放更复杂）。

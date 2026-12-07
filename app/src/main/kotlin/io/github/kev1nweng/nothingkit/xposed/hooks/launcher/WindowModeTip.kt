@@ -130,9 +130,19 @@ internal object WindowModeTip {
         if (p > 0f || wanted) {
             if (tip.visibility != View.VISIBLE) tip.visibility = View.VISIBLE
             apply(tip, p)
-        } else if (tip.visibility == View.VISIBLE) {
-            tip.visibility = View.GONE
-            apply(tip, 1f) // Nothing's own state, should anything else show it.
+            // Experiment: above the one-layer blur while it is on ([TipLift], flag `t`).
+            val target = if (TipLift.enabled && p > 0f) LauncherBlurGate.liftTarget() else null
+            if (target != null) {
+                if (TipLift.follow(tip, target.first, target.second, p)) tip.alpha = 0f
+            } else {
+                TipLift.stop()
+            }
+        } else {
+            TipLift.stop()
+            if (tip.visibility == View.VISIBLE) {
+                tip.visibility = View.GONE
+                apply(tip, 1f) // Nothing's own state, should anything else show it.
+            }
         }
     }
 

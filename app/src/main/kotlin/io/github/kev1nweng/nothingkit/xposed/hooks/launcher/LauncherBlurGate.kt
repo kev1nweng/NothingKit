@@ -116,6 +116,9 @@ internal object LauncherBlurGate {
     /** The one layer was asked for and has a surface: whether a mode switch can happen at all. */
     fun oneLayerPossible(): Boolean = oneLayer?.possible ?: false
 
+    /** While on the one layer: the launcher window's surface and the blur's anchor under it, to draw above ([TipLift]). */
+    fun liftTarget(): Pair<android.view.SurfaceControl, android.view.SurfaceControl>? = oneLayer?.liftTarget()
+
     /** Installs the gate for one user: the drawer ([forDrawer]) or app transitions. */
     fun install(ctx: HookContext, forDrawer: Boolean) {
         if (forDrawer) drawer = true else transitions = true
@@ -371,6 +374,12 @@ internal object LauncherBlurGate {
             val base = liftBase
             val anchor = anchor
             if (active && base != null && anchor != null) LaunchIconLift.follow(fiv, base, anchor) else LaunchIconLift.stop()
+        }
+
+        fun liftTarget(): Pair<android.view.SurfaceControl, android.view.SurfaceControl>? {
+            val base = liftBase ?: return null
+            val anchor = anchor ?: return null
+            return if (active && base.isValid && anchor.isValid) base to anchor else null
         }
 
         /** A replaced anchor, removed once the override has moved off it. */
