@@ -388,3 +388,9 @@ smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时
 真机（录屏裁掉顶部通知区）：80 / 120 / 160ms 打断，没有空帧，窗口带着启动时的样子过渡到手势下，再飞回桌面；普通的打开 / 关闭 / 飞回不建立接缝；结束后没有残留图层。
 
 与计划的出入：Nothing 的混合（机制 2）没有关掉，仍由 `LaunchHandoff` 改成释放弹簧 + 启动速度的衰减延续；机制 3（每帧调 `applyScrollAndTransform`）不需要：混合由 Nothing 自己的动画器驱动，手指不动也有帧。没测：打断后按住不动再松手去多任务 / 回应用。
+
+**第 7 步（切换）**：
+- δ 的释放表补齐：翻页（`PagedView.onPageBeginTransition`）、拖图标（`DragController.callOnDragStart`）、进入桌面以外的任何状态（`StateManager.onStateTransitionStart`，`LauncherState.ordinal != 0`）、单手模式聚拢前（`ThumbReachHook.gather`），都立即放回槽位；另一次启动、view 脱离、1.5s 上限照旧。
+- 默认开：`LauncherDirector.byDefault` 在 `NothingKitModule` 安装 launcher 钩子前按同一份偏好判断（`LAUNCHER_ANIM_EXPO`、`LAUNCHER_FLUID_WINDOW`、`APP_TRANSITION_BLUR` 都开，trace 没有 `o`）；导演（原 `m`）随 `LauncherTrace.install` 安装，写入点（原 `w`）另需 SF genie 用图层坐标（`sf_genie` 2）。trace 行只在属性设置时写（任一标志，如 `x`），默认安静。真机：属性清空后日志有 `Launcher director on` / `window sink and icon layer on`；用 `x` 看，每次飞行都走写入点。
+- 没有删旧路径（与计划不同）：M5 的实现建在 `FluidWindowHook` 的飞行上（窗口弹簧、`WindowVelocity` 的松手速度、`LaunchHandoff` 的混合都还在用），计划里要删的这几样有一半仍是新路径的一部分；另一半（`followIcon` 的提前量、`LaunchIconLift`、`LaunchWindowFade`）是没有写入点时的退路：分屏（两个 leash 不接管）和没装 RackDefocus 补丁的手机（模块是公开发布的）。
+- 补测：启动中打断后按住进多任务、再 Home 回桌面；抽屉开关；应用内返回手势；均无错误。多任务那条路径每次计一次模糊模式的强制切换（卡片已在模糊层下的 urgent），旧路径（`mo`）同样 3/3，是 M3 起就有的，不是 M5 带来的，留待以后。

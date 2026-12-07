@@ -356,7 +356,7 @@ object FluidWindowHook : Hook {
             }
         }
         if (sfGenie) runCatching { squareLaunchIcon(ctx) }.onFailure { ctx.logError("Fluid window: icon keeps the rect's shape", it) }
-        if (sfGenie && genieLocal && runCatching { systemProperty("debug.nothingkit.trace") }.getOrDefault("").let { 'w' in it && 'm' in it }) {
+        if (sfGenie && genieLocal && LauncherDirector.sink()) {
             runCatching { installSink(ctx) }.onFailure { ctx.logError("Fluid window: sink unavailable", it) }
         }
 
@@ -582,7 +582,7 @@ object FluidWindowHook : Hook {
             }
         }.onFailure { ctx.logError("Fluid window: no seam start", it) }
         sinkOn = true
-        LauncherTrace.write("W sink on")
+        ctx.log("Fluid window: window sink and icon layer on")
         IconLayer.install(ctx)
     }
 

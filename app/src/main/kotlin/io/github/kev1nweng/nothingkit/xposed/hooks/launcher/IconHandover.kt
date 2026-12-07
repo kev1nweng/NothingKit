@@ -44,6 +44,33 @@ internal object IconHandover {
     private val held = LinkedHashMap<View, Held>()
     private var observer: ViewTreeObserver? = null
 
+    /**
+     * The release list (plan §5.2): a page scroll, an icon drag, a state other than the home
+     * screen (drawer, arranging, folder, overview, a swipe up from home) put every placed icon
+     * back on its slot at once ([ThumbReachHook] calls [endAll] itself before it gathers).
+     */
+    fun install(ctx: io.github.kev1nweng.nothingkit.xposed.HookContext) {
+        fun after(cls: String, name: String, block: (Array<Any?>) -> Unit) = runCatching {
+            ctx.findClass(cls).declaredMethods.filter { it.name == name }.forEach { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    val r = chain.proceed()
+                    if (held.isNotEmpty()) runCatching { block(chain.args.toTypedArray()) }
+                    r
+                }
+            }
+        }.onFailure { ctx.logError("Icon hand-over: $name not watched", it) }
+        after("com.android.launcher3.PagedView", "onPageBeginTransition") { endAll("page") }
+        after("com.android.launcher3.dragndrop.DragController", "callOnDragStart") { endAll("drag") }
+        after("com.android.launcher3.statemanager.StateManager", "onStateTransitionStart") { args ->
+            val state = args.firstOrNull() ?: return@after
+            val ordinal = runCatching { state.javaClass.getField("ordinal").getInt(state) }.getOrDefault(-1)
+            if (ordinal != NORMAL) endAll("state $ordinal")
+        }
+    }
+
+    /** `LauncherState.NORMAL.ordinal`. */
+    private const val NORMAL = 0
+
     /** A closing flight claimed [icon]: its label hides until the hand-over. */
     fun hideLabel(icon: View) {
         if (setLabel(icon, 0f)) labelHidden[icon] = true

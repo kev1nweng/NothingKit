@@ -90,7 +90,11 @@ internal object DirectorShadow {
         }
     }
 
+    private var installed = false
+
     fun install(ctx: HookContext, drive: Boolean = false) {
+        if (installed) return
+        installed = true
         this.ctx = ctx
         LauncherTrace.write("S on")
         if (drive) runCatching { DirectorDrive.install(ctx, home) }.onFailure { ctx.logError("TRACE M install", it) }

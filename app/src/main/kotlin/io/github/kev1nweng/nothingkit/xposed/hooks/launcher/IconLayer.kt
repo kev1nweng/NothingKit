@@ -64,6 +64,7 @@ internal object IconLayer {
     fun install(ctx: HookContext) {
         this.ctx = ctx
         enabled = true
+        IconHandover.install(ctx)
         LauncherTrace.write("W icon layer on")
     }
 

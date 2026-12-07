@@ -22,17 +22,24 @@ internal object LauncherTrace {
     var on = false
         private set
 
+    /** Trace lines are written (the property is set); without it the director runs silently. */
+    private var verbose = false
+
     inline fun log(msg: () -> String) {
         if (on) write(msg())
     }
 
     fun write(msg: String) {
+        if (!verbose) return
         val thread = if (Looper.myLooper() == Looper.getMainLooper()) "" else " @${Thread.currentThread().name}"
         ctx.log("TRACE ${SystemClock.uptimeMillis() % 1000000}$thread $msg")
     }
 
     /** Flag `N`: no launcher feature hook is installed, only this trace (the native launcher, for shadow runs and baselines). */
     fun native(): Boolean = 'N' in flags()
+
+    /** Whether the trace property carries [flag]. */
+    fun has(flag: Char): Boolean = flag in flags()
 
     private fun flags(): String = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
@@ -54,13 +61,22 @@ internal object LauncherTrace {
 
     fun install(ctx: HookContext) {
         val flags = flags()
-        if (flags.isEmpty() || flags == "0") return
+        if (flags.isEmpty() || flags == "0") {
+            // The transition director by default (plan M5's switch), silent.
+            if (LauncherDirector.byDefault) {
+                runCatching { DirectorShadow.install(ctx, drive = true) }
+                    .onSuccess { ctx.log("Launcher director on") }
+                    .onFailure { ctx.logError("Launcher director failed", it) }
+            }
+            return
+        }
         this.ctx = ctx
+        verbose = true
         // Shadow mode alone keeps the hooks' own per-frame trace lines off.
         on = flags.any { it != 's' && it != 'N' && it != 'm' && it != 't' }
         ctx.log("TRACE on: $flags")
         // `m`: the director drives HomeAlpha, the tip and the card gate (M2), on top of the shadow.
-        if ('s' in flags || 'm' in flags) runCatching { DirectorShadow.install(ctx, drive = 'm' in flags) }.onFailure { ctx.logError("TRACE shadow", it) }
+        if ('s' in flags || 'm' in flags || LauncherDirector.byDefault) runCatching { DirectorShadow.install(ctx, drive = 'm' in flags || LauncherDirector.byDefault) }.onFailure { ctx.logError("TRACE shadow", it) }
         // `t` (with `m`): the small-window tip drawn above the one-layer blur (experiment).
         if ('t' in flags) runCatching { TipLift.install(ctx) }.onFailure { ctx.logError("TRACE tip lift", it) }
         if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }

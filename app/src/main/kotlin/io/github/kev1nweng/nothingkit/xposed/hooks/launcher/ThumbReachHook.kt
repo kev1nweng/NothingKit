@@ -278,6 +278,9 @@ object ThumbReachHook : Hook {
     }
 
     private fun gather(activity: Activity, fingerY: Float): Boolean {
+        // Icons still placed after a window landed go back on their slots first (their offset
+        // would be taken for their rest position).
+        IconHandover.endAll("thumb")
         val list = mutableListOf<Item>()
         val loc = IntArray(2)
         val bounds = Rect()

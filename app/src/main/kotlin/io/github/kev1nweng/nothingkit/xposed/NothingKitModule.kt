@@ -1,6 +1,8 @@
 package io.github.kev1nweng.nothingkit.xposed
 
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherDirector
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherTrace
+import io.github.kev1nweng.nothingkit.shared.Feature
 import android.content.SharedPreferences
 import android.util.Log
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
@@ -67,12 +69,15 @@ class NothingKitModule : XposedModule() {
             return
         }
         val prefs = remotePrefsOrNull()
-        for (hook in candidates) {
-            val feature = hook.feature
+        fun enabled(feature: Feature): Boolean {
             val category = feature.category
             val masterOn = prefs?.getBoolean(category.masterKey, category.masterDefault) ?: category.masterDefault
-            val enabled = prefs?.getBoolean(feature.key, feature.defaultEnabled) ?: feature.defaultEnabled
-            if (!masterOn || !enabled) continue
+            return masterOn && (prefs?.getBoolean(feature.key, feature.defaultEnabled) ?: feature.defaultEnabled)
+        }
+        if (ctx.packageName == Packages.NOTHING_LAUNCHER) LauncherDirector.decide(::enabled)
+        for (hook in candidates) {
+            val feature = hook.feature
+            if (!enabled(feature)) continue
             runCatching { hook.install(ctx) }
                 .onSuccess { ctx.log("Installed ${feature.key}") }
                 .onFailure { ctx.logError("Failed to install ${feature.key}", it) }
