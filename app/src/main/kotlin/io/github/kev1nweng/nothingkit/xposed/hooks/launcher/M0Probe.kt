@@ -35,6 +35,10 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * tile's surface writes (`TaskViewSimulator.onBuildTargetParams`) in the frames after each: tells
  * whether the window follows the cards without an explicit redraw.
  *
+ * `H` (M6): logs every write of RecentsView's `TASK_SECONDARY_TRANSLATION` and
+ * `RECENTS_SCALE_PROPERTY` (value, uptime, the writer's first caller outside the property), the
+ * shift releases (`animateToProgressInternal`) and state transitions: with `N`, the stock rise.
+ *
  * `E` (#5): a child layer (`nk-m0-child`, 1×1, hidden) is made under the launcher window's
  * surface at the first resume; at every stop, start and resume logs whether the window's
  * `SurfaceControl` still holds the same layer (`isSameSurface` against a copy taken at creation),
@@ -76,6 +80,7 @@ internal object M0Probe {
         if ('A' in flags) runCatching { swallowFlights(ctx) }.onFailure { ctx.logError("TRACE m0#11", it) }
         if ('B' in flags) runCatching { dragOffset(ctx) }.onFailure { ctx.logError("TRACE m0#12", it) }
         if ('D' in flags) runCatching { cardProperties(ctx) }.onFailure { ctx.logError("TRACE m0#18", it) }
+        if ('H' in flags) runCatching { cardWrites(ctx) }.onFailure { ctx.logError("TRACE m0 card writes", it) }
         if ('E' in flags) runCatching { childLayer(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#5", it) }
         if ('F' in flags) runCatching { blurPositions(ctx, launcher) }.onFailure { ctx.logError("TRACE m0#6", it) }
         if ('G' in flags) {
@@ -499,6 +504,36 @@ internal object M0Probe {
                 runCatching { check(a, name) }.onFailure { LauncherTrace.write("m0#5 $name failed $it") }
                 if (name != "onStop") a.window.decorView.post { runCatching { check(a, "$name+post") } }
                 r
+            }
+        }
+    }
+
+    private fun cardWrites(ctx: HookContext) {
+        val recents = ctx.findClass("com.android.quickstep.views.RecentsView")
+        for ((tag, name) in listOf("T" to "TASK_SECONDARY_TRANSLATION", "S" to "RECENTS_SCALE_PROPERTY")) {
+            val property = recents.getField(name).get(null) ?: continue
+            val set = property.javaClass.declaredMethods.first { it.name == "setValue" && it.parameterTypes.size == 2 && it.parameterTypes[1] == Float::class.javaPrimitiveType }
+            ctx.module.hook(set).intercept { chain ->
+                val caller = Thread.currentThread().stackTrace.asSequence().drop(3)
+                    .map { "${it.className.substringAfterLast('.')}.${it.methodName}" }
+                    .firstOrNull { !it.startsWith("RecentsView") && !it.contains("Hook") && !it.contains("Chain") && !it.contains("LSP") && !it.startsWith("M0Probe") && !it.startsWith("Method") }
+                LauncherTrace.write("H $tag ${chain.getArg(1)} at ${SystemClock.uptimeMillis()} by $caller")
+                chain.proceed()
+            }
+        }
+        val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
+        handler.declaredMethods.filter { it.name == "animateToProgressInternal" && it.parameterCount == 6 }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                LauncherTrace.write("H shift ${chain.getArg(0)} -> ${chain.getArg(1)} ${chain.getArg(2)}ms ${chain.getArg(3)?.javaClass?.simpleName} ${chain.getArg(4)} at ${SystemClock.uptimeMillis()}")
+                chain.proceed()
+            }
+        }
+        val manager = ctx.findClass("com.android.launcher3.statemanager.StateManager")
+        val base = ctx.findClass("com.android.launcher3.statemanager.BaseState")
+        for (n in listOf("onStateTransitionStart", "onStateTransitionEnd")) {
+            ctx.module.hook(manager.getDeclaredMethod(n, base)).intercept { chain ->
+                LauncherTrace.write("H $n ${chain.getArg(0)} at ${SystemClock.uptimeMillis()}")
+                chain.proceed()
             }
         }
     }

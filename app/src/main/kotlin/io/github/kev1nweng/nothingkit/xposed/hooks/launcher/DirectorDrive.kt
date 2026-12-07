@@ -112,6 +112,7 @@ internal object DirectorDrive {
         runCatching { ctx.deoptimize(m) }
         runCatching { gateLiveTile(ctx) }.onFailure { ctx.logError("TRACE M live tile gate", it) }
         runCatching { guardRawScale(ctx) }.onFailure { ctx.logError("TRACE M raw scale guard", it) }
+        runCatching { CardsRise.install(ctx) }.onFailure { ctx.logError("Recents cards don't rise", it) }
         @Suppress("UNCHECKED_CAST")
         adjacentOffset = runCatching {
             ctx.findClass("com.android.quickstep.views.RecentsView").getField("ADJACENT_PAGE_HORIZONTAL_OFFSET").get(null) as android.util.Property<Any, Float>
@@ -331,7 +332,7 @@ internal object DirectorDrive {
             hotseat = null
             recents = null
         }
-        if (workspace == null || root == null) adopt(LauncherBlurGate.launcher())
+        if (workspace == null || root == null || recents == null) adopt(LauncherBlurGate.launcher())
         workspace?.let { v ->
             // Readback (§6.3): anything other than our last write is the host's (§6.2).
             if (v.alpha != written) hostAlpha = v.alpha
@@ -339,6 +340,7 @@ internal object DirectorDrive {
         input.hostAlpha = hostAlpha.toDouble()
         input.cardsVisible = cardsVisible().toDouble()
         input.tipWanted = tipWanted
+        input.cardsArrived = cardsArrived()
         input.layered = LauncherBlurGate.oneLayerActive()
         input.layerPossible = LauncherBlurGate.oneLayerPossible()
         input.tipLifts = TipLift.enabled
@@ -367,6 +369,7 @@ internal object DirectorDrive {
             blurValid = false
         }
         tip = home.tip.value(t).toFloat()
+        CardsRise.apply(recents, home.rise.value(t).toFloat())
         if (wasGated && home.cardsMayEnter) {
             releaseAttach()
             releaseLiveTile()
@@ -382,7 +385,7 @@ internal object DirectorDrive {
         // A mode waiting for its moment, or a layer kept until the blur is gone (home, overview…).
         val modeWaits = home.mode != home.wantMode || home.mode == BlurMode.LAYERED &&
             (d == HomeDemand.HOME || d == HomeDemand.OVERVIEW || d == HomeDemand.PASS_THROUGH)
-        val active = modeWaits || home.blurBusy || home.scaleBusy || home.ownsScale != scaleHeld || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
+        val active = modeWaits || home.blurBusy || home.scaleBusy || home.ownsScale != scaleHeld || home.ownsAlpha || home.riseBusy || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -408,6 +411,14 @@ internal object DirectorDrive {
         if (r.visibility != View.VISIBLE) return 0f
         val offset = adjacentOffset?.let { runCatching { it.get(r) }.getOrNull() } ?: 0f
         return r.alpha * (1f - offset.coerceIn(0f, 1f))
+    }
+
+    /** The cards are nearly in place (plan §5.6): their rise may start. */
+    private fun cardsArrived(): Boolean {
+        val r = recents ?: return false
+        if (r.visibility != View.VISIBLE) return false
+        val offset = adjacentOffset?.let { runCatching { it.get(r) }.getOrNull() } ?: 0f
+        return offset <= 0.15f && kotlin.math.abs(CardsRise.hostScale(r) - 1f) <= 0.015f
     }
 
     private fun log() {

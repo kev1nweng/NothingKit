@@ -50,6 +50,12 @@ class FrameInput {
 
     /** The home screen's scale as drawn now. */
     @JvmField var scaleShown = 1.0
+
+    /**
+     * The recents cards are (nearly) in place: the host's own scale of them close to 1 and the
+     * adjacent cards slid in. Their rise starts there (plan §5.6).
+     */
+    @JvmField var cardsArrived = false
 }
 
 /**
@@ -95,6 +101,24 @@ class Home(val director: Director, val journal: Journal? = null) {
 
     var forcedScaleHandbacks = 0
         private set
+
+    /**
+     * Cards (M6, plan §5.6): the rise on entering overview, on every path. 1 is the stock rise
+     * at its largest (the recents key over an app: its shift overshoots from 0, 9 px up and 2.4%
+     * smaller at the peak, measured); stock has a fraction of it after a swipe (∝ 1 − the shift
+     * at release) and none from home. The adapter composes it onto the host's writes of the
+     * cards' secondary translation and scale.
+     */
+    val rise = Channel(CH_RISE, journal, null, RISE_EPSILON)
+
+    /** This entry into overview has risen; cleared once the launcher leaves overview. */
+    private var risen = false
+
+    /** Overview was entered at this real time; the rise waits for the cards to arrive. */
+    private var riseAt = NEVER
+
+    /** Heading up to the peak (then back on [RISE_DOWN]). */
+    private var rising = false
 
     /** Guards hold the host's HomeAlpha writes back. */
     var ownsAlpha = false
@@ -152,9 +176,64 @@ class Home(val director: Director, val journal: Journal? = null) {
 
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
+        val before = director.launcherState
         director.step(e)
+        cardsStep(e, before)
         syncOwnership(director.demand)
     }
+
+    /**
+     * Entering overview, whichever way (plan §5.6, audit 11 §2.2): a swipe released to recents
+     * (over an app, a quick switch, the recents key's synthetic release) or the launcher heading
+     * for overview from outside it (home: the recents key, a held swipe; quick switch from home).
+     * The end of a release's own transition (non-animated, from the background state) is the same
+     * entry. Leaving overview arms the next.
+     */
+    private fun cardsStep(e: Event, before: LauncherState) {
+        when (e.type) {
+            Ev.END_TARGET -> if (END_TARGETS[e.arg] == EndTarget.RECENTS) enterOverview(e.time)
+            Ev.STATE_TRANSITION -> {
+                val to = LAUNCHER_STATES[e.arg]
+                if (to == LauncherState.OVERVIEW && before != LauncherState.OVERVIEW &&
+                    before != LauncherState.OVERVIEW_MODAL_TASK && before != LauncherState.OVERVIEW_SPLIT_SELECT
+                ) {
+                    enterOverview(e.time)
+                } else if (to.family != Family.OVERVIEW && to.family != Family.BACKGROUND) {
+                    risen = false
+                }
+            }
+            Ev.INIT, Ev.LAUNCHER_STOPPED, Ev.LAUNCHER_DESTROYED -> {
+                risen = false
+                riseAt = NEVER
+                rising = false
+                rise.jump(0.0, REASON_UNSEEN, clock.motionNanos)
+            }
+            else -> {}
+        }
+    }
+
+    private fun enterOverview(realNanos: Long) {
+        if (risen) return
+        risen = true
+        riseAt = realNanos
+    }
+
+    private fun driveRise(t: Long, realNanos: Long, input: FrameInput) {
+        if (riseAt != NEVER && (input.cardsArrived || realNanos - riseAt >= RISE_WAIT_MAX_NANOS)) {
+            riseAt = NEVER
+            rising = true
+            rise.animTo(1.0, RISE_UP, t)
+        }
+        if (rising && rise.isDone(t, RISE_EPSILON)) {
+            rising = false
+            rise.animTo(0.0, RISE_DOWN, t)
+        }
+        if (riseAt == NEVER && !rising && rise.isDone(t, RISE_EPSILON) && rise.value(t) != 0.0) rise.jump(0.0, Reason.SETTLED, t)
+    }
+
+    /** Frames are needed for the rise: due, or moving. */
+    val riseBusy: Boolean
+        get() = riseAt != NEVER || rising || rise.value(clock.motionNanos) != 0.0
 
     /** Polls the director's timers; ownership follows what they fire. */
     fun poll(realNanos: Long) {
@@ -214,6 +293,8 @@ class Home(val director: Director, val journal: Journal? = null) {
             // Started under a running launcher: the blur is where it is.
             mode = if (input.layered) BlurMode.LAYERED else BlurMode.NATIVE
         }
+        rise.instant = clock.animationsOff
+        driveRise(t, realNanos, input)
         val d = director.demand
         if (d == HomeDemand.HOLD) return t
 
@@ -481,6 +562,25 @@ class Home(val director: Director, val journal: Journal? = null) {
         const val CH_TIP = 21
         const val CH_BLUR = 22
         const val CH_SCALE = 23
+        const val CH_RISE = 24
+
+        /** Rise resolution: a tenth of a pixel of the 9 px peak. */
+        const val RISE_EPSILON = 0.01
+
+        /**
+         * Plan §5.6: the rise starts once the cards have (nearly) arrived, so it reads as their
+         * overshoot on every path (a fixed delay after the entry peaked while the recents key's
+         * cards were still 3.4% large: most of it was lost), but not later than this after the
+         * entry. It goes up on a smoothstep and comes back on a critically damped spring from rest,
+         * so it starts, turns and ends at no speed (an impulse started at full speed: ¼ of the
+         * peak in the first frame); peak 120ms after it starts, < 1 px of 9 by ≈0.45s.
+         */
+        const val RISE_WAIT_MAX_NANOS = 400_000_000L
+        val RISE_UP = Timed(0.12, Easings.Smoothstep)
+        val RISE_DOWN = Spring(0.33, 1.0)
+
+        private val END_TARGETS = EndTarget.values()
+        private val LAUNCHER_STATES = LauncherState.values()
 
         /** Scale resolution: a pixel at the screen's edge. */
         const val SCALE_EPSILON = 1e-3
