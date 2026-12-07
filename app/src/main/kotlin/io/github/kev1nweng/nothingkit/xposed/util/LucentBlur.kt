@@ -72,7 +72,10 @@ class LucentBlur(
         var corner = Float.NaN
     }
 
-    /** Frosted drawable → its blur; main thread. */
+    /**
+     * Frosted drawable → its blur; main thread. Snapshots of it iterate (`toCollection`), never `toList()` / `toSet()`: for one entry those
+     * call `next()` right after `size()`, and a key collected in between throws.
+     */
     private val blurs = WeakHashMap<Drawable, Blur>()
     private val observers = Collections.newSetFromMap(WeakHashMap<ViewTreeObserver, Boolean>())
     private val hooked = HashSet<Class<*>>()
@@ -85,7 +88,7 @@ class LucentBlur(
         set(value) {
             if (field == value) return
             field = value
-            for (d in blurs.keys.toList()) d.invalidateSelf()
+            for (d in blurs.keys.toCollection(ArrayList())) d.invalidateSelf()
         }
 
     private fun field(c: Class<*>, name: String) = c.getDeclaredField(name).apply { isAccessible = true }
@@ -148,7 +151,7 @@ class LucentBlur(
             val result = chain.proceed()
             val root = chain.getArg(0) as? View
             if (root != null) runCatching {
-                for ((frosted, blur) in blurs.entries.toList()) {
+                for ((frosted, blur) in blurs.entries.toCollection(ArrayList())) {
                     var v: View? = blur.owner.get() ?: continue
                     while (v != null && v !== root) v = v.parent as? View
                     if (v == null) continue

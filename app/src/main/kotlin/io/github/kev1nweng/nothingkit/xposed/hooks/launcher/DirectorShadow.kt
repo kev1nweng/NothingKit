@@ -49,7 +49,8 @@ internal object DirectorShadow {
     private var total = 0
 
     /** Flights of the host by the task they move. */
-    private val flights = WeakHashMap<Any, Int>()
+    /** Written from the host's animation threads too (a launcher crash iterating it): always synchronized. */
+    private val flights: MutableMap<Any, Int> = java.util.Collections.synchronizedMap(WeakHashMap<Any, Int>())
     /** Closing flights the host turned back toward open: their end is the reopened window in place. */
     private val reversed = WeakHashMap<Any, Boolean>()
     private val finishHooked = WeakHashMap<Any, Boolean>()
@@ -79,10 +80,13 @@ internal object DirectorShadow {
     private val frame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             polling = false
-            // What has arrived and is not stepped yet could be the very thing a timeout waits for.
-            if (posted.get() == 0) home.poll(SystemClock.uptimeNanos())
-            changed()
-            schedule()
+            // Never let the trace take the launcher down: a throw here is a crash.
+            runCatching {
+                // What has arrived and is not stepped yet could be the very thing a timeout waits for.
+                if (posted.get() == 0) home.poll(SystemClock.uptimeNanos())
+                changed()
+                schedule()
+            }.onFailure { ctx.logError("TRACE S frame", it) }
         }
     }
 
@@ -415,10 +419,13 @@ internal object DirectorShadow {
         LauncherTrace.write("S E $type $task $arg ${if (flag) 1 else 0} $time$note")
         runCatching { home.step(event.set(type, time, task, arg, flag)) }
             .onFailure { ctx.logError("TRACE S step $type", it) }
-        changed()
-        schedule()
-        DirectorDrive.wake()
-        if (++total % 200 == 0) summary()
+        // Animator listeners and posted runnables call this outside any tap: nothing may escape.
+        runCatching {
+            changed()
+            schedule()
+            DirectorDrive.wake()
+            if (++total % 200 == 0) summary()
+        }.onFailure { ctx.logError("TRACE S after $type", it) }
     }
 
     private fun changed() {
@@ -428,7 +435,9 @@ internal object DirectorShadow {
             if (director.gesture == Gesture.APP_SWIPE) append(' ').append(director.verdict)
             if (director.covered) append(" covered")
             if (director.launcherStopped) append(" stopped")
-            for (task in flights.values.toSet() + director.gestureTask) {
+            // Not `toSet()`: for one entry it calls `next()` after `size()`, and a key collected in between
+            // threw NoSuchElementException (a launcher crash). `toHashSet` iterates with `hasNext`.
+            for (task in synchronized(flights) { flights.values.toHashSet() } + director.gestureTask) {
                 val s = director.recordState(task)
                 if (s != RecordState.ABSENT) append(" [").append(task).append(' ').append(s).append(']')
             }
