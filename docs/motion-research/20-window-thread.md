@@ -151,12 +151,17 @@ logcat 要流式写进文件：256 KiB 的环形缓冲只留得下最后 3 轮�
   - 两边都没有跳过 vsync：主线程在所有飞行里每个 vsync 都出了帧，所以"重负载下线程比主线程少跳帧"这一条没法验证。
   - 线程有帧、主线程没有的帧每组 9–12 个，都在飞行的首尾。
 - **P0（启动器窗口的 framestats）**，每组 10 次开 / 关，每次动画后各 dump 一次。轻、重两种前台的结果相同，和前台负载无关：
-  - 关闭：10 次里 1 个晚帧（RenderThread）。
   - 打开：
-    - 点击后的第一帧（之前空闲约 1.5 s）：RenderThread 13–21 ms，其中 GPU 约 13 ms。
-    - 约 25–50 ms 后、飞行开始时的一帧：主线程 10–13 ms，即启动开始那一帧。
+    - 飞行开始时（点击后约 25–50 ms，启动开始那一帧）一个主线程 10–13 ms 的帧。
     - 飞行结束（约 590 ms）偶尔有一帧：issue draw 6–10 ms。
+  - 关闭：
+    - 开头 framestats 显示 RenderThread 13–20 ms，"GPU" 约 13 ms。
+    - 但这不是 GPU 工作。用 kgsl 的 `adreno_cmdbatch_submitted/retired` 看，这几帧每帧 GPU 只有 0.3 ms。
+    - 真实情况：上划开始时启动器窗口拿到一个新 surface（`setSurface`，`VRI[SearchLauncher]#N frame=1`）。它的第一帧进了 shell 转场的同步事务，之后的帧在 SF 里排在屏障后面，直到 shell 应用那个事务、开始转场。
+    - 这期间启动器继续画，4 帧堆积（每帧分配一块新 buffer，一块都没释放）。
+    - 结果：前 5 帧上屏晚了约 41 ms（平稳时 32 ms，打开时 24 ms）。之后主线程被挡一个 vsync，内容时间跳两帧，延迟回到 32 ms。
+    - 上屏间隔没有空洞（每个 vsync 都有一帧）。可见效果最多是开头约 40 ms 处一次两帧的内容跳动。这是 AOSP 转场同步的行为。
 - **结论**：这组测试里，主线程不是动画掉帧的来源，把窗口搬到独立线程（P2）救不了这些帧。
   "随前台应用变卡"要先找到能复现的场景（哪个应用、在做什么），并用 atrace 看 SF 合成和应用自己的帧。
-  在那之前，可以单独处理和负载无关的问题：打开时第一帧的 GPU 尖峰、启动那一帧的主线程。
+  framestats 的 GpuCompleted 在新 surface 的头几帧里包含排队时间，不能当 GPU 耗时读；要看 GPU 用 kgsl 事件（`atrace --async_start` 后打开 `events/kgsl/adreno_cmdbatch_*`）。
 
