@@ -44,6 +44,12 @@ class FrameInput {
 
     /** The radius the host would apply now (its depth through its mapping), a fraction of its maximum. */
     @JvmField var hostBlur = 0.0
+
+    /** The home screen's scale as the launcher's state has it (`MultiScalePropertyFactory`'s aggregate). */
+    @JvmField var hostScale = 1.0
+
+    /** The home screen's scale as drawn now. */
+    @JvmField var scaleShown = 1.0
 }
 
 /**
@@ -75,6 +81,19 @@ class Home(val director: Director, val journal: Journal? = null) {
         private set
 
     var forcedBlurHandbacks = 0
+        private set
+
+    /**
+     * HomeScale (M4, plan §5.3): the workspace's and hotseat's scale about the screen center.
+     * Not bounded: iOS's leave spring (0.70 / 0.88) overshoots its target a little.
+     */
+    val scale = Channel(CH_SCALE, journal, null, SCALE_EPSILON)
+
+    /** The scale is ours: the launcher state's writes are recorded, not shown. */
+    var ownsScale = false
+        private set
+
+    var forcedScaleHandbacks = 0
         private set
 
     /** Guards hold the host's HomeAlpha writes back. */
@@ -127,6 +146,9 @@ class Home(val director: Director, val journal: Journal? = null) {
     private var blurTaken = false
     private var blurTarget = Double.NaN
     private var blurHandbackSince = NEVER
+    private var scaleTaken = false
+    private var scaleTarget = Double.NaN
+    private var scaleHandbackSince = NEVER
 
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
@@ -153,6 +175,24 @@ class Home(val director: Director, val journal: Journal? = null) {
             blurTaken = false
             blurTarget = Double.NaN
         }
+        // The same demands push the home screen back (Switcher keeps it where it is).
+        if (blursFull(d) && !ownsScale) {
+            ownsScale = true
+            scaleTaken = false
+            scaleTarget = Double.NaN
+            scaleHandbackSince = NEVER
+        }
+        // A drag of the launcher's own state (a swipe up from home, the drawer, arranging): the
+        // host's at once, from where it is drawn (the presenter carries the speed across). Not a
+        // predictive back from an app: the home screen stays back behind the shrinking app (the
+        // host's raw 0.9 is guarded) until its close comes home or its cancel parks it again.
+        if (d == HomeDemand.PASS_THROUGH && ownsScale && director.gesture != Gesture.BACK_DRAG) handBackScale()
+    }
+
+    private fun handBackScale() {
+        ownsScale = false
+        scaleTarget = Double.NaN
+        scaleHandbackSince = NEVER
     }
 
     /** Demands whose radius is full and ours (§2.4a). */
@@ -166,6 +206,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         alpha.instant = clock.animationsOff
         tip.instant = clock.animationsOff
         blurRadius.instant = clock.animationsOff
+        scale.instant = clock.animationsOff
         if (!started) {
             started = true
             alpha.jump(input.hostAlpha.coerceIn(0.0, 1.0), REASON_TAKEN, t)
@@ -201,6 +242,7 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         if (ownsAlpha) driveAlpha(t, realNanos, d, input)
         if (ownsBlur) driveBlur(t, realNanos, d, input)
+        if (ownsScale) driveScale(t, realNanos, d, input)
         driveTip(t, input)
         return t
     }
@@ -373,6 +415,56 @@ class Home(val director: Director, val journal: Journal? = null) {
         get() = ownsBlur && (blurHandbackSince != NEVER || !blursFull(director.demand) || blurTarget.isNaN() ||
             blurRadius.value(clock.motionNanos) != blurTarget)
 
+    /**
+     * Back behind apps (Away, Peek, parked) on iOS's leave spring, home on one over-damped spring
+     * (the shipped spring + exponential tail within 4%, [HomeScaleClaimTest]); the switcher and
+     * overview keep it where it is (the icons are hidden there, and overview → home then zooms
+     * in with the fade, §2.4). Decisions while covered are unseen: they jump (not merely while stopped: a
+     * close's first frames may come before the launcher's onStart). Handed back at home
+     * once the state agrees at rest, at once to a drag of the state ([syncOwnership]).
+     */
+    private fun driveScale(t: Long, realNanos: Long, d: HomeDemand, input: FrameInput) {
+        if (!scaleTaken) {
+            scaleTaken = true
+            scale.jump(input.scaleShown, REASON_TAKEN, t)
+            scaleTarget = Double.NaN
+        }
+        val to = when (d) {
+            HomeDemand.AWAY, HomeDemand.PEEK, HomeDemand.PARKED -> AWAY_SCALE
+            HomeDemand.HOME -> 1.0
+            else -> Double.NaN // keep
+        }
+        if (!to.isNaN() && (scaleTarget.isNaN() || kotlin.math.abs(to - scaleTarget) > SCALE_EPSILON / 2)) {
+            scaleTarget = to
+            if (director.covered) {
+                scale.jump(to, REASON_UNSEEN, t)
+            } else {
+                scale.animTo(to, if (to >= 1.0) SCALE_HOME else SCALE_LEAVE, t)
+            }
+        }
+        if (scale.isDone(t, SCALE_EPSILON) && !scaleTarget.isNaN() && scale.value(t) != scaleTarget) {
+            scale.jump(scaleTarget, Reason.SETTLED, t)
+        }
+        if (d != HomeDemand.HOME) {
+            scaleHandbackSince = NEVER
+            return
+        }
+        if (scaleHandbackSince == NEVER) scaleHandbackSince = realNanos
+        val agreed = scale.isDone(t, SCALE_EPSILON) && kotlin.math.abs(input.hostScale - 1.0) <= SCALE_EPSILON
+        val late = realNanos - scaleHandbackSince >= HANDBACK_MAX_NANOS + SCALE_HOME_NANOS
+        if (agreed || late) {
+            if (!agreed) {
+                forcedScaleHandbacks++
+                journal?.record(FORCED, t, -3, realNanos - scaleHandbackSince, 0L, scale.value(t), input.hostScale, 0.0)
+            }
+            handBackScale()
+        }
+    }
+
+    /** Frames are needed for the scale: it moves, or waits to be handed back. */
+    val scaleBusy: Boolean
+        get() = ownsScale && (director.demand == HomeDemand.HOME || !scale.isDone(clock.motionNanos, SCALE_EPSILON))
+
     private fun driveTip(t: Long, input: FrameInput) {
         val mayShow = cardsMayEnter && heading != Content.ICONS ||
             input.tipLifts && input.layered && heading == Content.CARDS
@@ -388,6 +480,25 @@ class Home(val director: Director, val journal: Journal? = null) {
         const val CH_ALPHA = 20
         const val CH_TIP = 21
         const val CH_BLUR = 22
+        const val CH_SCALE = 23
+
+        /** Scale resolution: a pixel at the screen's edge. */
+        const val SCALE_EPSILON = 1e-3
+
+        /** iOS's home screen behind an app (`homeScreenScaleInApplication`). */
+        const val AWAY_SCALE = 0.88
+
+        /** Plan §5.3: going home, one over-damped spring (95% at ≈433ms, tail rate ≈8/s). */
+        val SCALE_HOME = Spring(0.48, 1.12)
+
+        /** Plan §5.3: leaving home, iOS's `homeScreenScaleSettings`. */
+        val SCALE_LEAVE = Spring(0.70, 0.88)
+
+        /** About how long [SCALE_HOME] takes: the hand-back deadline starts after it. */
+        const val SCALE_HOME_NANOS = 700_000_000L
+
+        /** A decision while covered or stopped: nothing shows it. */
+        const val REASON_UNSEEN = Reason.FIRST_CUSTOM + 2
 
         /** Plan appendix A: alpha-like resolution. */
         const val EPSILON = 0.02

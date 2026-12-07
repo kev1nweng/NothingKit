@@ -19,6 +19,8 @@ class HomeTest {
     private var cardsWanted = false
     private var last = Double.NaN
     private var maxStep = 0.0
+    private var lastScale = Double.NaN
+    private var maxScaleStep = 0.0
 
     private fun send(type: Ev, task: Int = Event.NO_TASK, arg: Int = 0, flag: Boolean = false) {
         h.step(e.set(type, now, task, arg, flag))
@@ -35,6 +37,10 @@ class HomeTest {
             t = h.frame(now, FRAME, input)
             // What the adapter applies this frame, read back on the next.
             input.blur = if (h.ownsBlur) h.blurRadius.value(t) else input.hostBlur
+            val sc = if (h.ownsScale) h.scale.value(t) else input.hostScale
+            if (!lastScale.isNaN()) maxScaleStep = maxOf(maxScaleStep, abs(sc - lastScale))
+            lastScale = sc
+            input.scaleShown = sc
             val a = shownAlpha()
             if (!last.isNaN()) maxStep = maxOf(maxStep, abs(a - last))
             last = a
@@ -381,6 +387,111 @@ class HomeTest {
         send(Ev.APP_SWIPE_START, task = 1)
         frames(10)
         assertEquals(1.0, h.alpha.value(t), 0.0)
+    }
+
+    @Test
+    fun aLaunchZoomsHomeOutAndACloseBringsItBackIn() {
+        input.hostAlpha = 1.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        frames(20)
+        assertFalse(h.ownsScale)
+        send(Ev.LAUNCH_REQUESTED, arg = 3)
+        send(Ev.LAUNCH_STARTED, task = 1, flag = true)
+        assertTrue("taken with the event", h.ownsScale)
+        frames(150)
+        assertTrue(input.scaleShown in 0.9..0.99)
+        frames(900)
+        assertEquals(Home.AWAY_SCALE, input.scaleShown, 2e-3)
+        send(Ev.FLIGHT_END_REQUESTED, task = 1)
+        send(Ev.LAUNCH_ENDED, task = 1)
+        send(Ev.LEASH_ATTACHED, task = 1)
+        frames(50)
+        // Covered: Nothing's state sits at BACKGROUND_APP's scale meanwhile.
+        input.hostScale = 0.72
+        send(Ev.APP_SWIPE_START, task = 1)
+        assertEquals(HomeDemand.PEEK, h.director.demand)
+        frames(200)
+        assertEquals(Home.AWAY_SCALE, input.scaleShown, 2e-3)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.GESTURE.ordinal, flag = true)
+        input.hostScale = 1.0
+        input.hostAlpha = 1.0
+        frames(433)
+        assertTrue("95% home at ≈433ms: ${input.scaleShown}", input.scaleShown in 0.991..0.996)
+        frames(600)
+        assertFalse(h.ownsScale)
+        assertEquals(0, h.forcedScaleHandbacks)
+        // Every frame within the springs' speed: no jump anywhere along the way.
+        assertTrue("max step $maxScaleStep", maxScaleStep < 0.01)
+    }
+
+    @Test
+    fun aSwipeUpFromHomeWhileComingHomeIsTheStatesAtOnce() {
+        underApp()
+        frames(20)
+        assertTrue(h.ownsScale)
+        assertEquals(Home.AWAY_SCALE, h.scale.value(t), 0.0)
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(200)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.GESTURE.ordinal, flag = true)
+        frames(150)
+        send(Ev.HOME_SWIPE_START)
+        assertEquals(HomeDemand.PASS_THROUGH, h.director.demand)
+        assertFalse("handed back with the event", h.ownsScale)
+    }
+
+    @Test
+    fun overviewKeepsTheScaleAndHomeZoomsInFromIt() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(300)
+        send(Ev.PAUSE_CHANGED, flag = true)
+        cardsWanted = true
+        frames(450)
+        send(Ev.RECENTS_ATTACHED, flag = true)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        send(Ev.STATE_SETTLED, arg = LauncherState.OVERVIEW.ordinal)
+        input.hostScale = 1.0
+        frames(300)
+        assertTrue(h.ownsScale)
+        assertEquals(Home.AWAY_SCALE, h.scale.value(t), 1e-3)
+        // The last card cleared: overview → home zooms in with the fade.
+        cardsWanted = false
+        send(Ev.STATE_TRANSITION, arg = LauncherState.NORMAL.ordinal)
+        assertEquals(HomeDemand.HOME, h.director.demand)
+        frames(100)
+        assertTrue(input.scaleShown in 0.9..0.99)
+        frames(1000)
+        assertFalse(h.ownsScale)
+        assertEquals(0, h.forcedScaleHandbacks)
+    }
+
+    @Test
+    fun aPredictiveBackKeepsHomeBackUntilItsCloseComesHome() {
+        underApp()
+        send(Ev.BACK_DRAG_START)
+        frames(300)
+        assertTrue(h.ownsScale)
+        assertEquals(Home.AWAY_SCALE, h.scale.value(t), 0.0)
+        send(Ev.BACK_COMMIT)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.BACK.ordinal, flag = true)
+        input.hostAlpha = 1.0
+        assertEquals(HomeDemand.HOME, h.director.demand)
+        frames(1000)
+        assertFalse(h.ownsScale)
+        assertEquals(0, h.forcedScaleHandbacks)
+    }
+
+    @Test
+    fun parkedUnderAnAppJumps() {
+        underApp()
+        assertTrue(h.director.covered)
+        assertEquals(HomeDemand.PARKED, h.director.demand)
+        assertEquals(Home.AWAY_SCALE, h.scale.value(t), 0.0)
     }
 
     private companion object {

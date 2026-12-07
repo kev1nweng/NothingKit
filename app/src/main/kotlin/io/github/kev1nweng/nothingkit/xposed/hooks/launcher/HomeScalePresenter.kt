@@ -96,6 +96,12 @@ internal object HomeScalePresenter {
         /** The tail it is on, if it handed over. */
         var tail: Tail? = null
 
+        /** The director's value for the next pre-draw ([drive]): drawn as is, no spring. */
+        var direct: Float? = null
+
+        /** The director has the scale ([drive] until [release]). */
+        var driven = false
+
         /** Called once when the held scale settles on its target. */
         var onSettled: (() -> Unit)? = null
 
@@ -116,6 +122,19 @@ internal object HomeScalePresenter {
 
         override fun onPreDraw(): Boolean {
             val t = now()
+            if (driven) {
+                // The director's value, as last driven (its speed is in the spring for a hand-back).
+                // Any pre-draw re-shows it: a second traversal in the frame, a raw write between.
+                direct?.let { d ->
+                    direct = null
+                    shown = d
+                    LauncherTrace.log { "present ${view.javaClass.simpleName} $d driven → $held" }
+                }
+                set(view, shown)
+                observer?.let { if (it.isAlive) it.removeOnPreDrawListener(this) }
+                observer = null
+                return true
+            }
             val goal = target.toDouble()
             if (view.alpha == 0f || !view.isShown) {
                 tail = null
@@ -223,6 +242,7 @@ internal object HomeScalePresenter {
         p.response = response
         p.damping = damping
         p.accelTail = accelTail
+        p.driven = false
         p.onSettled = onSettled
         if (pivotX != null && pivotY != null) {
             if (p.pivot == null) {
@@ -237,11 +257,61 @@ internal object HomeScalePresenter {
         p.schedule()
     }
 
-    /** The transition is over: [view] goes back to the state's scale, from where it is. */
-    fun release(view: View) {
+    /**
+     * The director's HomeScale (M4): [view] is drawn at [value] this frame, moving at [velocity]
+     * (1/s) toward [rest], which the view carries between frames (a landing rect read after a
+     * release sees it at rest). The pivot is set every time: the host's state changes and its
+     * predictive back move it.
+     */
+    fun drive(view: View, value: Float, velocity: Float, rest: Float, pivotX: Float, pivotY: Float) {
+        val p = of(view)
+        if (p.pivot == null) {
+            p.pivotSet = view.isPivotSet
+            p.pivot = view.pivotX to view.pivotY
+        }
+        if (view.pivotX != pivotX) view.pivotX = pivotX
+        if (view.pivotY != pivotY) view.pivotY = pivotY
+        p.response = RESPONSE
+        p.damping = DAMPING
+        p.accelTail = false
+        p.tail = null
+        p.onSettled = null
+        p.held = rest
+        p.driven = true
+        p.direct = value
+        p.shown = value
+        // So a hand-back (or a frame the director misses) carries on from here at this speed.
+        p.spring.start(value.toDouble(), velocity.toDouble(), rest.toDouble(), now(), RESPONSE, DAMPING)
+        set(view, rest)
+        p.schedule()
+    }
+
+    /** [view] is at [rest] until the next pre-draw (the director's target changed out of frame). */
+    fun rest(view: View, rest: Float) {
         val p = presented[view] ?: return
         if (p.held == null) return
+        p.held = rest
+        set(view, rest)
+        p.schedule()
+    }
+
+    /** The launcher state's scale for [view] (its last aggregate), null before any. */
+    fun state(view: View): Float? = presented[view]?.state
+
+    /**
+     * The transition is over: [view] goes back to the state's scale, from where it is, or from the
+     * director's [value] / [velocity] now (its spring kept running on its own since the last drive).
+     */
+    fun release(view: View, value: Float? = null, velocity: Float = 0f) {
+        val p = presented[view] ?: return
+        if (p.held == null) return
+        if (value != null) {
+            p.spring.start(value.toDouble(), velocity.toDouble(), p.state.toDouble(), now(), RESPONSE, DAMPING)
+            p.shown = value
+        }
         p.held = null
+        p.driven = false
+        p.direct = null
         p.onSettled = null
         p.accelTail = false
         // The state's own changes (a drag, its animations) are followed closely again.

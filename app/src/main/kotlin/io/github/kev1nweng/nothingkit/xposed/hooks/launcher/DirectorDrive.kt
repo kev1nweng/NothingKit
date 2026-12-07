@@ -12,7 +12,8 @@ import io.github.kev1nweng.nothingkit.director.Home
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 
 /**
- * M2 of the transition director (docs/launcher-director.md §11; trace flag `m`, implies `s`):
+ * M2–M4 of the transition director (docs/launcher-director.md §11; trace flag `m`, implies `s`;
+ * M3 the blur, M4 HomeScale through [HomeScalePresenter.drive]):
  * [DirectorShadow]'s events drive a [Home], whose HomeAlpha, Tip and card-entry gate replace
  * the decisions of [HomePeek] and [WindowModeTip]. Their sinks stay (HomePeek's pre-draw write
  * with its un-hiding, the tip's fly transform), as do the zoom and blur they also handle, which
@@ -58,6 +59,14 @@ internal object DirectorDrive {
     private var posted = false
     private var root: View? = null
     private var workspace: View? = null
+    private var hotseat: View? = null
+
+    /** The presenter is driven by HomeScale (M4); released when the core hands it back. */
+    private var scaleHeld = false
+
+    /** The last frame's real time and its motion time, for predictions in real time. */
+    private var lastReal = 0L
+    private var lastMotion = 0L
     private var recents: View? = null
     private var adjacentOffset: android.util.Property<Any, Float>? = null
 
@@ -102,6 +111,7 @@ internal object DirectorDrive {
         }
         runCatching { ctx.deoptimize(m) }
         runCatching { gateLiveTile(ctx) }.onFailure { ctx.logError("TRACE M live tile gate", it) }
+        runCatching { guardRawScale(ctx) }.onFailure { ctx.logError("TRACE M raw scale guard", it) }
         @Suppress("UNCHECKED_CAST")
         adjacentOffset = runCatching {
             ctx.findClass("com.android.quickstep.views.RecentsView").getField("ADJACENT_PAGE_HORIZONTAL_OFFSET").get(null) as android.util.Property<Any, Float>
@@ -133,18 +143,46 @@ internal object DirectorDrive {
             .forEach { runCatching { ctx.deoptimize(it) } }
     }
 
+    /**
+     * Writers that set the home screen's scale raw, past `MultiScalePropertyFactory` (audit 11
+     * §4): predictive back's `setLauncherScale` (0.9 behind the app, 1 on cancel) is skipped while
+     * HomeScale is ours; the overview → home preset (0.92 while hidden) is overwritten by the
+     * driven value before anything draws.
+     */
+    private fun guardRawScale(ctx: HookContext) {
+        val back = ctx.findClass("com.android.quickstep.LauncherBackAnimationController")
+        val m = back.getDeclaredMethod("setLauncherScale", Float::class.javaPrimitiveType)
+        ctx.module.hook(m).intercept { chain ->
+            if (on && scaleHeld) {
+                LauncherTrace.write("M raw scale ${chain.getArg(0)} skipped")
+                null
+            } else {
+                chain.proceed()
+            }
+        }
+        // Private and small: its callers may have it inlined.
+        back.declaredMethods.filter { it.name == "resetScrim" || it.name == "onCancelFinished" }
+            .forEach { runCatching { ctx.deoptimize(it) } }
+    }
+
     /** Takes [launcher]'s home screen and window for frames outside swipes. */
     private fun adopt(launcher: Any?) {
         val activity = launcher as? android.app.Activity ?: return
         if (root == null) root = activity.window?.decorView
         if (workspace == null) workspace = runCatching { launcher.javaClass.getMethod("getWorkspace").invoke(launcher) as View? }.getOrNull()
+        if (hotseat == null) hotseat = runCatching { launcher.javaClass.getMethod("getHotseat").invoke(launcher) as View? }.getOrNull()
         if (recents == null) recents = runCatching { launcher.javaClass.getMethod("getOverviewPanel").invoke(launcher) as View? }.getOrNull()
     }
 
     /** A swipe from an app began over [launcher] with this [workspace]. */
     fun begin(launcher: Any?, workspace: View?) {
         if (!on) return
+        if (this.workspace !== workspace) {
+            releaseScale()
+            hotseat = null
+        }
         this.workspace = workspace
+        if (hotseat == null) hotseat = runCatching { launcher!!.javaClass.getMethod("getHotseat").invoke(launcher) as View? }.getOrNull()
         val activity = launcher as? android.app.Activity
         root = activity?.window?.decorView
         recents = runCatching {
@@ -191,6 +229,74 @@ internal object DirectorDrive {
     /** Whether the blur is to be on the one layer (M3: the director's mode), null while off. */
     fun holdsOneLayer(): Boolean? = if (on) home.mode == BlurMode.LAYERED else null
 
+    /** HomeScale is ours (the presenter draws the director's value). */
+    fun ownsScale(): Boolean = on && scaleHeld
+
+    /** The home screen's drawn scale while HomeScale is ours, else null (`FluidWindowHook.followIcon`). */
+    fun iconScale(): Float? = if (ownsScale()) workspace?.let { HomeScalePresenter.shown(it) } else null
+
+    /**
+     * Plan §11's shim for `FluidWindowHook.followIcon` until M5: where the scale will be at
+     * [uptimeNanos] while it heads home, closed form from the channel; else null.
+     */
+    fun iconScaleAt(uptimeNanos: Long): Float? {
+        if (!ownsScale() || home.director.demand != HomeDemand.HOME) return null
+        val t = lastMotion + (uptimeNanos - lastReal).coerceAtLeast(0L)
+        return home.scale.value(t).toFloat()
+    }
+
+    /**
+     * A swipe released home: the window's landing rect is read from the icons right after, at
+     * their rest. The director heads them home from its next frame.
+     */
+    fun restForLanding() {
+        if (!ownsScale()) return
+        scaleViews { HomeScalePresenter.rest(it, 1f) }
+    }
+
+    private inline fun scaleViews(block: (View) -> Unit) {
+        workspace?.let(block)
+        hotseat?.let(block)
+    }
+
+    private fun driveScale(t: Long) {
+        if (home.ownsScale) {
+            val value = home.scale.value(t).toFloat()
+            val velocity = home.scale.velocity(t).toFloat()
+            val rest = home.scale.target.toFloat()
+            if (!scaleHeld) LauncherTrace.write("M scale taken at ${"%.3f".format(value)}")
+            scaleHeld = true
+            scaleViews { v ->
+                val (px, py) = displayCenter(v)
+                HomeScalePresenter.drive(v, value, velocity, rest, px, py)
+            }
+        } else if (scaleHeld) {
+            val value = home.scale.value(t).toFloat()
+            LauncherTrace.write("M scale handed back at ${"%.3f".format(value)} forced=${home.forcedScaleHandbacks}")
+            releaseScale(value, home.scale.velocity(t).toFloat())
+        }
+    }
+
+    private fun releaseScale(value: Float? = null, velocity: Float = 0f) {
+        if (!scaleHeld) return
+        scaleHeld = false
+        scaleViews { HomeScalePresenter.release(it, value, velocity) }
+    }
+
+    /** Display center in [view]'s own coordinates (layout positions, before transforms). */
+    private fun displayCenter(view: View): Pair<Float, Float> {
+        var x = 0f
+        var y = 0f
+        var v: View? = view
+        while (v != null) {
+            x += v.left
+            y += v.top
+            v = v.parent as? View
+        }
+        val root = view.rootView
+        return (root.width / 2f - x) to (root.height / 2f - y)
+    }
+
     /** [HomePeek] wrote [value] to the workspace. */
     fun wrote(value: Float) {
         written = value
@@ -201,6 +307,14 @@ internal object DirectorDrive {
         // The frame's vsync time (hidden API), else now: both CLOCK_MONOTONIC, like event times.
         val now = (frameTime?.invoke(choreographer) as? Long) ?: android.os.SystemClock.uptimeNanos()
         val interval = (frameInterval?.invoke(choreographer) as? Long)?.takeIf { it > 0L } ?: 8_333_333L
+        // A recreated launcher (theme, configuration): its new views, the old ones let go.
+        if (root?.isAttachedToWindow == false) {
+            releaseScale()
+            root = null
+            workspace = null
+            hotseat = null
+            recents = null
+        }
         if (workspace == null || root == null) adopt(LauncherBlurGate.launcher())
         workspace?.let { v ->
             // Readback (§6.3): anything other than our last write is the host's (§6.2).
@@ -215,9 +329,16 @@ internal object DirectorDrive {
         input.blur = LauncherBlurGate.blurFraction().toDouble()
         input.hostBlur = hostBlur.toDouble()
         input.iconsLifted = LaunchIconLift.anyLifted()
+        workspace?.let { v ->
+            input.hostScale = (HomeScalePresenter.state(v) ?: v.scaleX).toDouble()
+            input.scaleShown = HomeScalePresenter.shown(v).toDouble()
+        }
         val modeBefore = home.mode
         val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
+        lastReal = now
+        lastMotion = t
+        driveScale(t)
         alpha = home.alpha.value(t).toFloat()
         if (home.ownsBlur) {
             val b = home.blurRadius.value(t).toFloat()
@@ -245,7 +366,7 @@ internal object DirectorDrive {
         // A mode waiting for its moment, or a layer kept until the blur is gone (home, overview…).
         val modeWaits = home.mode != home.wantMode || home.mode == BlurMode.LAYERED &&
             (d == HomeDemand.HOME || d == HomeDemand.OVERVIEW || d == HomeDemand.PASS_THROUGH)
-        val active = modeWaits || home.blurBusy || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
+        val active = modeWaits || home.blurBusy || home.scaleBusy || home.ownsScale != scaleHeld || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -275,10 +396,10 @@ internal object DirectorDrive {
 
     private fun log() {
         val line = "own=${home.ownsAlpha} heading=${home.heading} content=${home.content} gate=${home.cardsMayEnter} " +
-            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}/${home.forcedModes}/${home.forcedBlurHandbacks} mode=${home.mode} ownBlur=${home.ownsBlur}"
+            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}/${home.forcedModes}/${home.forcedBlurHandbacks}/${home.forcedScaleHandbacks} mode=${home.mode} ownBlur=${home.ownsBlur} ownScale=${home.ownsScale}"
         if (line != last) {
             last = line
-            LauncherTrace.write("M = $line a=${"%.2f".format(alpha)} host=${"%.2f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)} blur=${"%.2f".format(appliedBlur)}/${"%.2f".format(hostBlur)}")
+            LauncherTrace.write("M = $line a=${"%.2f".format(alpha)} host=${"%.2f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)} blur=${"%.2f".format(appliedBlur)}/${"%.2f".format(hostBlur)} scale=${"%.3f".format(input.scaleShown)}/${"%.3f".format(input.hostScale)}")
         }
         if (home.content != Content.ICONS || home.ownsAlpha) {
             LauncherTrace.log { "M f a=${"%.3f".format(alpha)} host=${"%.3f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)}" }

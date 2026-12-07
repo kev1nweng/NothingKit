@@ -151,6 +151,8 @@ internal object WallpaperZoomFollow {
 
     /** A transition zooms [view] toward [target] (Nothing's zoom, [HomePeek]): follow the wallpaper. */
     fun follow(view: View, target: Float) {
+        // M4: the director's HomeScale decides (trace flag `m`).
+        if (DirectorDrive.on) return
         landing = false
         if (ios) {
             followIos(view, target)
@@ -196,6 +198,10 @@ internal object WallpaperZoomFollow {
      * they are at rest (scale 1) until the zoom home takes them from where they are drawn.
      */
     fun restForLanding() {
+        if (DirectorDrive.on) {
+            DirectorDrive.restForLanding()
+            return
+        }
         if (ios) {
             // Already heading home on its spring: only the landing read needs it at rest.
             towardHome = true
@@ -345,15 +351,15 @@ internal object WallpaperZoomFollow {
     }
 
     /** The icons' drawn scale while iOS's zoom holds them (about the display center), else null. */
-    fun iconScale(): Float? = if (ios) targets.keys.firstOrNull()?.let { HomeScalePresenter.shown(it) } else null
+    fun iconScale(): Float? = if (DirectorDrive.on) DirectorDrive.iconScale() else if (ios) targets.keys.firstOrNull()?.let { HomeScalePresenter.shown(it) } else null
 
     /** Where [iconScale] will be at [timeNanos] (uptime), while the icons head home; else null. */
     fun iconScaleAt(timeNanos: Long): Float? =
-        if (ios && towardHome) targets.keys.firstOrNull()?.let { HomeScalePresenter.predict(it, timeNanos) } else null
+        if (DirectorDrive.on) DirectorDrive.iconScaleAt(timeNanos) else if (ios && towardHome) targets.keys.firstOrNull()?.let { HomeScalePresenter.predict(it, timeNanos) } else null
 
     /** A swipe's verdict changed: the app switcher ([on]: recents, the small-window tip) or not. */
     fun setSwitcher(on: Boolean) {
-        if (!ios || switcher == on) return
+        if (DirectorDrive.on || !ios || switcher == on) return
         switcher = on
         if (towardHome) return
         for (view in targets.keys) holdIos(view, awayScale(), null, null)
