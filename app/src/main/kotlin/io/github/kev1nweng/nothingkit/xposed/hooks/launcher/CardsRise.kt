@@ -101,10 +101,6 @@ internal object CardsRise {
         throw NoSuchFieldException(name)
     }
 
-    /** The host's own scale of the cards (the ledger, or what is shown while nothing is composed). */
-    fun hostScale(rv: View): Float =
-        if (r != 0f && !hostScale.isNaN()) hostScale else (scale?.get(rv) as? Float) ?: rv.scaleX
-
     /** The frame's rise [value] for [rv]; writes and redraws only when it changed. */
     fun apply(rv: View?, value: Float) {
         if (!installed || rv == null || value == r) return

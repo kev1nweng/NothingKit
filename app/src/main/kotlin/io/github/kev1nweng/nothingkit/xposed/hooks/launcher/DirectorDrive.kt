@@ -340,7 +340,6 @@ internal object DirectorDrive {
         input.hostAlpha = hostAlpha.toDouble()
         input.cardsVisible = cardsVisible().toDouble()
         input.tipWanted = tipWanted
-        input.cardsArrived = cardsArrived()
         input.layered = LauncherBlurGate.oneLayerActive()
         input.layerPossible = LauncherBlurGate.oneLayerPossible()
         input.tipLifts = TipLift.enabled
@@ -411,14 +410,6 @@ internal object DirectorDrive {
         if (r.visibility != View.VISIBLE) return 0f
         val offset = adjacentOffset?.let { runCatching { it.get(r) }.getOrNull() } ?: 0f
         return r.alpha * (1f - offset.coerceIn(0f, 1f))
-    }
-
-    /** The cards are nearly in place (plan §5.6): their rise may start. */
-    private fun cardsArrived(): Boolean {
-        val r = recents ?: return false
-        if (r.visibility != View.VISIBLE) return false
-        val offset = adjacentOffset?.let { runCatching { it.get(r) }.getOrNull() } ?: 0f
-        return offset <= 0.15f && kotlin.math.abs(CardsRise.hostScale(r) - 1f) <= 0.015f
     }
 
     private fun log() {

@@ -51,11 +51,6 @@ class FrameInput {
     /** The home screen's scale as drawn now. */
     @JvmField var scaleShown = 1.0
 
-    /**
-     * The recents cards are (nearly) in place: the host's own scale of them close to 1 and the
-     * adjacent cards slid in. Their rise starts there (plan §5.6).
-     */
-    @JvmField var cardsArrived = false
 }
 
 /**
@@ -114,7 +109,7 @@ class Home(val director: Director, val journal: Journal? = null) {
     /** This entry into overview has risen; cleared once the launcher leaves overview. */
     private var risen = false
 
-    /** Overview was entered at this real time; the rise waits for the cards to arrive. */
+    /** The rise starts at this real time. */
     private var riseAt = NEVER
 
     /** Heading up to the peak (then back on [RISE_DOWN]). */
@@ -215,11 +210,11 @@ class Home(val director: Director, val journal: Journal? = null) {
     private fun enterOverview(realNanos: Long) {
         if (risen) return
         risen = true
-        riseAt = realNanos
+        riseAt = realNanos + RISE_DELAY_NANOS
     }
 
-    private fun driveRise(t: Long, realNanos: Long, input: FrameInput) {
-        if (riseAt != NEVER && (input.cardsArrived || realNanos - riseAt >= RISE_WAIT_MAX_NANOS)) {
+    private fun driveRise(t: Long, realNanos: Long) {
+        if (riseAt != NEVER && realNanos >= riseAt) {
             riseAt = NEVER
             rising = true
             rise.animTo(1.0, RISE_UP, t)
@@ -294,7 +289,7 @@ class Home(val director: Director, val journal: Journal? = null) {
             mode = if (input.layered) BlurMode.LAYERED else BlurMode.NATIVE
         }
         rise.instant = clock.animationsOff
-        driveRise(t, realNanos, input)
+        driveRise(t, realNanos)
         val d = director.demand
         if (d == HomeDemand.HOLD) return t
 
@@ -568,15 +563,16 @@ class Home(val director: Director, val journal: Journal? = null) {
         const val RISE_EPSILON = 0.01
 
         /**
-         * Plan §5.6: the rise starts once the cards have (nearly) arrived, so it reads as their
-         * overshoot on every path (a fixed delay after the entry peaked while the recents key's
-         * cards were still 3.4% large: most of it was lost), but not later than this after the
-         * entry. It goes up on a smoothstep and comes back on a critically damped spring from rest,
-         * so it starts, turns and ends at no speed (an impulse started at full speed: ¼ of the
-         * peak in the first frame); peak 120ms after it starts, < 1 px of 9 by ≈0.45s.
+         * Plan §5.6: the rise is one motion with the cards' arrival, as stock's overshoot is. It
+         * starts while they still shrink and grows slower than their arrival slows, so the shrink
+         * only ever slows down until it turns ([CardsRiseTest.oneShrink]). Started once they had
+         * arrived (scale ≤ 1.015), the arrival had nearly stopped and the rise sped the shrink up
+         * again: two shrinks, seen on the phone. Then back on a critically damped spring from rest.
+         * Turn ≈320ms after the entry; the launcher's 40–60ms stall at a release only moves the
+         * start earlier relative to the arrival, which the margin over 60ms covers.
          */
-        const val RISE_WAIT_MAX_NANOS = 400_000_000L
-        val RISE_UP = Timed(0.12, Easings.Smoothstep)
+        const val RISE_DELAY_NANOS = 80_000_000L
+        val RISE_UP = Timed(0.24, Easings.Smoothstep)
         val RISE_DOWN = Spring(0.33, 1.0)
 
         private val END_TARGETS = EndTarget.values()

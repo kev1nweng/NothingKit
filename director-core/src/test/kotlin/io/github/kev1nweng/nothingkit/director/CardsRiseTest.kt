@@ -50,7 +50,6 @@ class CardsRiseTest {
     }
 
     private fun home() {
-        input.cardsArrived = true
         send(Ev.INIT, LauncherState.NORMAL.ordinal, false)
         frames(50)
     }
@@ -70,35 +69,44 @@ class CardsRiseTest {
         frames(900)
         assertEquals(1.0, peak, 0.02)
         val at = (peakAt - released) / 1_000_000L
-        assertTrue("peak at $at ms", at in 110L..140L)
+        assertTrue("peak at $at ms", at in 310L..340L)
         assertEquals(0.0, h.rise.value(t), 0.0)
         assertFalse(h.riseBusy)
         // Smooth: a 120 Hz frame moves it ≈1 px of the 9 at most.
         assertTrue("step $maxStep", maxStep < 0.11)
     }
 
+    /**
+     * The cards' scale as shown, the host's arrival (critically damped, the system spring) times
+     * the rise's (1 − 0.0242 r), shrinks once: from the host's fastest moment its speed only
+     * falls until it turns. Recents key (from full screen at rest), a fast and a slow release.
+     */
     @Test
-    fun waitsForTheCards() {
-        home()
-        input.cardsArrived = false
-        val entered = now
-        state(LauncherState.OVERVIEW)
-        frames(200)
-        assertEquals(0.0, peak, 0.0)
-        input.cardsArrived = true
-        frames(800)
-        assertEquals(1.0, peak, 0.02)
-        assertTrue("peak at ${(peakAt - entered) / 1_000_000L}", (peakAt - entered) / 1_000_000L in 315L..350L)
-        // Never arriving: it rises anyway, from the cap.
-        state(LauncherState.NORMAL)
-        frames(100)
-        reset()
-        input.cardsArrived = false
-        val again = now
-        state(LauncherState.OVERVIEW)
-        frames(1000)
-        assertEquals(1.0, peak, 0.02)
-        assertTrue("capped peak at ${(peakAt - again) / 1_000_000L}", (peakAt - again) / 1_000_000L in 515L..550L)
+    fun oneShrink() {
+        val w = 2.0 * Math.PI / (0.336 * 0.8)
+        for ((x0, v0) in listOf(0.458 to 0.0, 0.11 to -1.5, 0.05 to -0.3)) {
+            val h = Home(Director(null), null)
+            h.step(e.set(Ev.INIT, now, Event.NO_TASK, LauncherState.NORMAL.ordinal, false))
+            var real = now
+            h.frame(real, FRAME, input)
+            val entry = real
+            h.step(e.set(Ev.STATE_TRANSITION, real, Event.NO_TASK, LauncherState.OVERVIEW.ordinal, true))
+            val shown = ArrayList<Double>()
+            while (real - entry < 700_000_000L) {
+                real += FRAME
+                val tm = h.frame(real, FRAME, input)
+                val s = (real - entry) / 1e9
+                val host = 1.0 + (x0 + (v0 + w * x0) * s) * kotlin.math.exp(-w * s)
+                shown += host * (1.0 - 0.0242 * h.rise.value(tm))
+            }
+            val v = (1 until shown.size).map { shown[it] - shown[it - 1] }
+            val fastest = v.indices.minByOrNull { v[it] }!!
+            val turn = (fastest until v.size).first { v[it] > 0.0 }
+            for (i in fastest + 1 until turn) {
+                assertTrue("($x0, $v0): speeds up again at frame $i: ${v[i - 1]} → ${v[i]}", v[i] >= v[i - 1] - 1e-6)
+            }
+            assertTrue("($x0, $v0): deepest ${shown.minOrNull()}", shown.minOrNull()!! < 0.982)
+        }
     }
 
     @Test
