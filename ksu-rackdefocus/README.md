@@ -13,13 +13,18 @@ the first read-only LOAD segment, which it grows to cover it, repointing the sta
   zoom scale < 1 (the shade zooms the content behind it out) the blurred image no longer covers the
   region, and its left / right edges showed a mirrored copy; clamp stretches the edge pixels.
 - `SkiaRenderEngine::onActiveDisplaySizeChanged`: Skia's GPU resource cache limit
-  `bytesPerPixel × 3.5 × width × height` (`fmov sN, #3.5`) → 6.0 (47 → 81 MiB here). Every blur
+  `bytesPerPixel × 3.5 × width × height` (`fmov sN, #3.5`) → 10.0 (47 → 135 MiB here). Every blur
   snapshots the content behind it at full size (13.46 MB); the launcher's one-layer blur over its
   own blur regions needs four such scratch surfaces a frame, and the 3.5-screen cache thrashed:
   every frame of the launch / close zoom freed and allocated two images
   (`VulkanAMDMemoryAllocator::allocateImageMemory`, 3–6 ms each on Vulkan, cheap on GLES), 35 SF
   GPU deadline misses in 6 cycles with only ≈2 ms of GPU work. Check with
-  `dumpsys SurfaceFlinger | grep "GPU caches"`.
+  `dumpsys SurfaceFlinger | grep "GPU caches"`. 6.0 (81 MiB, full at rest) was still short for a blur
+  below the crossfade radius (`getMaxCrossFadeRadius`, the tail of every blur fading out: the home
+  screen's at the end of an app close): `drawLayersInternal` then draws the whole frame into a new
+  offscreen surface and snapshots it, two more screens, and those frames allocated two images each
+  again (≈5 ms, 3–4 dropped frames ≈230–340 ms into a close). Find such frames in an `atrace gfx`
+  capture: `tryOffscreenCapture` instead of `tryCapture` under `REThreaded::drawLayers`.
 - `sksl/sf_quarter.sksl` (full → 1/4, HDR 4×4 box, shifted half a texel), `sf_half.sksl` (2×2 quad
   average), `sf_gather.sksl` (disc gather over quads; disc radius = SF blur radius × 48 / 102, so the
   shade's 102 is a 48 px disc; capped at 16 texels). Each must not be longer than the stock shader

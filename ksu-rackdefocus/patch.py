@@ -113,7 +113,7 @@ def fmov_imm(insn):
     return None
 
 
-IMM_1_0, IMM_2_5, IMM_3_0, IMM_3_5, IMM_6_0 = 0x70, 0x04, 0x08, 0x0C, 0x18
+IMM_1_0, IMM_2_5, IMM_3_0, IMM_3_5, IMM_10_0 = 0x70, 0x04, 0x08, 0x0C, 0x24
 
 
 def main():
@@ -231,7 +231,11 @@ def main():
     #    bytesPerPixel × 3.5 × width × height (`fmov sN, #3.5`, then two fmuls): 3.5 full-screen
     #    surfaces. A frame with two blurs (the launcher's own blur regions under its one-layer
     #    blur) needs four full-screen snapshots, so the scratch cache thrashed and each frame
-    #    allocated two new images, ≈4 ms each on Vulkan. 3.5 → 6.0.
+    #    allocated two new images, ≈4 ms each on Vulkan. A blur below the crossfade radius (the
+    #    tail of every blur fading out, e.g. the last ≈110 ms of the home screen's blur at the end
+    #    of an app close) renders the whole frame into a new offscreen surface and snapshots it
+    #    (`drawLayersInternal`'s `requiresCompositionLayer`), two more screens: at 6.0 those
+    #    frames allocated two images each again (≈5 ms, 3–4 dropped frames). 3.5 → 10.0.
     cva, csize = symbol(bytes(elf), b"_ZN7android12renderengine4skia16SkiaRenderEngine26onActiveDisplaySizeChangedE")
     cbase = vaddr_to_offset(elf, cva)
     cinsns = [struct.unpack_from("<I", elf, cbase + 4 * i)[0] for i in range(csize // 4)]
@@ -245,7 +249,7 @@ def main():
             limits.append(i)
     if len(limits) != 1:
         fail(f"cache limit multiplier: {len(limits)} candidates")
-    struct.pack_into("<I", elf, cbase + 4 * limits[0], (cinsns[limits[0]] & ~(0xFF << 13)) | (IMM_6_0 << 13))
+    struct.pack_into("<I", elf, cbase + 4 * limits[0], (cinsns[limits[0]] & ~(0xFF << 13)) | (IMM_10_0 << 13))
 
     # 6. StretchShaderFactory::createSkShader derives every uniform from StretchEffect's width,
     #    height, vector and mappedChildBounds.left / top. The genie needs the rest raw:
