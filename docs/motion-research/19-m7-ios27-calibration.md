@@ -58,3 +58,36 @@ scale ≈ 25 % shorter responses, layout slower). Close, mesh chase with the shi
 Row profile between the top and bottom rows (median of frames with a clear width difference):
 opening is close to linear (0.48–0.53 at mid-height where linear is 0.50, √ 0.62, 1 − √(1 − u)
 0.38); the dock close is between linear and 1 − √(1 − u) (0.33–0.35).
+
+## Correction: the close springs
+
+With the genie taken out of the way the close springs are not exact either: fitted jointly with
+the mesh they want scale response × 0.91 and ζ 0.75 (shipped 0.84), position × 1.04, for 27.4 →
+23.6 px. Small next to the genie's error; kept as shipped.
+
+## Shipped model (M7)
+
+Mesh chasing the window (rows on their own springs following the window's rows) fits opening
+best (27.8 px, rows 0.12 s, m 0.61; window position 0.188, scale 0.220, layout 0.216 s), but
+cannot make closing rows *lead* the window: on a close it wants no genie at all (27.7 vs 27.8),
+while iOS's dock close plainly narrows the icon's rows first. Independent rows do both, closed
+form: every row is a whole window on the three groups with responses × f(v),
+f(v) = lerp(1 + m·g, 1 − m·g, e(v)), e = √v (g ≥ 0) or 1 − √(1 − v).
+
+| direction | rows take f on | m | window springs | rms px |
+|---|---|---|---|---|
+| open | all springs | 0.231 | position 0.255, scale 0.288, layout 0.248 (ζ 1) | 29.0 |
+| open, chase (not shipped) | — | 0.61 | 0.188 / 0.220 / 0.216 | 27.8 |
+| close | center x and width only | 0.45 | shipped swipe-home | 27.8 |
+| close, no genie | — | 0 | shipped | 29.3 |
+| close, shipped model | — | 0.6 | shipped | 38.8 |
+
+Opening on all springs and closing across only: f on a close's vertical springs (m 0.3: 39 px)
+makes the icon-side edge run into the icon, the error the old model had. Linear e(v) instead of
+iOS's √ is within 1 px both ways; kept √. The two-row shader form loses nothing against the mesh
+itself (open chase: 27.8 through the shader form vs 28.0 free). Per frame the end rows and the
+blend are least-squared onto 9 rows.
+
+So under the shipped structure iOS 27's opening springs are close to the iOS 26 fit (position
+0.25 → 0.255, scale 0.295 → 0.288) except layout (0.15 → 0.248); the faster values above belong to
+the chase model.

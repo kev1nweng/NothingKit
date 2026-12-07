@@ -5,6 +5,7 @@ import android.graphics.RectF
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /** A spring's damping ratio and response (s), as Apple specifies them. */
 class SpringParams(val damping: Double, val response: Double)
@@ -18,70 +19,77 @@ class WindowParams(val position: SpringParams, val scale: SpringParams, val layo
 
 /**
  * A window's rect (center, width, aspect ratio) on springs, from a start rect toward a target
- * rect, retargetable mid-flight with its velocity kept, plus iOS 26's genie.
+ * rect, retargetable mid-flight with its velocity kept, plus iOS's genie.
  *
- * iOS warps the window into a mesh whose rows are layout springs with their own response
- * (`SBSwitcherGenieEffectView`: layout response × lerp(1 + m·g, 1 − m·g) from top to bottom, g
- * where the fast side is, −1 top … 1 bottom); position and scale move the mesh as a whole. Here
- * the window is [mid] (all three groups); its top / bottom edges have the window's remaining
- * distance scaled by how much less a layout row with their response factor has left than one
- * without ([plain]): the fast edge runs ahead, never past the window, exact at both ends. SurfaceFlinger's patched stretch shader draws the
- * rows ([genieShape]) inside [rect], the rect enclosing them.
+ * The genie is a mesh of [ROWS] rows, each a whole window on the three spring groups with its
+ * responses × f(v) = lerp(1 + m·g, 1 − m·g, e(v)) (v 0 top … 1 bottom, e = √v for g ≥ 0, else
+ * 1 − √(1 − v); g where the slow side is, see [genie]); row v of the shape is row v of its own
+ * window. Fitted to iOS 27 (simulator capture of six icon slots, closes at two speeds, edges of
+ * the mask per frame; docs/motion-research/19): opening, every spring of a row takes the factor
+ * ([M_OPEN]): the icon's rows trail, so the icon-side edge first follows the window's center away
+ * from its target; closing, only the horizontal ones do ([M_CLOSE]): the icon's rows narrow and
+ * close in sideways sooner while the top / bottom edges keep the window's own motion (a release
+ * carries on upward before landing). Every row is closed form, so any time, retarget or
+ * turnaround is exact, and every row lands on the target with the window.
+ *
+ * SurfaceFlinger's patched stretch shader draws two end rows blended by √u or 1 − √(1 − u)
+ * ([genieShape], [genieSign]): both are least-squared onto the mesh every [evaluate], with
+ * whichever blend fits better, inside [rect], the rect enclosing them.
  */
 class WindowMotion {
-    /**
-     * A rect on springs. [layoutOnly]: every spring takes the layout params (an iOS mesh row);
-     * else position / scale / layout as the window's. Responses × [factor].
-     */
-    private class Row(var factor: Double, val layoutOnly: Boolean) {
+    /** A window on springs whose responses are × [fx] across (center x, width) and × [fy] along. */
+    private class Row(var fx: Double, var fy: Double) {
         val cx = Spring()
-        val cy = Spring()
         val w = Spring()
+        val cy = Spring()
+
+        /** The width its height is taken from: [w] on the vertical factor. */
+        val wy = Spring()
         val ratio = Spring()
 
-        private fun pos(p: WindowParams) = if (layoutOnly) p.layout else p.position
-        private fun size(p: WindowParams) = if (layoutOnly) p.layout else p.scale
-
         fun start(from: RectF, to: RectF, vx: Double, vy: Double, vw: Double, t: Long, p: WindowParams) {
-            cx.start(from.centerX().toDouble(), vx, to.centerX().toDouble(), t, pos(p).response * factor, pos(p).damping)
-            cy.start(from.centerY().toDouble(), vy, to.centerY().toDouble(), t, pos(p).response * factor, pos(p).damping)
-            w.start(from.width().toDouble(), vw, to.width().toDouble(), t, size(p).response * factor, size(p).damping)
-            ratio.start(aspect(from), 0.0, aspect(to), t, p.layout.response * factor, p.layout.damping)
+            cx.start(from.centerX().toDouble(), vx, to.centerX().toDouble(), t, p.position.response * fx, p.position.damping)
+            w.start(from.width().toDouble(), vw, to.width().toDouble(), t, p.scale.response * fx, p.scale.damping)
+            cy.start(from.centerY().toDouble(), vy, to.centerY().toDouble(), t, p.position.response * fy, p.position.damping)
+            wy.start(from.width().toDouble(), vw, to.width().toDouble(), t, p.scale.response * fy, p.scale.damping)
+            ratio.start(aspect(from), 0.0, aspect(to), t, p.layout.response * fy, p.layout.damping)
         }
 
         fun retarget(to: RectF, t: Long, p: WindowParams) {
-            cx.retarget(to.centerX().toDouble(), t, pos(p).response * factor, pos(p).damping)
-            cy.retarget(to.centerY().toDouble(), t, pos(p).response * factor, pos(p).damping)
-            w.retarget(to.width().toDouble(), t, size(p).response * factor, size(p).damping)
-            ratio.retarget(aspect(to), t, p.layout.response * factor, p.layout.damping)
+            cx.retarget(to.centerX().toDouble(), t, p.position.response * fx, p.position.damping)
+            w.retarget(to.width().toDouble(), t, p.scale.response * fx, p.scale.damping)
+            cy.retarget(to.centerY().toDouble(), t, p.position.response * fy, p.position.damping)
+            wy.retarget(to.width().toDouble(), t, p.scale.response * fy, p.scale.damping)
+            ratio.retarget(aspect(to), t, p.layout.response * fy, p.layout.damping)
         }
 
         fun evaluate(t: Long) {
             cx.evaluate(t)
-            cy.evaluate(t)
             w.evaluate(t)
+            cy.evaluate(t)
+            wy.evaluate(t)
             ratio.evaluate(t)
         }
 
-        val height get() = w.value * ratio.value
-        val top get() = cy.value - height / 2.0
-        val bottom get() = cy.value + height / 2.0
+        val height get() = wy.value * ratio.value
 
-        fun settled() = cx.isSettled(EPS_PX) && cy.isSettled(EPS_PX) && w.isSettled(EPS_PX) && ratio.isSettled(EPS_RATIO)
+        fun settled() = cx.isSettled(EPS_PX) && w.isSettled(EPS_PX) && cy.isSettled(EPS_PX) &&
+            wy.isSettled(EPS_PX) && ratio.isSettled(EPS_RATIO)
 
         fun snap() {
             cx.snap()
-            cy.snap()
             w.snap()
+            cy.snap()
+            wy.snap()
             ratio.snap()
         }
     }
 
-    /** The window as a whole: position, scale and layout springs. */
-    private var mid = Row(1.0, false)
-    private var plain = Row(1.0, true)
-    private var topRow = Row(1.0, true)
-    private var bottomRow = Row(1.0, true)
+    /** The window as a whole (no factor): [window], [width], progress. */
+    private var mid = Row(1.0, 1.0)
+
+    /** The mesh, top to bottom. */
+    private var rows = Array(ROWS) { Row(1.0, 1.0) }
 
     /** The rect enclosing the genie at the last [evaluate]: what Nothing maps the window onto. */
     val rect = RectF()
@@ -89,11 +97,15 @@ class WindowMotion {
     /** The undeformed window at the last [evaluate], for progress. */
     val window = RectF()
 
-    /** The edge rows at the last [evaluate]: centers and widths. */
+    /** The shader's end rows at the last [evaluate]: centers and widths. */
     private var tCx = 0.0
     private var tW = 0.0
     private var bCx = 0.0
     private var bW = 0.0
+
+    /** The shader's row blend at the last [evaluate]: 1 = √u, −1 = 1 − √(1 − u). */
+    var genieSign = 1f
+        private set
 
     /** Smoothed stretch along the motion (0 = none), and the motion's direction (degrees). */
     private val strain = Spring()
@@ -102,37 +114,26 @@ class WindowMotion {
     /** Current width (undeformed), for progress. */
     val width get() = mid.w.value
 
-    /** Whether the flight heads for the app (its icon-side rows trail on their own springs). */
-    private var opening = false
-
-    /** Where the fast rows are, as given to [start] / [setGenie] (−1 top … 1 bottom). */
+    /** Where the slow rows are, as given to [start] / [setGenie] (−1 top … 1 bottom). */
     var genieG = 0.0
         private set
 
     /**
      * Starts at [from] with velocities [vx], [vy] (px/s, center) and [vw] (px/s, width) toward
-     * [to]; [g] places the fast rows, 0 for none.
+     * [to]; [g] places the slow rows (closing: away from the icon; opening: at it), 0 for none.
      */
     fun start(
         from: RectF, to: RectF, vx: Double, vy: Double, vw: Double, t: Long, params: WindowParams, g: Double,
         opening: Boolean = false,
     ) {
         genieG = g
-        this.opening = opening
-        mid = Row(1.0, false)
-        plain = Row(1.0, true)
-        topRow = Row(rowFactor(g, 0.0, opening), true)
-        bottomRow = Row(rowFactor(g, 1.0, opening), true)
-        for (r in rows()) r.start(from, to, vx, vy, vw, t, params)
-        w0 = from.width().toDouble()
-        cx0 = from.centerX().toDouble()
-        top0 = from.top.toDouble()
-        winCx0 = from.centerX().toDouble()
-        winCy0 = from.centerY().toDouble()
-        winW0 = from.width().toDouble()
-        val tf = trailFactor()
-        trailW.start(w0, vw, to.width().toDouble(), t, params.scale.response * tf, params.scale.damping)
-        trailCx.start(cx0, vx, to.centerX().toDouble(), t, params.position.response * tf, params.position.damping)
+        mid = Row(1.0, 1.0)
+        rows = Array(ROWS) { i ->
+            val f = rowFactor(g, i / (ROWS - 1.0), opening)
+            Row(f, if (opening) f else 1.0)
+        }
+        mid.start(from, to, vx, vy, vw, t, params)
+        for (r in rows) r.start(from, to, vx, vy, vw, t, params)
         strain.start(0.0, 0.0, 0.0, t, STRAIN_RESPONSE, 1.0)
         rect.set(from)
         window.set(from)
@@ -144,53 +145,28 @@ class WindowMotion {
 
     /** Heads for [to] from the current state, velocity kept. */
     fun retarget(to: RectF, t: Long, params: WindowParams) {
-        for (r in rows()) r.retarget(to, t, params)
-        val tf = trailFactor()
-        trailW.retarget(to.width().toDouble(), t, params.scale.response * tf, params.scale.damping)
-        trailCx.retarget(to.centerX().toDouble(), t, params.position.response * tf, params.position.damping)
+        mid.retarget(to, t, params)
+        for (r in rows) r.retarget(to, t, params)
     }
 
-    /** Moves the fast rows to [g] (a turnaround) while heading for [to], every row kept where it is. */
+    /**
+     * Moves the slow rows to [g] (a turnaround) while heading for [to]: every row carries on from
+     * where it is, at its speed, on its new response.
+     */
     fun setGenie(g: Double, to: RectF, t: Long, params: WindowParams, opening: Boolean) {
         genieG = g
-        this.opening = opening
-        topRow.factor = rowFactor(g, 0.0, opening)
-        bottomRow.factor = rowFactor(g, 1.0, opening)
-        // The trailing row turns around from the row on that side as last drawn, at its speed:
-        // starting it from the window's width snapped the genie to a rectangle.
-        val bottomTrails = bottomRow.factor >= topRow.factor
-        val rw = if (bottomTrails) bW else tW
-        val rcx = if (bottomTrails) bCx else tCx
-        val rvw = if (bottomTrails) bWv else tWv
-        val rvx = if (bottomTrails) bCxv else tCxv
-        w0 = rw
-        cx0 = rcx
-        top0 = rect.top.toDouble()
-        winCx0 = mid.cx.value
-        winCy0 = mid.cy.value
-        winW0 = mid.w.value
-        trailW.start(rw, rvw, mid.w.target, t, params.scale.response, params.scale.damping)
-        trailCx.start(rcx, rvx, mid.cx.target, t, params.position.response, params.position.damping)
+        for ((i, r) in rows.withIndex()) {
+            val f = rowFactor(g, i / (ROWS - 1.0), opening)
+            r.fx = f
+            r.fy = if (opening) f else 1.0
+        }
         retarget(to, t, params)
     }
 
     fun evaluate(t: Long) {
-        for (r in rows()) r.evaluate(t)
-        trailW.evaluate(t)
-        trailCx.evaluate(t)
-        val pTW = tW
-        val pBW = bW
-        val pTCx = tCx
-        val pBCx = bCx
+        mid.evaluate(t)
+        for (r in rows) r.evaluate(t)
         update()
-        val dt = (t - lastEval) / 1e9
-        if (lastEval != 0L && dt > 1e-4) {
-            tWv = (tW - pTW) / dt
-            bWv = (bW - pBW) / dt
-            tCxv = (tCx - pTCx) / dt
-            bCxv = (bCx - pBCx) / dt
-        }
-        lastEval = t
         // Stretch along the center's motion, by its speed; its own spring keeps it from jumping
         // when the velocity does (a release, a turnaround).
         val vx = mid.cx.velocity
@@ -208,168 +184,108 @@ class WindowMotion {
      */
     var sizeFactor = 1.0
 
+    private val ys = DoubleArray(ROWS)
+    private val ws = DoubleArray(ROWS)
+    private val cs = DoubleArray(ROWS)
+
     private fun update() {
-        updateShape()
+        val halfW = mid.w.value / 2.0
+        val halfH = mid.height / 2.0
+        val cx = mid.cx.value
+        val cy = mid.cy.value
         val k = sizeFactor
-        if (k == 1.0) return
-        val cx = window.centerX().toDouble()
-        val cy = window.centerY().toDouble()
-        fun sx(v: Float) = (cx + (v - cx) * k).toFloat()
-        fun sy(v: Float) = (cy + (v - cy) * k).toFloat()
-        window.set(sx(window.left), sy(window.top), sx(window.right), sy(window.bottom))
-        rect.set(sx(rect.left), sy(rect.top), sx(rect.right), sy(rect.bottom))
-        tCx = cx + (tCx - cx) * k
-        bCx = cx + (bCx - cx) * k
-        tW *= k
-        bW *= k
-    }
-
-    private fun updateShape() {
-        val halfW = (mid.w.value / 2.0).toFloat()
-        val halfH = (mid.height / 2.0).toFloat()
-        val cx = mid.cx.value.toFloat()
-        val cy = mid.cy.value.toFloat()
-        window.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-        if (!opening) {
-            updateClosing()
-            return
+        window.set(
+            (cx - halfW * k).toFloat(), (cy - halfH * k).toFloat(),
+            (cx + halfW * k).toFloat(), (cy + halfH * k).toFloat(),
+        )
+        // The mesh, scaled with the window about its center.
+        var top = Double.MAX_VALUE
+        var bottom = -Double.MAX_VALUE
+        for ((i, r) in rows.withIndex()) {
+            val v = i / (ROWS - 1.0)
+            val h = r.height
+            ys[i] = cy + (r.cy.value - h / 2.0 + v * h - cy) * k
+            ws[i] = r.w.value * k
+            cs[i] = cx + (r.cx.value - cx) * k
+            top = minOf(top, ys[i])
+            bottom = maxOf(bottom, ys[i])
         }
-        // Each edge covers the window's remaining distance scaled by how much less its fast row
-        // has left than the plain one: never past the window, exact at both ends.
-        val cxT = mid.cx.target
-        val wT = mid.w.target
-        val topT = mid.cy.target - wT * mid.ratio.target / 2.0
-        val bottomT = mid.cy.target + wT * mid.ratio.target / 2.0
-        // A trailing row's width and center stay between where the flight (or its turnaround)
-        // started and the target: scaled past the window's own lag, the near row narrowed below
-        // the icon, to a point.
-        // A trailing row (opening, the icon's side) widens on its own slower spring, as iOS's
-        // does (measured: ω ≈ 14 from the icon's width), not by a multiple of the window's lag.
-        tCx = between(rowValue(topRow, trailCx, mid.cx.value, topRow.cx.value, plain.cx.value, cxT), cx0, cxT)
-        tW = between(rowValue(topRow, trailW, mid.w.value, topRow.w.value, plain.w.value, wT), w0, wT).coerceAtLeast(1.0)
-        bCx = between(rowValue(bottomRow, trailCx, mid.cx.value, bottomRow.cx.value, plain.cx.value, cxT), cx0, cxT)
-        bW = between(rowValue(bottomRow, trailW, mid.w.value, bottomRow.w.value, plain.w.value, wT), w0, wT).coerceAtLeast(1.0)
-        // The content hangs from the top edge: trailing (an icon in the upper half), it keeps the
-        // window's own pace (lagging further, the whole app sat low, then slid up); the genie is
-        // its narrow, slower row.
-        var gt = lead(window.top.toDouble(), topRow.top, plain.top, topT, if (topRow.factor > 1.0) 1.0 else SLOW_CAP).toFloat()
-        var gb = lead(window.bottom.toDouble(), bottomRow.bottom, plain.bottom, bottomT).toFloat()
-        // Never backing away from its target either (the bottom edge may: iOS's first rises with
-        // the window).
-        if (topRow.factor > 1.0) gt = between(gt.toDouble(), top0, topT).toFloat()
-        // An underdamped landing: the rows are held between the start and the target, which
-        // pinned the shape to the target and threw the window's overshoot away. What the
-        // window's center and width are past their targets moves and sizes the whole shape (0
-        // until they cross, so it starts from nothing; the window's own top / bottom aren't
-        // used: the layout spring takes them past the target's mid-flight).
-        val dx = past(mid.cx.value, winCx0, cxT)
-        val dy = past(mid.cy.value, winCy0, mid.cy.target)
-        val dw = past(mid.w.value, winW0, wT)
-        val dh = dw * mid.ratio.target / 2.0
-        tCx += dx
-        bCx += dx
-        tW += dw
-        bW += dw
-        gt = (gt + dy - dh).toFloat()
-        gb = (gb + dy + dh).toFloat()
-        if (gb < gt + 1f) {
-            val c = (gt + gb) / 2f
-            gt = c - 0.5f
-            gb = c + 0.5f
+        if (bottom < top + 1.0) {
+            val c = (top + bottom) / 2.0
+            top = c - 0.5
+            bottom = c + 0.5
         }
+        fitShader(top, bottom)
         rect.set(
-            minOf(tCx - tW / 2.0, bCx - bW / 2.0).toFloat(), gt,
-            maxOf(tCx + tW / 2.0, bCx + bW / 2.0).toFloat(), gb,
+            minOf(tCx - tW / 2.0, bCx - bW / 2.0).toFloat(), top.toFloat(),
+            maxOf(tCx + tW / 2.0, bCx + bW / 2.0).toFloat(), bottom.toFloat(),
         )
     }
 
     /**
-     * Closing: each edge is the window's plus how far its row is ahead of the plain row ([ahead]).
-     * Scaling the window's remaining distance by the rows' remaining ratio ([lead]) diverged at
-     * the landing: two springs' remainders decay at different rates, so their ratio runs off to 0
-     * (fast) or the cap (slow) just as the window arrives, and even an icon near the middle (rows
-     * ±8% apart) landed as a flat oval (234 px window, 150 px shape) before popping round. The
-     * rows' difference instead peaks mid-flight and is gone when they land, and the window's own
-     * overshoot passes through unchanged.
+     * The shader's two end rows, least-squared onto the mesh rows (widths and centers by their
+     * height along the shape), with whichever of its blends fits better.
      */
-    private fun updateClosing() {
-        val cxT = mid.cx.target
-        val wT = mid.w.target
-        val topT = mid.cy.target - wT * mid.ratio.target / 2.0
-        val bottomT = mid.cy.target + wT * mid.ratio.target / 2.0
-        tCx = ahead(mid.cx.value, topRow.cx.value, plain.cx.value, cxT)
-        bCx = ahead(mid.cx.value, bottomRow.cx.value, plain.cx.value, cxT)
-        tW = ahead(mid.w.value, topRow.w.value, plain.w.value, wT).coerceAtLeast(1.0)
-        bW = ahead(mid.w.value, bottomRow.w.value, plain.w.value, wT).coerceAtLeast(1.0)
-        var gt = ahead(window.top.toDouble(), topRow.top, plain.top, topT).toFloat()
-        var gb = ahead(window.bottom.toDouble(), bottomRow.bottom, plain.bottom, bottomT).toFloat()
-        if (gb < gt + 1f) {
-            val c = (gt + gb) / 2f
-            gt = c - 0.5f
-            gb = c + 0.5f
+    private fun fitShader(top: Double, bottom: Double) {
+        val span = bottom - top
+        var best = Double.MAX_VALUE
+        for (sign in intArrayOf(1, -1)) {
+            // Normal equations for value ≈ a·(1 − f) + b·f.
+            var s00 = 0.0
+            var s01 = 0.0
+            var s11 = 0.0
+            var w0 = 0.0
+            var w1 = 0.0
+            var c0 = 0.0
+            var c1 = 0.0
+            for (i in 0 until ROWS) {
+                val u = ((ys[i] - top) / span).coerceIn(0.0, 1.0)
+                val f = if (sign > 0) sqrt(u) else 1.0 - sqrt(1.0 - u)
+                val g = 1.0 - f
+                s00 += g * g
+                s01 += g * f
+                s11 += f * f
+                w0 += g * ws[i]
+                w1 += f * ws[i]
+                c0 += g * cs[i]
+                c1 += f * cs[i]
+            }
+            val det = s00 * s11 - s01 * s01
+            if (abs(det) < 1e-9) continue
+            val wa = (w0 * s11 - w1 * s01) / det
+            val wb = (w1 * s00 - w0 * s01) / det
+            val ca = (c0 * s11 - c1 * s01) / det
+            val cb = (c1 * s00 - c0 * s01) / det
+            var err = 0.0
+            for (i in 0 until ROWS) {
+                val u = ((ys[i] - top) / span).coerceIn(0.0, 1.0)
+                val f = if (sign > 0) sqrt(u) else 1.0 - sqrt(1.0 - u)
+                val dw = wa + (wb - wa) * f - ws[i]
+                val dc = ca + (cb - ca) * f - cs[i]
+                err += dw * dw + dc * dc
+            }
+            // Ties (no genie: every row alike) keep the previous blend.
+            if (err < best - 1e-6 || (abs(err - best) <= 1e-6 && sign.toFloat() == genieSign)) {
+                best = err
+                tW = wa.coerceAtLeast(1.0)
+                bW = wb.coerceAtLeast(1.0)
+                tCx = ca
+                bCx = cb
+                genieSign = sign.toFloat()
+            }
         }
-        rect.set(
-            minOf(tCx - tW / 2.0, bCx - bW / 2.0).toFloat(), gt,
-            maxOf(tCx + tW / 2.0, bCx + bW / 2.0).toFloat(), gb,
-        )
-    }
-
-    /** [window] moved by how far [row] is ahead of [plain], never across [target] before the window. */
-    private fun ahead(window: Double, row: Double, plain: Double, target: Double): Double {
-        val v = window + (row - plain)
-        val windowSide = window - target
-        return if (windowSide != 0.0 && (v - target) * windowSide < 0.0) target else v
-    }
-
-    private fun rowValue(row: Row, trail: Spring, window: Double, fast: Double, plain: Double, target: Double) =
-        if (row.factor > 1.0 && opening) trail.value else lead(window, fast, plain, target)
-
-    /**
-     * The trailing row's width and center: the window's scale / position springs, slower by
-     * [trailFactor] (iOS: ≈ 0.43 s against the window's 0.295 s for a dock icon).
-     */
-    private val trailW = Spring()
-    private val trailCx = Spring()
-
-    private fun trailFactor(): Double {
-        val f = maxOf(topRow.factor, bottomRow.factor)
-        return if (f > 1.0) 1.0 + TRAIL_SIZE * (f - 1.0) / OPEN_SLOW else 1.0
-    }
-
-    private fun between(v: Double, a: Double, b: Double) = v.coerceIn(minOf(a, b), maxOf(a, b))
-
-    /** How far [v] is past [target], coming from [start]'s side (0 before it gets there). */
-    private fun past(v: Double, start: Double, target: Double) =
-        if ((v - target) * (start - target) < 0.0) v - target else 0.0
-
-    /** The window's center and width at the flight's start (or its last turnaround). */
-    private var winCx0 = 0.0
-    private var winCy0 = 0.0
-    private var winW0 = 0.0
-
-    /** The edge rows' speeds (px/s) over the last [evaluate], for a turnaround. */
-    private var tWv = 0.0
-    private var bWv = 0.0
-    private var tCxv = 0.0
-    private var bCxv = 0.0
-    private var lastEval = 0L
-
-    /** The window's width and center when the flight (or its last turnaround) started. */
-    private var w0 = 0.0
-    private var top0 = 0.0
-    private var cx0 = 0.0
-
-    /** [window]'s value scaled toward [target] by the fast row's remaining share of the plain row's. */
-    private fun lead(window: Double, fast: Double, plain: Double, target: Double, cap: Double = SLOW_CAP): Double {
-        val rest = plain - target
-        val share = if (abs(rest) < 1e-6) 0.0 else ((fast - target) / rest).coerceIn(0.0, cap)
-        return target + (window - target) * share
+        if (best == Double.MAX_VALUE) {
+            tW = ws[0].coerceAtLeast(1.0)
+            bW = tW
+            tCx = cs[0]
+            bCx = tCx
+        }
     }
 
     /**
      * The rows as the patched stretch shader takes them, as of the last [evaluate]: the top and
      * bottom rows' width and center offset as fractions of [rect]'s width, into [out]:
-     * `[wTop, cxTop, wBottom, cxBottom]`.
+     * `[wTop, cxTop, wBottom, cxBottom]`. Blend: [genieSign].
      */
     fun genieShape(out: FloatArray) {
         val ew = rect.width().toDouble()
@@ -405,7 +321,7 @@ class WindowMotion {
      * Nothing's end (and with it the shell's finish and the launcher's touch lock).
      */
     fun isSettled(): Boolean {
-        if (rows().all { it.settled() }) return true
+        if (mid.settled() && rows.all { it.settled() }) return true
         val tw = mid.w.target * sizeFactor
         val th = tw * mid.ratio.target
         val l = mid.cx.target - tw / 2.0
@@ -419,52 +335,36 @@ class WindowMotion {
 
     /** Puts every spring at rest on its target, [rect] on the target rect, no deformation. */
     fun snap() {
-        for (r in rows()) r.snap()
+        mid.snap()
+        for (r in rows) r.snap()
         update()
         strain.snap()
     }
-
-    private fun rows() = arrayOf(mid, plain, topRow, bottomRow)
 
     companion object {
         private const val EPS_PX = 0.5
         private const val EPS_RATIO = 2e-3
         private const val NEAR_PX = 1.0
 
+        /** Mesh rows: the shader draws two, fitted to these. */
+        private const val ROWS = 9
+
         /** Stretch at [STRAIN_SPEED] px/s or faster: 8% longer along the motion, 7% narrower. */
         private const val STRAIN_MAX = 0.08
         private const val STRAIN_SPEED = 6000.0
         private const val STRAIN_RESPONSE = 0.15
 
-        /**
-         * How much faster the fast edge's layout springs are (× (1 − this) at full g). iOS also
-         * slows the far side (× 1.5): its edge then kept the window tall after the rest had
-         * landed, and the floating icon, drawn into that rect, crossfaded as a tall oval. Here the
-         * far side keeps the window's pace, so the genie is gone exactly when the window lands.
-         */
-        private const val GENIE_STRENGTH = 0.6
+        /** iOS 27's row spread opening (every spring of a row) and closing (across only). */
+        private const val M_OPEN = 0.231
+        private const val M_CLOSE = 0.45
 
         private fun aspect(r: RectF) = if (r.width() > 0f) (r.height() / r.width()).toDouble() else 1.0
 
-        /**
-         * Opening, the edge near the icon trails: its layout row × up to 1 + [OPEN_SLOW] (at
-         * |g| = 1), its remaining distance at most [SLOW_CAP] × the window's. Fitted to iOS 26
-         * (a dock icon, 60 fps capture): the far edge keeps the window's pace, the near one
-         * first rises with the window's center, then lands last.
-         */
-        private const val OPEN_SLOW = 1.6
-        private const val SLOW_CAP = 3.0
-
-        /** The trailing row's width / center response × (1 + this × |g|). */
-        private const val TRAIL_SIZE = 0.55
-
-        /**
-         * Response factor of the edge row at [u] (0 top, 1 bottom). Closing: < 1 on the fast
-         * side only; opening: > 1 on the icon's side only.
-         */
-        private fun rowFactor(g: Double, u: Double, opening: Boolean): Double {
-            if (opening) return 1.0 + OPEN_SLOW * maxOf(0.0, g * (1.0 - 2.0 * u))
-            return (1.0 + GENIE_STRENGTH * g - 2.0 * GENIE_STRENGTH * g * u).coerceIn(0.25, 1.0)
+        /** Response factor of the row at [v] (0 top, 1 bottom): lerp(1 + m·g, 1 − m·g, e(v)). */
+        private fun rowFactor(g: Double, v: Double, opening: Boolean): Double {
+            val m = if (opening) M_OPEN else M_CLOSE
+            val e = if (g >= 0.0) sqrt(v) else 1.0 - sqrt(1.0 - v)
+            return 1.0 + m * g - 2.0 * m * g * e
         }
 
         /**

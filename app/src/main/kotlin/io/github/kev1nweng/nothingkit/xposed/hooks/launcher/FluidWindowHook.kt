@@ -146,6 +146,9 @@ object FluidWindowHook : Hook {
         private set
     private val genieShape = FloatArray(4)
     private var genieSign = 1f
+
+    /** Trace flag `G`: every frame's genie (rect, end rows, blend), read once per flight. */
+    private var traceGenie = false
     private var genieSurface: SurfaceControl? = null
     private var genieScale = 1f
 
@@ -940,6 +943,7 @@ object FluidWindowHook : Hook {
         val icon = if (opening) from else to
         val v = release
         val motion = WindowMotion()
+        traceGenie = LauncherTrace.has('G')
         // A release is started between frames, and the next frame's time can predate it: its
         // first frame then drew the release rect again (a frame standing still, then the speed).
         // Start it a frame back, so the first frame moves.
@@ -1222,10 +1226,17 @@ object FluidWindowHook : Hook {
             // (the rest rect taken for the whole icon, so ≈8% smaller) and then, its mask cleared
             // by [clearLeftovers], as a bare square for the frame before the layer hid.
             genieActive = !f.ending || !f.opening
-            // The row blend leans to the icon's side both ways (closing, its rows lead; opening,
-            // they trail), so a turnaround doesn't flip the curve between the rows.
-            val iconBelow = if (f.opening) f.motion.genieG < 0.0 else f.motion.genieG > 0.0
-            genieSign = if (iconBelow) -1f else 1f
+            // The blend between the end rows that fits the mesh best ([WindowMotion.genieSign]).
+            genieSign = f.motion.genieSign
+            if (traceGenie) {
+                val e = f.motion.rect
+                val w = f.motion.window
+                LauncherTrace.write(
+                    "G ${if (f.opening) "open" else "close"} ${(now() - f.startNanos) / 100_000 / 10.0} rect ${e.left.toInt()} ${e.top.toInt()} ${e.right.toInt()} ${e.bottom.toInt()} " +
+                        "rows ${"%.3f %.3f %.3f %.3f".format(genieShape[0], genieShape[1], genieShape[2], genieShape[3])} sign ${genieSign.toInt()} " +
+                        "window ${w.left.toInt()} ${w.top.toInt()} ${w.right.toInt()} ${w.bottom.toInt()}",
+                )
+            }
             genieSurface = null
             genieCrop.setEmpty()
         }
@@ -1431,13 +1442,13 @@ object FluidWindowHook : Hook {
     )
 
     /**
-     * Genie zoom-up, critically damped, fitted to an iOS 26 capture (edges of the mask per
-     * frame, 9 px rms): position 0.25 s, scale 0.295 s, layout 0.15 s, in real time (no
-     * [SPEED]); the icon-side edge trails (see `WindowMotion.OPEN_SLOW`).
+     * Genie zoom-up, critically damped, fitted to iOS 27 with the mesh (docs/motion-research/19:
+     * six icon slots, edges of the mask per frame): position 0.255 s, scale 0.288 s, layout
+     * 0.248 s, in real time (no [SPEED]); the icon's rows trail (`WindowMotion.M_OPEN`).
      */
     @Suppress("UNUSED_PARAMETER")
     private fun openParams(icon: RectF, window: RectF): WindowParams =
-        WindowParams(SpringParams(1.0, 0.25), SpringParams(1.0, 0.295), SpringParams(1.0, 0.15))
+        WindowParams(SpringParams(1.0, 0.255), SpringParams(1.0, 0.288), SpringParams(1.0, 0.248))
 
     /** iOS's gesture-initiated icon zoom, by the icon's row and the flick's speed (dp/s). */
     private fun swipeHomeParams(icon: RectF, window: RectF, vxDp: Double, vyDp: Double): WindowParams {
