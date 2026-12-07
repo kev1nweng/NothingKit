@@ -172,27 +172,33 @@ class Home(val director: Director, val journal: Journal? = null) {
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
         val before = director.launcherState
+        val fingerBefore = director.gesture != Gesture.NONE
         director.step(e)
-        cardsStep(e, before)
+        cardsStep(e, before, fingerBefore || director.gesture != Gesture.NONE)
         syncOwnership(director.demand)
     }
 
     /**
-     * Entering overview, whichever way (plan §5.6, audit 11 §2.2): a swipe released to recents
-     * (over an app, a quick switch, the recents key's synthetic release) or the launcher heading
-     * for overview from outside it (home: the recents key, a held swipe; quick switch from home).
-     * The end of a release's own transition (non-animated, from the background state) is the same
-     * entry. Leaving overview arms the next.
+     * Entering overview (plan §5.6, audit 11 §2.2). Only an entry no finger drives rises on its
+     * own: the recents key (over an app its synthetic swipe moves no finger; at home, in the
+     * drawer the launcher just heads for overview). A finger's entry (a swipe released to
+     * recents, a held swipe from home, a quick switch) leaves the cards to the finger: the
+     * host's resistance moves them with it, and a rise of their own, played after the pause or
+     * the release, was a second one out of step with the hand (seen on the phone). The end of
+     * a release's own transition (non-animated, from the background state) is the same entry.
+     * Leaving overview arms the next.
      */
-    private fun cardsStep(e: Event, before: LauncherState) {
+    private fun cardsStep(e: Event, before: LauncherState, finger: Boolean) {
         when (e.type) {
-            Ev.END_TARGET -> if (END_TARGETS[e.arg] == EndTarget.RECENTS) enterOverview(e.time)
+            Ev.END_TARGET -> if (END_TARGETS[e.arg] == EndTarget.RECENTS) {
+                if (e.flag) risen = true else enterOverview(e.time)
+            }
             Ev.STATE_TRANSITION -> {
                 val to = LAUNCHER_STATES[e.arg]
                 if (to == LauncherState.OVERVIEW && before != LauncherState.OVERVIEW &&
                     before != LauncherState.OVERVIEW_MODAL_TASK && before != LauncherState.OVERVIEW_SPLIT_SELECT
                 ) {
-                    enterOverview(e.time)
+                    if (finger) risen = true else enterOverview(e.time)
                 } else if (to.family != Family.OVERVIEW && to.family != Family.BACKGROUND) {
                     risen = false
                 }

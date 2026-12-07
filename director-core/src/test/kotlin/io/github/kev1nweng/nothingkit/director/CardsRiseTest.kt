@@ -55,6 +55,32 @@ class CardsRiseTest {
     }
 
     @Test
+    fun fingerEntriesLeaveItToTheFinger() {
+        home()
+        // A swipe from an app released to recents.
+        send(Ev.APP_SWIPE_START)
+        state(LauncherState.BACKGROUND_APP)
+        frames(200)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, EndTarget.RECENTS.ordinal, flag = true)
+        frames(300)
+        state(LauncherState.OVERVIEW, animated = false)
+        frames(800)
+        assertEquals(0.0, peak, 0.0)
+        // A held swipe from home.
+        state(LauncherState.NORMAL)
+        send(Ev.HOME_SWIPE_START)
+        send(Ev.STATE_TRANSITION, LauncherState.HINT_STATE.ordinal, true)
+        frames(300)
+        send(Ev.STATE_TRANSITION, LauncherState.OVERVIEW.ordinal, true)
+        frames(400)
+        send(Ev.STATE_SETTLED, LauncherState.OVERVIEW.ordinal)
+        frames(600)
+        assertEquals(0.0, peak, 0.0)
+    }
+
+    /** The recents key over an app: its synthetic swipe moves no finger. */
+    @Test
     fun releaseToRecentsRisesOnce() {
         home()
         send(Ev.APP_SWIPE_START)

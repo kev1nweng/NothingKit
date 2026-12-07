@@ -61,6 +61,9 @@ internal object DirectorShadow {
 
     // Dedupe of sources that repeat their value (plan §2.2).
     private var paused = false
+
+    /** The swipe's finger moved (the recents key's synthetic swipe never does). */
+    private var fingerMoved = false
     private var attached = false
 
     /** The adjacent cards are attached to the swipe's window (the host's own state). */
@@ -150,6 +153,7 @@ internal object DirectorShadow {
             // Before the host: it reports verdict inputs from inside this call.
             before(handler, "onGestureStarted") { c ->
                 paused = false
+                fingerMoved = false
                 attached = false
                 tip = 0
                 likelyNewTask = c.args[0] as Boolean
@@ -159,6 +163,8 @@ internal object DirectorShadow {
                 if (likelyNewTask) emit(Ev.LIKELY_NEW_TASK, flag = true)
             }
             before(handler, "onGestureEnded") { emit(Ev.SWIPE_RELEASE) }
+            // A finger's displacement (px); the recents key's swipe only ever reports 0.
+            after(handler, "updateDisplacement") { c -> if (kotlin.math.abs(c.args[0] as Float) > 1f) fingerMoved = true }
             before(handler, "onGestureCancelled") { emit(Ev.SWIPE_CANCEL) }
             after(handler, "invalidateHandler") { emit(Ev.HANDLER_INVALIDATED) }
             before(handler, "onConsumerAboutToBeSwitched") { emit(Ev.CONSUMER_SWITCHED) }
@@ -400,7 +406,7 @@ internal object DirectorShadow {
             if (!agrees) mismatches++
             LauncherTrace.write("S 17 verdict=$v host=$t ${if (agrees) "ok" else "MISMATCH"} ($mismatches/$swipes)")
         }
-        emit(Ev.END_TARGET, arg = t.ordinal)
+        emit(Ev.END_TARGET, arg = t.ordinal, flag = fingerMoved)
     }
 
     /** Steps [type] now on the main thread, or posts it there with its arrival time. */

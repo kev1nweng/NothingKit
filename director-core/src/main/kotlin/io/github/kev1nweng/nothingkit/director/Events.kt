@@ -30,7 +30,10 @@ enum class Ev {
     /** The finger lifted; says nothing about where the gesture ends. */
     SWIPE_RELEASE,
 
-    /** The host's end target, [Event.arg] an [EndTarget] ordinal; may repeat and change. */
+    /**
+     * The host's end target, [Event.arg] an [EndTarget] ordinal; may repeat and change. [Event.flag]:
+     * a finger moved in this swipe (the recents key's synthetic swipe has none).
+     */
     END_TARGET,
     SWIPE_CANCEL,
     HANDLER_INVALIDATED,
