@@ -128,9 +128,17 @@ object FluidWindowHook : Hook {
     var iconInset = 9f / 236f
 
     private fun visibleIcon(r: RectF): RectF {
+        // A widget has no adaptive bleed: inset like an icon, the window landed 8% smaller than
+        // the widget and snapped to it at the end.
+        if (!iconSized(r)) return RectF(r)
         val d = r.width() * iconInset
         return RectF(r.left + d, r.top + d, r.right - d, r.bottom - d)
     }
+
+    /** Whether [r] is an app or folder icon's rect rather than a widget's (two cells or more). */
+    private fun iconSized(r: RectF): Boolean = r.width() < Resources.getSystem().displayMetrics.widthPixels * ICON_SIZED
+
+    private const val ICON_SIZED = 0.26f
 
     /**
      * The launch icon is drawn the iOS way (a square, its last row extended): the genie is on and
@@ -1409,7 +1417,7 @@ object FluidWindowHook : Hook {
         val e = targetRect.get(self) as RectF
         val near = (e.width() * LEAD_FADE).coerceAtLeast(1f)
         val d = kotlin.math.hypot((w.centerX() - e.centerX()).toDouble(), (w.centerY() - e.centerY()).toDouble()) +
-            abs(w.width() - e.width() * (if (sfGenie) 1f - 2f * iconInset else 1f))
+            abs(w.width() - (if (sfGenie) visibleIcon(e) else e).width())
         val x = (d / near).coerceIn(0.0, 1.0)
         return x * x * (3.0 - 2.0 * x)
     }
@@ -1449,7 +1457,10 @@ object FluidWindowHook : Hook {
         // Closing fades by size: by the center too, a flick that first carried the window away
         // (a swipe up to an icon above the middle) kept the app showing at the icon's size
         // (progress 0.7 there, the app ≈45% opaque, then the icon cut in).
-        if (!f.opening) return pw.coerceIn(0f, 1f)
+        // Onto a widget the center counts again: a swipe's window is about a widget's size at the
+        // release, so by size alone it was gone at once, far from the widget, and the widget's
+        // floating copy flew the rest alone.
+        if (!f.opening && iconSized(e)) return pw.coerceIn(0f, 1f)
         val dx = e.centerX() - s.centerX()
         val dy = e.centerY() - s.centerY()
         val d2 = dx * dx + dy * dy
