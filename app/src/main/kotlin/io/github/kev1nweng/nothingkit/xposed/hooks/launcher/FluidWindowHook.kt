@@ -744,9 +744,6 @@ object FluidWindowHook : Hook {
         /** The task's own surface between the launch's leash and the gesture's ([seamFinish]). */
         @Volatile var gap: Gap? = null
 
-        /** When the app's fade-in carried on ([seamOpaque]): on the gesture's leash (0: not yet). */
-        @Volatile var fadeNanos = 0L
-
         /** A flight has the window now: only the residual ([seamResidual]). */
         var flightOwned = false
     }
@@ -840,8 +837,27 @@ object FluidWindowHook : Hook {
     fun seamAdopt(fiv: android.view.View): Boolean {
         val s = seam ?: return false
         if (s.icon != null || s.last.fiv !== fiv) return false
-        s.icon = IconLayer.orphan(fiv)
-        return s.icon != null
+        val icon = IconLayer.orphan(fiv) ?: return false
+        s.icon = icon
+        // The icon only backs the app's fade-in, and frames hide it once the window is opaque:
+        // with no frame to do it (a tap during the close that followed: the next launch takes
+        // the window with no hand-over, or a gesture that never started) it stood where the
+        // launch left it until the seam timed out. It goes when the fade's time is up, whoever
+        // draws the window then.
+        val l = s.last
+        val left = 1f - l.alpha
+        val ms = if (left <= 0f) 0L else (left / maxOf(l.fadeRate, left / SEAM_FADE_MAX_S) * 1000f).toLong()
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (s.icon !== icon) return@postDelayed
+            s.icon = null
+            val t = SurfaceControl.Transaction()
+            IconLayer.releaseOrphan(t, icon)
+            // Still on the task's own surface (no gesture took it): the fade ends there too.
+            s.gap?.let { if (!it.startCommitted && !it.ended && it.sc.isValid) t.setAlpha(it.sc, 1f) }
+            t.apply()
+            LauncherTrace.write("W seam's icon goes at the fade's end")
+        }, ms + 34L)
+        return true
     }
 
     /** The handoff's blend progress (0 → 1, the release spring's). */
@@ -858,7 +874,6 @@ object FluidWindowHook : Hook {
             if (info.javaClass.getField("taskId").getInt(info) != s.taskId) continue
             val leash = targetLeash(target) ?: continue
             s.leash = leash
-            s.fadeNanos = System.nanoTime()
             // The task's own surface hands the look on in this transaction (Nothing resets the
             // rest of it here), and for good once this one is known committed ([seamFinish]).
             s.gap?.let { clearGenie(t, it.sc) }
@@ -1444,7 +1459,16 @@ object FluidWindowHook : Hook {
             sinkFlight = f.takeIf { it.leash != null }
             // A flight of the window takes over from the seam (its frames write the genie; the
             // seam's remainder fades over them).
-            seam?.let { s -> if (sinkFlight != null && !s.flightOwned) { s.flightOwned = true; LauncherTrace.write("W seam under a flight at ${"%.2f".format(seamQ(s))}") } }
+            seam?.let { s ->
+                val leash = sinkFlight?.leash
+                if (leash != null && !s.flightOwned) {
+                    s.flightOwned = true
+                    // No hand-over came first (a launch taken back by a tap during a close keeps
+                    // the gesture's leash): the flight's window is the seam's.
+                    if (s.leash == null) s.leash = leash
+                    LauncherTrace.write("W seam under a flight at ${"%.2f".format(seamQ(s))}")
+                }
+            }
         }
         try {
             dispatching = self
@@ -1611,9 +1635,7 @@ object FluidWindowHook : Hook {
         val left = 1f - l.alpha
         if (left <= 0f) return 1f
         val rate = maxOf(l.fadeRate, left / SEAM_FADE_MAX_S)
-        val from = s.fadeNanos
-        if (from == 0L) return 0f
-        return (rate * ((System.nanoTime() - from) / 1e9f) / left).coerceIn(0f, 1f)
+        return (rate * ((System.nanoTime() - s.startNanos) / 1e9f) / left).coerceIn(0f, 1f)
     }
 
     /**
