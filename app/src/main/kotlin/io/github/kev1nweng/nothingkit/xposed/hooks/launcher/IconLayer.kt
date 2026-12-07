@@ -106,6 +106,7 @@ internal object IconLayer {
         matrix.setScale(k, k)
         matrix.postTranslate(left, top)
         setMatrix.invoke(t, l.sc, matrix, values)
+        FluidWindowHook.markIconScale(t, l.sc, k)
         t.setAlpha(l.sc, alpha.coerceIn(0f, 1f))
         t.setVisibility(l.sc, true)
         return Placed(l.sc, k, left, top)

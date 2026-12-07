@@ -166,6 +166,17 @@ object FluidWindowHook : Hook {
      * layer under it maps the rect through its own transform ([putWindowGenie]).
      */
     private var genieDisplay = false
+
+    /**
+     * `sf_genie` 4: a window's rect goes in its layer's own px, and the layer is marked with a
+     * corner radius of 1 / (64 × its display scale): SurfaceFlinger maps a layer's rounded corners
+     * (radius and crop) into every layer under it, and the shader reads each layer's scale and
+     * offset under the window from that ([putWindowGenie]). In display px (3) each layer mapped
+     * the rect with the window's scale, right only for children at the window's own scale:
+     * Nothing's 0.7× starting snapshot (a child of the task, shown at 1 / 0.7) was cut at its
+     * top-left and showed past the window's bottom, undeformed, on every warm launch.
+     */
+    private var genieMarked = false
     private val genieCrop = Rect()
     private val genieMatrix = android.graphics.Matrix()
 
@@ -283,11 +294,13 @@ object FluidWindowHook : Hook {
             ).apply { isAccessible = true }
             // 1: the shader works in display px; 2: in the stretched layer's own px (also right in
             // a screen recording's mirror, which scales the whole tree); 3: windows in display px
-            // mapped by each layer itself, so children offset in the window get it right too.
+            // mapped by each layer itself, so children offset in the window get it right too; 4: own
+            // px again, each layer's scale and offset from the window's marked corner radius.
             val v = systemProperty("debug.nothingkit.sf_genie")
-            genieLocal = v == "2" || v == "3"
+            genieLocal = v == "2" || v == "3" || v == "4"
             genieDisplay = v == "3"
-            v == "1" || v == "2" || v == "3"
+            genieMarked = v == "4"
+            v == "1" || v == "2" || v == "3" || v == "4"
         }.onFailure { ctx.logError("Fluid window: no SF genie", it) }.getOrDefault(false)
         ctx.log("Fluid window: SF genie ${if (sfGenie) "on" else "off (stock stretch shader)"}")
         ctx.module.hook(props.getDeclaredMethod("setMatrix", android.graphics.Matrix::class.java)).intercept { chain ->
@@ -966,6 +979,9 @@ object FluidWindowHook : Hook {
             if (released || !sc.isValid) return
             val t = SurfaceControl.Transaction()
             clearGenie(t, sc)
+            // The mark with it: a task's surface has no corners of its own, and rounded ones
+            // keep a layer out of the hardware composer.
+            if (genieMarked) setCornerRadius.invoke(t, sc, 0f)
             t.setAlpha(sc, 1f)
             t.apply()
             if (finishCommitted && ended) {
@@ -1560,6 +1576,14 @@ object FluidWindowHook : Hook {
         t: SurfaceControl.Transaction, sc: SurfaceControl, local: RectF, scale: Float, tx: Float, ty: Float, radius: Float,
         shape: FloatArray = genieShape, sign: Float = genieSign, track: Boolean = true,
     ) {
+        if (genieMarked) {
+            // The layer needs a crop for the mark to count (every caller sets one from 0, 0: the
+            // rect is taken from the crop's origin), and its own corners are the genie's anyway.
+            val s = scale.coerceIn(0.011f, 3.9f)
+            putGenie(t, sc, local, 100f + 100f * s, radius.roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = sign, track = track)
+            setCornerRadius.invoke(t, sc, 1f / (MARK * s))
+            return
+        }
         if (!genieDisplay || scale <= 0.01f || scale > 3.9f) {
             putGenie(t, sc, local, 1f, radius.roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = sign, track = track)
             return
@@ -1620,6 +1644,14 @@ object FluidWindowHook : Hook {
 
     /** The genie's rect this frame (Nothing's current rect). */
     private val currentEnvelope = RectF()
+
+    /** The corner radius that marks a stretched layer is 1 / (MARK × its display scale) (`sf_genie.sksl`). */
+    private const val MARK = 64f
+
+    /** `sf_genie` 4: an icon layer's display scale [k] for the shader's antialiasing, as its corner radius. */
+    fun markIconScale(t: SurfaceControl.Transaction, sc: SurfaceControl, k: Float) {
+        if (genieMarked && k > 0f) setCornerRadius.invoke(t, sc, 1f / (MARK * k))
+    }
 
     private fun clearGenie(t: SurfaceControl.Transaction, sc: SurfaceControl) {
         setStretch.invoke(t, sc, 1f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f)

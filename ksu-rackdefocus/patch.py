@@ -264,15 +264,19 @@ def main():
     i = hits[0]
     if ginsns[i - 2] != 0x52A7F008 or ginsns[i - 1] != 0xB81E43A8 or ginsns[i + 3] != 0xB90023E8:
         fail("createSkShader: the 1.0 stores aren't where expected")  # mov w8, #1.0; stur / str w8
-    # Also the layer's own positionTransform (LayerSettings +0x20, read as such by drawLayersInternal's
-    # canvas concat; the effect sits at +0x2a8, right after blurRegionTransform at +0x268): scale m[0][0] and translation m[3][0/1], so the genie works in
-    # display px for every layer under the stretched one, whatever its offset. They replace the
-    # constants uInverseDistanceStretchedX/Y (1.0) and maxAmountY: uInverseDistanceStretchedX =
-    # scale, uInverseDistanceStretchedY = tx, uDistanceStretchedY = ty.
-    for k, w in ((-2, 0xD10A2289),  # sub x9, x20, #0x288 (&positionTransform)
-                 (-1, 0xBD400130),  # ldr s16, [x9]
+    # Also the layer's own rounded-corner state (LayerSettings: positionTransform at +0x20, read as
+    # such by drawLayersInternal's canvas concat; gui::CornerRadii roundedCornersRadius at +0x60,
+    # its first radius' x at +0x70 (getBoundsAndClip and the has-radii test read +0x10 of it);
+    # FloatRect roundedCornersCrop at +0xa8; the effect at +0x2a8, right after
+    # blurRegionTransform at +0x268): SurfaceFlinger maps a layer's corner radius and crop into
+    # each descendant's own px, which the shader turns into the descendant's scale and offset
+    # under the stretched layer (sf_genie.sksl). They replace the constants
+    # uInverseDistanceStretchedX/Y (1.0) and maxAmountY: uInverseDistanceStretchedX = radius,
+    # uInverseDistanceStretchedY = crop left, uDistanceStretchedY = crop top.
+    for k, w in ((-2, 0xD10A2289),  # sub x9, x20, #0x288 (LayerSettings + 0x20)
+                 (-1, 0xBD405130),  # ldr s16, [x9, #0x50] (radius x)
                  (0, 0xBD401282),  # ldr s2, [x20, #0x10] (maxAmountX)
-                 (1, 0x2D460D31),  # ldp s17, s3, [x9, #0x30] (tx, ty)
+                 (1, 0x2D510D31),  # ldp s17, s3, [x9, #0x88] (crop left, top)
                  (3, 0xBD0023F1),  # str s17, [sp, #0x20]
                  (4, 0xBD402280), (5, 0xBD402681),  # ldr s0 / s1, [x20, #0x20 / 0x24] (right, bottom)
                  (11, 0xBC1E43B0),  # stur s16, [x29, #-0x1c]

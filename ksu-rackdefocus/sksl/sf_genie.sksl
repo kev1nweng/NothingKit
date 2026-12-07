@@ -16,7 +16,13 @@ uniform float viewportWidth;
 uniform float viewportHeight;
 uniform float uInterpolationStrength;
 // Patched createSkShader: uDistanceStretchedX = maxAmountX, uDistDiff = mappedChildBounds
-// right / bottom (raw), uInverseDistanceStretchedX = the layer's display scale (AA only).
+// right / bottom (raw), and from the layer being drawn (LayerSettings): uInverseDistanceStretchedX
+// = its rounded-corner radius, uInverseDistanceStretchedY / uDistanceStretchedY = left / top of
+// its rounded-corner crop. SurfaceFlinger maps a layer's rounded corners into every layer under
+// it step by step (LayerSnapshotBuilder::updateRoundedCorner), which it does not do for the
+// stretch itself: the sender marks the stretched layer with a radius of 1 / (64 x its display
+// scale), so each layer reads its own display scale and, for windows, its own px per px of the
+// stretched layer and where that layer's crop starts in its own px.
 // maxAmountX < 0: genie (NothingKit), else AOSP's stretch.
 float os(float p, float o, float d, float k) {
   float q = p;
@@ -38,12 +44,14 @@ vec4 main(vec2 c) {
     v = os(v, uOverscrollY, 1. / (1. + abs(uOverscrollY)), uInterpolationStrength);
     return uContentTexture.eval(vec2((u - uScrollX) * viewportWidth, (v - uScrollY) * viewportHeight));
   }
-  // Genie, in each layer's own px (a screen recording's mirror scales the whole tree, so plain
-  // display px would miss): the rect L T R B the window is laid out in (R packs the corner
+  // Genie, in the stretched layer's own px (a screen recording's mirror scales the whole tree, so
+  // plain display px would miss): the rect L T R B the window is laid out in (R packs the corner
   // radius above 4096), rows from its top (u 0) to its bottom (u 1) with center offset and width
   // as fractions of its width, blended by u^0.5 or 1 - (1 - u)^0.5 (side by sign); the content's
   // full height is k × the rect's. Edges are antialiased over one output px.
-  float sc = uInverseDistanceStretchedX;
+  // Output px per px of this layer (antialiasing only; 1 on an unmarked layer).
+  float rd = uInverseDistanceStretchedX;
+  float sc = rd > 0. ? clamp(1. / (64. * rd), .02, 50.) : 1.;
   vec2 p = c;
   float m = -uDistanceStretchedX;
   // m 2000 + c / 3000 + c (the launch icon): k = 1, rows below c × the rect's height take the
@@ -61,19 +69,27 @@ vec4 main(vec2 c) {
   float r = floor(uDistDiffX / 4096.);
   float R = uDistDiffX - r * 4096.;
   float B = uDistDiffY;
-  // k >= 99 (windows): the rect is in display px and k = 100 + 100 x the stretched layer's
-  // display scale s; each layer maps it through its own transform (scale sc, translation
-  // uInverseDistanceStretchedY / uDistanceStretchedY), so children offset inside the window
-  // (a SurfaceView under the status bar) get it in their own px. Mirror-invariant: a mirror
-  // scales sc and the translation alike.
+  // k >= 99 (windows): k = 100 + 100 x the stretched layer's display scale s, and the rect is in
+  // that layer's px from its crop's origin. Every layer under it (children inherit the stretch
+  // unmapped) maps it into its own px: g of its px per px of the stretched layer, from the
+  // crop's origin as SurfaceFlinger mapped it. Exact for any offset, scale and nesting (a
+  // SurfaceView under the status bar, Nothing's 0.7x starting snapshot shown at 1 / 0.7), and in
+  // a mirror. A layer whose radius is not the mark (its own rounded corners won over its
+  // parent's) takes the rect as it is.
   if (k > 99.) {
     float s = (k - 100.) / 100.;
-    vec2 o = vec2(uInverseDistanceStretchedY, uDistanceStretchedY) / sc;
-    L = L / s - o.x;
-    R = R / s - o.x;
-    T = T / s - o.y;
-    B = B / s - o.y;
-    r = r / s;
+    float g = 64. * s * rd;
+    vec2 o = vec2(uInverseDistanceStretchedY, uDistanceStretchedY);
+    if (g < .02 || g > 50.) {
+      g = 1.;
+      o = vec2(0.);
+      sc = s;
+    }
+    L = o.x + L * g;
+    R = o.x + R * g;
+    T = o.y + T * g;
+    B = o.y + B * g;
+    r = r * g;
     k = 1.;
   }
   float W = R - L;
