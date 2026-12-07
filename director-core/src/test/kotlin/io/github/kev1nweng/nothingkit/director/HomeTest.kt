@@ -247,6 +247,12 @@ class HomeTest {
         assertTrue(h.ownsAlpha)
         frames(300)
         assertEquals(1.0, h.alpha.value(t), 0.0)
+        // Released home before the launch's record has turned into a close: still home, still ours.
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        assertEquals(HomeDemand.HOME, h.director.demand)
+        frames(20)
+        assertTrue(h.ownsAlpha)
     }
 
     @Test

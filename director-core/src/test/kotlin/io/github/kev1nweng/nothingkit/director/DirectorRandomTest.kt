@@ -65,7 +65,7 @@ class DirectorRandomTest {
         val demand = d.demand
         if (d.screenOff) assertEquals(where, HomeDemand.HOLD, demand)
         var opening = false
-        val dragged = if (d.gesture == Gesture.APP_SWIPE || d.gesture == Gesture.APP_LIFTED) d.gestureTask else null
+        val dragged = if (d.draggedOrReleased) d.gestureTask else null
         for (task in -1..5) {
             if (task == dragged) continue
             val s = d.recordState(task)

@@ -256,7 +256,7 @@ BackDrag
 |---|---|---|
 | 1 | 屏幕关闭 | 保持上一个结果；所有通道 `jump` 到目标，不播动画 |
 | 2 | A 属于 Drawer、Arranging、Folder | PassThrough |
-| 3 | 存在未到位的 `Open` 记录，或 `Unmanaged(正在打开)`；正被应用上滑拖着的那个任务的记录不算（上滑打断了它的启动，归第 6、7 行） | Away |
+| 3 | 存在未到位的 `Open` 记录，或 `Unmanaged(正在打开)`；正被应用上滑拖着、或刚从手指下松开的那个任务的记录不算（上滑打断了它的启动，归第 5–7、10 行） | Away |
 | 4 | A 属于 Overview，或 B = Released(RECENTS) | Overview |
 | 5 | B = Released(LAST_TASK / NEW_TASK / REJECT_HOME) | Switcher（图标隐藏） |
 | 6 | B = AppSwipe(多任务 / 小窗 / 快速切换) | Switcher |

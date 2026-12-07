@@ -110,6 +110,11 @@ class Director(val journal: Journal? = null) {
         }
     }
 
+    /** An app swipe's window is under the finger or released from it (its task is [gestureTask]). */
+    val draggedOrReleased: Boolean
+        get() = gesture == Gesture.APP_SWIPE || gesture == Gesture.APP_LIFTED || gesture == Gesture.RELEASED_HOME ||
+            gesture == Gesture.RELEASED_WINDOW || gesture == Gesture.RELEASED_RECENTS || gesture == Gesture.RELEASED_TASK
+
     /** The priority table of plan §2.4: the first row that holds. */
     val demand: HomeDemand
         get() {
@@ -121,7 +126,9 @@ class Director(val journal: Journal? = null) {
             var managed = false
             // The window under the finger: a launch it interrupts (the seam, §5.1) is the swipe's now,
             // and the home screen shows under it like under any app swipe (a launch's Away hid it).
-            val dragged = if (gesture == Gesture.APP_SWIPE || gesture == Gesture.APP_LIFTED) gestureTask else Event.NO_TASK
+            // Released too: a release home with the launch still in its record was Away for the ≈20ms
+            // until CLOSE_STARTED, long enough to hand HomeAlpha back and drop the release home.
+            val dragged = if (draggedOrReleased) gestureTask else Event.NO_TASK
             for (i in 0 until SLOTS) {
                 if (dragged != Event.NO_TASK && recordTask[i] == dragged) continue
                 when (recordState[i]) {
