@@ -113,6 +113,7 @@ internal object DirectorDrive {
         runCatching { gateLiveTile(ctx) }.onFailure { ctx.logError("TRACE M live tile gate", it) }
         runCatching { guardRawScale(ctx) }.onFailure { ctx.logError("TRACE M raw scale guard", it) }
         runCatching { CardsRise.install(ctx) }.onFailure { ctx.logError("Recents cards don't rise", it) }
+        runCatching { OverviewResistRelease.install(ctx) }.onFailure { ctx.logError("Recents release keeps the host's curve", it) }
         @Suppress("UNCHECKED_CAST")
         adjacentOffset = runCatching {
             ctx.findClass("com.android.quickstep.views.RecentsView").getField("ADJACENT_PAGE_HORIZONTAL_OFFSET").get(null) as android.util.Property<Any, Float>

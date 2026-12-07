@@ -483,3 +483,9 @@ smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时
 真机：桌面上滑停顿再上推、应用上滑停顿松手：0 帧上浮；桌面按多任务键、应用前台按多任务键：各一次，峰值 1。
 
 没动的：上滑松手到多任务（没推过位移 1）现在没有任何上浮，卡片只是到位；手指推过 1 时宿主的阻力跟手，松手后落回用的是宿主自己的曲线（P4c 线性 ≥80ms、位移的松手弹簧），不带手指速度。
+
+## M6 修正三：桌面停顿后上推、松手的回落带手指速度
+
+宿主（`NoButtonNavbarToOverviewTouchController.goToOverviewOrHomeOnDragEnd`）松手后用 `createAtomicAnimation(OVERVIEW, OVERVIEW)` 收回阻力（缩放、二级平移），用 `RecentsView.animate()` 收回侧向 / 向下的位移，时长 max(80ms, 距离 dp / 0.8)、固定插值器，不带速度。`OverviewResistRelease`：拖动中在 `onDrag` 之后记卡片的二级平移和 RecentsView 位移，松手时取三者中最远的那个，最近 50ms 最小二乘求速度，两边动画都换成 `SpringCurve(SYSTEM, 速度 / 剩余距离)`（时长在 `createAtomicAnimation` 里改，插值器在 `prepareForAtomicAnimation` 之后填满）。手指还在推时速率为负：卡片顺势再走一点再落回。动画器第一帧画进度 0，松手那帧原地停住；曲线提前一帧（第一帧就是 8ms 后的位置）。
+
+真机：上推中松手 −45.4 → −46.6 → −46.0 → −44.2 px，转向连续，没有停帧；停住后松手从静止起步，第一帧就动；侧向拖动松手（92px、596 px/s 背离）走同一条曲线。从应用上滑推过位移 1 再松手本来就带手指速度（`hookSwipeRelease` 的位移曲线），没改。
