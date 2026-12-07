@@ -67,6 +67,8 @@ internal object LauncherTrace {
                 runCatching { DirectorShadow.install(ctx, drive = true) }
                     .onSuccess { ctx.log("Launcher director on") }
                     .onFailure { ctx.logError("Launcher director failed", it) }
+                // The tip flies in with the icons' fade-out, drawn above the one layer.
+                runCatching { TipLift.install(ctx) }.onFailure { ctx.logError("Tip lift failed", it) }
             }
             return
         }
@@ -77,8 +79,8 @@ internal object LauncherTrace {
         ctx.log("TRACE on: $flags")
         // `m`: the director drives HomeAlpha, the tip and the card gate (M2), on top of the shadow.
         if ('s' in flags || 'm' in flags || LauncherDirector.byDefault) runCatching { DirectorShadow.install(ctx, drive = 'm' in flags || LauncherDirector.byDefault) }.onFailure { ctx.logError("TRACE shadow", it) }
-        // `t` (with `m`): the small-window tip drawn above the one-layer blur (experiment).
-        if ('t' in flags) runCatching { TipLift.install(ctx) }.onFailure { ctx.logError("TRACE tip lift", it) }
+        // The small-window tip drawn above the one-layer blur: with the director, or `t` (with `m`).
+        if ('t' in flags || 'm' in flags || LauncherDirector.byDefault) runCatching { TipLift.install(ctx) }.onFailure { ctx.logError("TRACE tip lift", it) }
         if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)

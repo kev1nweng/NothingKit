@@ -9,7 +9,7 @@ import android.view.WindowManager
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 
 /**
- * Experiment (trace flag `t`, with `m`): Nothing's small-window tip drawn above the one-layer
+ * With the director (or trace flag `t` with `m`): Nothing's small-window tip drawn above the one-layer
  * blur, so it can fly in while the home screen's icons are still fading out on that layer
  * instead of after the blur has left it ([DirectorDrive]'s Empty step).
  *
