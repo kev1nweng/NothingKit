@@ -3,6 +3,13 @@ package io.github.kev1nweng.nothingkit.director
 /** What the launcher window shows (plan §5.5): never icons and cards at once. */
 enum class Content { ICONS, EMPTY, CARDS }
 
+/**
+ * Where the blur is (plan §5.5): the host's own (`NATIVE`), over the launcher window's content
+ * so icons and wallpaper blur as one (`LAYERED`), or under the window, the wallpaper only
+ * (`BEHIND`). On this phone NATIVE and BEHIND are the same place outside the drawer and overview.
+ */
+enum class BlurMode { NATIVE, LAYERED, BEHIND }
+
 /** What the adapter observed for a frame (plan §2.5): host values the M2 channels depend on. */
 class FrameInput {
     /** The home screen's alpha as the host has it (its last write, applied or held back). */
@@ -25,6 +32,9 @@ class FrameInput {
      * with the icons' fade-out instead of after the mode switch.
      */
     @JvmField var tipLifts = false
+
+    /** The host's blur radius as applied, a fraction of its maximum. */
+    @JvmField var blur = 0.0
 }
 
 /**
@@ -67,8 +77,17 @@ class Home(val director: Director, val journal: Journal? = null) {
             return !ownsAlpha || content == Content.CARDS || d != HomeDemand.PEEK && d != HomeDemand.SWITCHER
         }
 
-    /** The blur mode content wants: the old one-layer blur's `holdsOneLayer` until M3. */
-    val wantLayered get() = heading == Content.ICONS
+    /** The blur's place as applied (M3 step 1: the radius is still the host's). */
+    var mode = BlurMode.NATIVE
+        private set
+
+    /** Where the blur should be now; [mode] follows it only when the switch can't be seen (§5.5). */
+    var wantMode = BlurMode.NATIVE
+        private set
+
+    /** Mode switches made while they could be seen (a deadline, or the host taking the layer away). */
+    var forcedModes = 0
+        private set
 
     /** Empty dwelt past its cap and content moved on with the mode unswitched. */
     var forcedSwitches = 0
@@ -85,6 +104,7 @@ class Home(val director: Director, val journal: Journal? = null) {
     private var alphaTarget = Double.NaN
     private var tipTarget = 0.0
     private var started = false
+    private var modeMismatchSince = NEVER
 
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
@@ -118,6 +138,8 @@ class Home(val director: Director, val journal: Journal? = null) {
             started = true
             alpha.jump(input.hostAlpha.coerceIn(0.0, 1.0), REASON_TAKEN, t)
             tip.jump(0.0, REASON_TAKEN, t)
+            // Started under a running launcher: the blur is where it is.
+            mode = if (input.layered) BlurMode.LAYERED else BlurMode.NATIVE
         }
         val d = director.demand
         if (d == HomeDemand.HOLD) return t
@@ -143,6 +165,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         }
         val iconsShown = if (ownsAlpha) alpha.value(t) else input.hostAlpha
         advanceContent(t, realNanos, iconsShown, input)
+        driveMode(t, realNanos, d, iconsShown, input)
 
         if (ownsAlpha) driveAlpha(t, realNanos, d, input)
         driveTip(t, input)
@@ -174,6 +197,57 @@ class Home(val director: Director, val journal: Journal? = null) {
             } ?: break
             if (next == Content.EMPTY) emptySince = realNanos
             content = next
+        }
+    }
+
+    private fun wanted(d: HomeDemand, input: FrameInput): BlurMode {
+        val h = heading
+        // Whether the layer can be on (drawer, arranging, no depth asked yet) is the adapter's: it
+        // keeps the layer off meanwhile. The place wanted doesn't change with it, or a launcher
+        // restarted under an app wanted Native until its first depth and then waited out the
+        // deadline with icons and blur showing.
+        return when {
+            h != null -> if (h == Content.ICONS) BlurMode.LAYERED else BlurMode.BEHIND
+            // A card launching from overview: the other cards stay sharp until the app covers them.
+            input.cardsVisible > EPSILON && mode != BlurMode.LAYERED -> mode
+            d == HomeDemand.AWAY || d == HomeDemand.PEEK || d == HomeDemand.PARKED -> BlurMode.LAYERED
+            d == HomeDemand.SWITCHER -> BlurMode.BEHIND
+            // The cards are drawn in the window: never under the layer.
+            d == HomeDemand.OVERVIEW -> BlurMode.NATIVE
+            // Home, pass-through, hold: keep the place until there is no blur to move.
+            input.blur <= EPSILON -> BlurMode.NATIVE
+            else -> mode
+        }
+    }
+
+    /**
+     * The switch criteria of plan §5.5: the window shows nothing the move would change (no icons,
+     * cards or in-window tip), there is no blur, the launcher is covered, or it is between the two
+     * places that both leave the window out. Otherwise it waits, up to [MODE_DEADLINE_NANOS]; the
+     * host taking the layer away can't wait.
+     */
+    private fun driveMode(t: Long, realNanos: Long, d: HomeDemand, iconsShown: Double, input: FrameInput) {
+        val want = wanted(d, input)
+        wantMode = want
+        if (want == mode) {
+            modeMismatchSince = NEVER
+            return
+        }
+        val tipInWindow = tip.value(t) > EPSILON && !(input.tipLifts && input.layered)
+        val empty = iconsShown <= EPSILON && input.cardsVisible <= EPSILON && !tipInWindow
+        val unseen = empty || input.blur <= EPSILON || director.covered || director.launcherStopped ||
+            mode != BlurMode.LAYERED && want != BlurMode.LAYERED
+        // Cards already showing under the layer: waiting only keeps them blurred.
+        val urgent = mode == BlurMode.LAYERED && input.cardsVisible > EPSILON
+        if (modeMismatchSince == NEVER) modeMismatchSince = realNanos
+        val late = realNanos - modeMismatchSince >= MODE_DEADLINE_NANOS
+        if (unseen || late || urgent) {
+            if (!unseen) {
+                forcedModes++
+                journal?.record(FORCED, t, 10 + want.ordinal, realNanos - modeMismatchSince, 0L, iconsShown, input.blur, 0.0)
+            }
+            mode = want
+            modeMismatchSince = NEVER
         }
     }
 
@@ -236,6 +310,9 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         /** Plan appendix A. */
         const val EMPTY_DWELL_NANOS = 150_000_000L
+
+        /** Plan §5.5: wanted and applied mode differ at most this long. */
+        const val MODE_DEADLINE_NANOS = 300_000_000L
 
         /** `HomePeek`'s AWAY_SETTLE_MS: a switcher verdict acts once it has held this long. */
         const val SWITCHER_SETTLE_NANOS = 150_000_000L

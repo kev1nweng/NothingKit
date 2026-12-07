@@ -28,16 +28,16 @@ class HomeTest {
         val end = now + ms * 1_000_000L
         while (now < end) {
             now += FRAME
-            // The adapter's shim: the one layer stays while icons show (`DirectorDrive.holdsOneLayer`).
-            input.layered = h.wantLayered || h.ownsAlpha && h.alpha.value(t) > Home.EPSILON
+            // The adapter applies the mode before the next frame.
+            input.layered = h.mode == BlurMode.LAYERED && input.layerPossible
             val cardsTarget = if (cardsWanted && h.cardsMayEnter) 1.0 else 0.0
             input.cardsVisible += (cardsTarget - input.cardsVisible).coerceIn(-0.1, 0.1)
             t = h.frame(now, FRAME, input)
             val a = shownAlpha()
             if (!last.isNaN()) maxStep = maxOf(maxStep, abs(a - last))
             last = a
-            // Never icons and cards at once.
-            assertFalse("icons $a with cards ${input.cardsVisible}", a > Home.EPSILON && input.cardsVisible > Home.EPSILON && h.ownsAlpha)
+            // Never icons and cards at once while content is ours (after a release the host's attach runs as it comes).
+            assertFalse("icons $a with cards ${input.cardsVisible}", a > Home.EPSILON && input.cardsVisible > Home.EPSILON && h.heading != null)
         }
     }
 
@@ -45,6 +45,8 @@ class HomeTest {
 
     private fun underApp() {
         input.hostAlpha = 0.0
+        // Behind an app the home screen is fully blurred (the host's depth, BACKGROUND_APP).
+        input.blur = 1.0
         send(Ev.INIT, arg = LauncherState.NORMAL.ordinal, flag = true)
         frames(20)
         assertFalse(h.ownsAlpha)
@@ -253,6 +255,79 @@ class HomeTest {
         assertEquals(HomeDemand.HOME, h.director.demand)
         frames(20)
         assertTrue(h.ownsAlpha)
+    }
+
+    @Test
+    fun aLaunchLayersTheBlurAndHomeLeavesItOnceClear() {
+        input.hostAlpha = 1.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        frames(20)
+        assertEquals(BlurMode.NATIVE, h.mode)
+        send(Ev.LAUNCH_REQUESTED, arg = 3)
+        send(Ev.LAUNCH_STARTED, task = 1, flag = true)
+        // No blur yet: the move can't be seen.
+        frames(10)
+        assertEquals(BlurMode.LAYERED, h.mode)
+        input.blur = 1.0
+        send(Ev.FLIGHT_END_REQUESTED, task = 1)
+        send(Ev.LAUNCH_ENDED, task = 1)
+        send(Ev.LEASH_ATTACHED, task = 1)
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(200)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.GESTURE.ordinal, flag = true)
+        input.hostAlpha = 1.0
+        // Home with the blur still on: the place is kept while icons show.
+        frames(100)
+        assertEquals(BlurMode.LAYERED, h.mode)
+        input.blur = 0.01
+        frames(10)
+        assertEquals(BlurMode.NATIVE, h.mode)
+        assertEquals(0, h.forcedModes)
+    }
+
+    @Test
+    fun theDrawerKeepsThePlaceUntilTheBlurIsGone() {
+        input.hostAlpha = 1.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        send(Ev.LAUNCH_STARTED, task = 1, flag = true)
+        frames(20)
+        input.blur = 0.5
+        frames(20)
+        assertEquals(BlurMode.LAYERED, h.mode)
+        send(Ev.FLIGHT_END_REQUESTED, task = 1)
+        send(Ev.LAUNCH_ENDED, task = 1)
+        send(Ev.LEASH_ATTACHED, task = 1)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.BUTTON.ordinal, flag = true)
+        send(Ev.STATE_TRANSITION, arg = LauncherState.ALL_APPS.ordinal)
+        // The host rules the layer out in the drawer: physically off, the place kept.
+        input.layerPossible = false
+        frames(50)
+        assertFalse(input.layered)
+        input.blur = 0.0
+        frames(10)
+        assertEquals(BlurMode.NATIVE, h.mode)
+        assertEquals(0, h.forcedModes)
+    }
+
+    @Test
+    fun aFlickToRecentsLeavesTheLayerBeforeTheCardsShow() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(300)
+        assertEquals(BlurMode.LAYERED, h.mode)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        cardsWanted = true
+        var blurredCards = 0
+        val end = now + 500_000_000L
+        while (now < end) {
+            frames(8)
+            if (input.cardsVisible > Home.EPSILON && input.layered) blurredCards++
+        }
+        assertTrue("cards under the layer for $blurredCards frames", blurredCards <= 1)
+        assertEquals(BlurMode.NATIVE, h.mode)
     }
 
     @Test

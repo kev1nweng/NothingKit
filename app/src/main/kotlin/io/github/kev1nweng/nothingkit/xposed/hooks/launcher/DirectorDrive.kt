@@ -3,7 +3,9 @@ package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 import android.os.Looper
 import android.view.Choreographer
 import android.view.View
+import io.github.kev1nweng.nothingkit.director.BlurMode
 import io.github.kev1nweng.nothingkit.director.Content
+import io.github.kev1nweng.nothingkit.director.HomeDemand
 import io.github.kev1nweng.nothingkit.director.FrameInput
 import io.github.kev1nweng.nothingkit.director.Gesture
 import io.github.kev1nweng.nothingkit.director.Home
@@ -131,6 +133,14 @@ internal object DirectorDrive {
             .forEach { runCatching { ctx.deoptimize(it) } }
     }
 
+    /** Takes [launcher]'s home screen and window for frames outside swipes. */
+    private fun adopt(launcher: Any?) {
+        val activity = launcher as? android.app.Activity ?: return
+        if (root == null) root = activity.window?.decorView
+        if (workspace == null) workspace = runCatching { launcher.javaClass.getMethod("getWorkspace").invoke(launcher) as View? }.getOrNull()
+        if (recents == null) recents = runCatching { launcher.javaClass.getMethod("getOverviewPanel").invoke(launcher) as View? }.getOrNull()
+    }
+
     /** A swipe from an app began over [launcher] with this [workspace]. */
     fun begin(launcher: Any?, workspace: View?) {
         if (!on) return
@@ -164,11 +174,8 @@ internal object DirectorDrive {
     /** The tip's fly progress. */
     fun tip(): Float = tip
 
-    /** The one-layer blur's `holdsOneLayer` while content is ours (§11 shim), null otherwise. */
-    fun holdsOneLayer(): Boolean? {
-        if (!on || !home.ownsAlpha) return null
-        return home.wantLayered || alpha > Home.EPSILON
-    }
+    /** Whether the blur is to be on the one layer (M3: the director's mode), null while off. */
+    fun holdsOneLayer(): Boolean? = if (on) home.mode == BlurMode.LAYERED else null
 
     /** [HomePeek] wrote [value] to the workspace. */
     fun wrote(value: Float) {
@@ -180,6 +187,7 @@ internal object DirectorDrive {
         // The frame's vsync time (hidden API), else now: both CLOCK_MONOTONIC, like event times.
         val now = (frameTime?.invoke(choreographer) as? Long) ?: android.os.SystemClock.uptimeNanos()
         val interval = (frameInterval?.invoke(choreographer) as? Long)?.takeIf { it > 0L } ?: 8_333_333L
+        if (workspace == null || root == null) adopt(LauncherBlurGate.launcher())
         workspace?.let { v ->
             // Readback (§6.3): anything other than our last write is the host's (§6.2).
             if (v.alpha != written) hostAlpha = v.alpha
@@ -190,6 +198,8 @@ internal object DirectorDrive {
         input.layered = LauncherBlurGate.oneLayerActive()
         input.layerPossible = LauncherBlurGate.oneLayerPossible()
         input.tipLifts = TipLift.enabled
+        input.blur = LauncherBlurGate.blurFraction().toDouble()
+        val modeBefore = home.mode
         val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
         alpha = home.alpha.value(t).toFloat()
@@ -201,9 +211,15 @@ internal object DirectorDrive {
         // The swipe is over: its handler is not to be called any more.
         if (home.director.gesture == Gesture.NONE) heldAttach = null
         WindowModeTip.drive(tip, tipWanted)
+        // The one layer follows the mode in the window's pre-draw.
         root?.invalidate()
+        if (home.mode != modeBefore) LauncherTrace.write("M mode ${home.mode} want=${home.wantMode} blur=${"%.2f".format(input.blur)} forced=${home.forcedModes}")
         log()
-        val active = home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
+        val d = home.director.demand
+        // A mode waiting for its moment, or a layer kept until the blur is gone (home, overview…).
+        val modeWaits = home.mode != home.wantMode || home.mode == BlurMode.LAYERED &&
+            (d == HomeDemand.HOME || d == HomeDemand.OVERVIEW || d == HomeDemand.PASS_THROUGH)
+        val active = modeWaits || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -233,7 +249,7 @@ internal object DirectorDrive {
 
     private fun log() {
         val line = "own=${home.ownsAlpha} heading=${home.heading} content=${home.content} gate=${home.cardsMayEnter} " +
-            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}"
+            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}/${home.forcedModes} mode=${home.mode}"
         if (line != last) {
             last = line
             LauncherTrace.write("M = $line a=${"%.2f".format(alpha)} host=${"%.2f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)}")

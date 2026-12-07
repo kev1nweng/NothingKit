@@ -116,6 +116,20 @@ internal object LauncherBlurGate {
     /** The one layer was asked for and has a surface: whether a mode switch can happen at all. */
     fun oneLayerPossible(): Boolean = oneLayer?.possible ?: false
 
+    private var currentBlurField: java.lang.reflect.Field? = null
+    private var containerField: java.lang.reflect.Field? = null
+
+    /** The launcher of the last depth update ([DirectorDrive] reads its home screen outside swipes). */
+    fun launcher(): Any? = runCatching { lastDepthController?.get()?.let { containerField?.get(it) } }.getOrNull()
+    private var maxBlurField: java.lang.reflect.Field? = null
+
+    /** The host's blur as applied last, a fraction of its maximum radius ([DirectorDrive]'s readback). */
+    fun blurFraction(): Float = runCatching {
+        val c = lastDepthController?.get() ?: return 0f
+        val max = maxBlurField?.getInt(c) ?: return 0f
+        if (max <= 0) 0f else (currentBlurField?.getInt(c) ?: 0).toFloat() / max
+    }.getOrDefault(0f)
+
     /** While on the one layer: the launcher window's surface and the blur's anchor under it, to draw above ([TipLift]). */
     fun liftTarget(): Pair<android.view.SurfaceControl, android.view.SurfaceControl>? = oneLayer?.liftTarget()
 
@@ -187,6 +201,9 @@ internal object LauncherBlurGate {
             .onFailure { ctx.logError("One-layer launcher blur unavailable; icons blur on their own", it) }.getOrNull()
         oneLayer = unify
         val currentBlur = depthController.getDeclaredField("mCurrentBlur").apply { isAccessible = true }
+        currentBlurField = currentBlur
+        containerField = runCatching { depthController.getDeclaredField("mContainer").apply { isAccessible = true } }.getOrNull()
+        maxBlurField = runCatching { depthController.getDeclaredField("mMaxBlurRadius").apply { isAccessible = true } }.getOrNull()
         val depthField = depthController.getDeclaredField("mDepth").apply { isAccessible = true }
         val blurSurface = depthController.getDeclaredField("mBlurSurface").apply { isAccessible = true }
         val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
