@@ -65,11 +65,13 @@ class DirectorRandomTest {
         val demand = d.demand
         if (d.screenOff) assertEquals(where, HomeDemand.HOLD, demand)
         var opening = false
+        val dragged = if (d.gesture == Gesture.APP_SWIPE || d.gesture == Gesture.APP_LIFTED) d.gestureTask else null
         for (task in -1..5) {
+            if (task == dragged) continue
             val s = d.recordState(task)
             if (s == RecordState.OPEN_FLYING || s == RecordState.OPEN_AWAIT || s == RecordState.OPEN_TRACKING || s == RecordState.UNMANAGED_OPENING) opening = true
         }
-        // Row 3: while anything opens, the home screen is never asked home, to peek or to park.
+        // Row 3: while anything opens (not the window under the finger), the home screen is never asked home, to peek or to park.
         if (opening) assertTrue("$where: $demand while opening", demand == HomeDemand.AWAY || demand == HomeDemand.PASS_THROUGH || demand == HomeDemand.HOLD)
         if (demand == HomeDemand.PARKED) assertTrue(where, d.covered && d.gesture == Gesture.NONE && d.managedCount == 0)
         if (demand == HomeDemand.PEEK) assertTrue(where, d.gesture == Gesture.APP_SWIPE || d.gesture == Gesture.APP_LIFTED)

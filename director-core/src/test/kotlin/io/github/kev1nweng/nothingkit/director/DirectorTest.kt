@@ -190,7 +190,8 @@ class DirectorTest {
         send(Ev.LAUNCH_STARTED, task = 1, flag = true)
         send(Ev.APP_SWIPE_START, task = 1, afterMs = 150)
         assertEquals(RecordState.OPEN_FLYING, d.recordState(1))
-        demand(HomeDemand.AWAY)
+        // The dragged window's own launch doesn't keep home away: it peeks under the finger.
+        demand(HomeDemand.PEEK)
         send(Ev.FLIGHT_END_REQUESTED, task = 1, afterMs = 20)
         send(Ev.LAUNCH_ENDED, task = 1, afterMs = 0)
         // The host reports success on a cancel too: the record must outlive it.
@@ -201,7 +202,7 @@ class DirectorTest {
         assertEquals(RecordState.OPEN_AWAIT, d.recordState(1))
         send(Ev.LEASH_ATTACHED, task = 1, afterMs = 14)
         assertEquals(RecordState.OPEN_TRACKING, d.recordState(1))
-        demand(HomeDemand.AWAY)
+        demand(HomeDemand.PEEK)
         send(Ev.RECENTS_ANIM_START, afterMs = 30)
         send(Ev.SWIPE_RELEASE, afterMs = 100)
         send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)

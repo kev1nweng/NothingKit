@@ -119,7 +119,11 @@ class Director(val journal: Journal? = null) {
             var opening = false
             var closing = false
             var managed = false
+            // The window under the finger: a launch it interrupts (the seam, §5.1) is the swipe's now,
+            // and the home screen shows under it like under any app swipe (a launch's Away hid it).
+            val dragged = if (gesture == Gesture.APP_SWIPE || gesture == Gesture.APP_LIFTED) gestureTask else Event.NO_TASK
             for (i in 0 until SLOTS) {
+                if (dragged != Event.NO_TASK && recordTask[i] == dragged) continue
                 when (recordState[i]) {
                     RecordState.OPEN_FLYING, RecordState.OPEN_AWAIT, RecordState.OPEN_TRACKING -> {
                         opening = true

@@ -256,7 +256,7 @@ BackDrag
 |---|---|---|
 | 1 | 屏幕关闭 | 保持上一个结果；所有通道 `jump` 到目标，不播动画 |
 | 2 | A 属于 Drawer、Arranging、Folder | PassThrough |
-| 3 | 存在未到位的 `Open` 记录，或 `Unmanaged(正在打开)` | Away |
+| 3 | 存在未到位的 `Open` 记录，或 `Unmanaged(正在打开)`；正被应用上滑拖着的那个任务的记录不算（上滑打断了它的启动，归第 6、7 行） | Away |
 | 4 | A 属于 Overview，或 B = Released(RECENTS) | Overview |
 | 5 | B = Released(LAST_TASK / NEW_TASK / REJECT_HOME) | Switcher（图标隐藏） |
 | 6 | B = AppSwipe(多任务 / 小窗 / 快速切换) | Switcher |
@@ -269,6 +269,7 @@ BackDrag
 
 说明：
 
+- 第 3 行不算手指正拖着的任务：上滑打断一次启动时，原来按第 3 行判成 Away，桌面图标被宿主的 BACKGROUND_APP 藏起，松手后又跳回原位（M2 真机，连续打断微信）。
 - 第 3 行在第 10 行之上。所以 A 关闭的同时点开 B，或者点同一图标反向重开，桌面都保持后退，不往回放大。这和 iOS、ColorOS 一致。
 - 快速切换时图标隐藏（Switcher），不会在滑动的窗口旁边露出来。
 - **"盖住"的定义**：有不透明的应用窗口处于全屏终态，并且手势位移为 0。不看 launcher 是否在绘制，也不看区域 A：launcher 停止时宿主会回到静止状态，所以被盖住时 A 通常是 NORMAL，点图标启动也从不经过 BACKGROUND_APP。所以按多任务键从应用进多任务时也满足，此时的决定直接 `jump`。
@@ -284,7 +285,7 @@ BackDrag
 | Home | → 1，回家弹簧 | → 1；位移 0 | → 0 | 保持当前方式；半径 ≤ ε 后 `Native` | → 0，到位后交回宿主 | → 0 | 关 |
 | Away | → 0.88，离开弹簧 | 现在的值（启动路径 0.95，其余 1；是否统一见 §10） | → 满 | `Layered` | 0 | 0 | 关 |
 | Peek | 0.88 | 1；位移 0 | 满 | `Layered` | 0 | 0 | 关 |
-| Switcher | 保持 | → 0，限时 ≤100ms | 满 | `Behind` | 0 | 按判定 | 方式切换后开 |
+| Switcher | 保持 | → 0，限时 250ms | 满 | `Behind` | 0 | 按判定 | 方式切换后开 |
 | Overview | 宿主 | 宿主（本来就是隐藏） | 宿主 | `Native` | 宿主 | 0 | 开 |
 | PassThrough | 宿主 | 宿主 | 宿主 | `Native` | 宿主 | 0 | 宿主 |
 

@@ -232,6 +232,24 @@ class HomeTest {
     }
 
     @Test
+    fun aSwipeInterruptingALaunchPeeks() {
+        input.hostAlpha = 1.0
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        frames(20)
+        send(Ev.LAUNCH_REQUESTED, arg = 3)
+        send(Ev.LAUNCH_STARTED, task = 1, flag = true)
+        frames(60)
+        assertEquals(HomeDemand.AWAY, h.director.demand)
+        // The finger catches the opening window: home shows under it, as under any app swipe.
+        input.hostAlpha = 0.5
+        send(Ev.APP_SWIPE_START, task = 1)
+        assertEquals(HomeDemand.PEEK, h.director.demand)
+        assertTrue(h.ownsAlpha)
+        frames(300)
+        assertEquals(1.0, h.alpha.value(t), 0.0)
+    }
+
+    @Test
     fun launchesAndStatesStayTheHosts() {
         input.hostAlpha = 1.0
         send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
