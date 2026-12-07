@@ -69,7 +69,7 @@ internal object LaunchIconLift {
     fun isLifted(sc: SurfaceControl): Boolean = lifts.values.any { it.surface === sc }
 
     /** Some floating icon is drawn by its layer (the director keeps the blur on the one layer until it lands). */
-    fun anyLifted(): Boolean = lifts.isNotEmpty()
+    fun anyLifted(): Boolean = lifts.isNotEmpty() || IconLayer.anyActive()
 
     fun drawnByLayer(fiv: View?): Boolean = fiv?.let { lifts[it] }?.let { it.ready && it.surface.isValid } ?: false
 
@@ -91,14 +91,16 @@ internal object LaunchIconLift {
     fun install(ctx: HookContext, floating: Class<*>) {
         this.ctx = ctx
         ctx.module.hook(floating.getDeclaredMethod("dispatchDraw", Canvas::class.java)).intercept { chain ->
-            val l = lifts[chain.thisObject as View]
-            if (l != null && l.ready && !l.drawing) null else chain.proceed()
+            val fiv = chain.thisObject as View
+            val l = lifts[fiv]
+            if (IconLayer.has(fiv) || (l != null && l.ready && !l.drawing)) null else chain.proceed()
         }
         runCatching {
             val finish = floating.declaredMethods.single { it.name == "finish" && it.parameterCount == 1 }
                 .apply { isAccessible = true }
             ctx.module.hook(finish).intercept { chain ->
                 val fiv = chain.thisObject as View
+                if (!finishing && IconLayer.land(fiv) { finishNow(finish, fiv, chain.getArg(0)) }) return@intercept null
                 val l = lifts[fiv]
                 if (finishing || l == null || !l.ready || !land(fiv, l) { finishNow(finish, fiv, chain.getArg(0)) }) {
                     chain.proceed()
@@ -156,6 +158,11 @@ internal object LaunchIconLift {
      * (a child of [base], the launcher window's surface).
      */
     fun follow(fiv: View, base: SurfaceControl, anchor: SurfaceControl) {
+        if (IconLayer.has(fiv)) {
+            // Drawn by its pre-rendered layer: not by this one too.
+            stop(fiv)
+            return
+        }
         var l = lifts[fiv]
         if (l == null) {
             if (!fiv.isAttachedToWindow || !base.isValid || !anchor.isValid) return

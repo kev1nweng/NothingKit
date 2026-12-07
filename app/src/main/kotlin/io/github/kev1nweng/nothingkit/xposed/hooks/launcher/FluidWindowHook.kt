@@ -157,7 +157,7 @@ object FluidWindowHook : Hook {
     /** A leash handed a mock in a transaction, with this frame's genie to write when it is applied. */
     private class Pending(
         val leash: SurfaceControl, val mock: Any, val envelope: RectF, val shape: FloatArray, val sign: Float,
-        val icon: SurfaceControl?, val genie: Boolean,
+        val icon: SurfaceControl?, val genie: Boolean, val runner: Any?,
     )
     private val pending = java.util.WeakHashMap<Any, ArrayList<Pending>>()
     private lateinit var mockCtor: java.lang.reflect.Constructor<*>
@@ -495,7 +495,7 @@ object FluidWindowHook : Hook {
             val m = mockCtor.newInstance(chain.thisObject)
             val shape = genieShape.copyOf()
             val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
-            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive))
+            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive, dispatching))
             m
         }
         ctx.module.hook(transaction.getDeclaredMethod("getTransaction")).intercept { chain ->
@@ -515,6 +515,7 @@ object FluidWindowHook : Hook {
         }
         sinkOn = true
         LauncherTrace.write("W sink on")
+        IconLayer.install(ctx)
     }
 
     /**
@@ -572,8 +573,17 @@ object FluidWindowHook : Hook {
             if (local.right < 4096f && local.bottom < 4096f) {
                 putGenie(t, leash, local, 1f, (radius / sc).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS))
             }
-            val r = radius.roundToInt().coerceIn(0, 255)
-            if (p.icon != null) putGenie(t, p.icon, e, 1f, r, ((e.width() - 2f) / e.height()).coerceIn(0f, 1f))
+            val clamp = ((e.width() - 2f) / e.height()).coerceIn(0f, 1f)
+            val fiv = p.runner?.let { flightIcon[it] }
+            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, fiv.alpha) else null
+            if (placed != null) {
+                // In the icon layer's own px (its matrix is a uniform scale and a translation).
+                val k = placed.scale
+                val il = RectF((e.left - placed.left) / k, (e.top - placed.top) / k, (e.right - placed.left) / k, (e.bottom - placed.top) / k)
+                putGenie(t, placed.sc, il, 1f, (radius / k).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), clamp)
+            } else if (p.icon != null) {
+                putGenie(t, p.icon, e, 1f, radius.roundToInt().coerceIn(0, 255), clamp)
+            }
         } finally {
             shape.copyInto(genieShape)
             genieSign = sign
@@ -979,6 +989,8 @@ object FluidWindowHook : Hook {
             val r = chain.getArg(1) as? RectF
             val fiv = chain.thisObject as android.view.View
             dispatching?.let { if (genieActive) flightIcon[it] = fiv }
+            // A sink flight's icon is a pre-rendered layer placed with the window ([IconLayer]).
+            if (sinkFlight != null && IconLayer.enabled) IconLayer.claim(fiv)
             if (!iconUnderGenie(fiv) || r == null || r.width() <= 0f) return@intercept chain.proceed()
             // The icon's visible square spans the rect's width from its top; its bleed hangs
             // outside (the genie's mask cuts it).
