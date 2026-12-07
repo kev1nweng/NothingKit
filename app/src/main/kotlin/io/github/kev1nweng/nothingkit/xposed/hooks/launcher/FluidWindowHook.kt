@@ -681,12 +681,15 @@ object FluidWindowHook : Hook {
                 if (f.hasLast && now > l.nanos && a > l.alpha) l.fadeRate = (a - l.alpha) / ((now - l.nanos) / 1e9f)
                 l.alpha = a
                 l.fiv = fiv
-                l.iconAlpha = fiv?.alpha ?: 0f
+                l.iconAlpha = if (fiv != null) 1f else 0f
                 l.nanos = now
                 f.hasLast = true
                 if (f.opening) lastOpen = f
             }
-            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, fiv.alpha) else null
+            // The icon is opaque under the window for the whole flight, both ways: the app fades
+            // over it. At Nothing's alpha (a close fades it in as the app fades out) the two
+            // translucent layers showed the home screen through the card.
+            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, 1f) else null
             if (placed != null) {
                 // In the icon layer's own px (its matrix is a uniform scale and a translation).
                 val k = placed.scale
@@ -746,6 +749,9 @@ object FluidWindowHook : Hook {
 
         /** A flight has the window now: only the residual ([seamResidual]). */
         var flightOwned = false
+
+        /** The gesture's own leash took the window ([seamStart]); until then [leash] is the launch's. */
+        var handed = false
     }
 
     private var lastOpen: Flight? = null
@@ -777,7 +783,11 @@ object FluidWindowHook : Hook {
         val l = f.last.copy()
         endSeam("replaced", clearLeash = true)
         val taskId = args[0] as? Int ?: return
-        seam = Seam(taskId, l)
+        // The launch's leash until a hand-over gives the gesture its own ([seamStart]). A launch
+        // that took its window from a running gesture (a tap turning a close around) has none:
+        // the gesture that interrupts it draws on the same leash, and with no leash the seam
+        // wrote nothing (the window plain at the cover matrix: square, undeformed, off its icon).
+        seam = Seam(taskId, l).also { it.leash = f.leash }
         args[1] = android.graphics.Matrix().apply { setValues(l.cover) }
         args[2] = Rect(0, 0, l.cropW, l.cropH)
         // The layer's own corners: the genie rounds the window ([writeSeam]).
@@ -836,7 +846,11 @@ object FluidWindowHook : Hook {
     /** [fiv]'s launch was interrupted: its icon layer fades out under the seam instead of hiding. */
     fun seamAdopt(fiv: android.view.View): Boolean {
         val s = seam ?: return false
-        if (s.icon != null || s.last.fiv !== fiv) return false
+        // A seam a flight has since taken is an earlier launch's: the launcher recycles its
+        // floating icon view, so the same view is the next launch's too, and its icon went to
+        // the old seam, which was replaced a moment later (the new seam had none: the app
+        // translucent over the home screen).
+        if (s.icon != null || s.flightOwned || s.last.fiv !== fiv) return false
         val icon = IconLayer.orphan(fiv) ?: return false
         s.icon = icon
         // The icon only backs the app's fade-in, and frames hide it once the window is opaque:
@@ -874,6 +888,7 @@ object FluidWindowHook : Hook {
             if (info.javaClass.getField("taskId").getInt(info) != s.taskId) continue
             val leash = targetLeash(target) ?: continue
             s.leash = leash
+            s.handed = true
             // The task's own surface hands the look on in this transaction (Nothing resets the
             // rest of it here), and for good once this one is known committed ([seamFinish]).
             s.gap?.let { clearGenie(t, it.sc) }
@@ -915,7 +930,7 @@ object FluidWindowHook : Hook {
             if (!sc.isValid) continue
             val task = change.javaClass.getMethod("getTaskInfo").invoke(change)
             val l = s?.last
-            if (s == null || l == null || s.gap != null || s.leash != null || task == null ||
+            if (s == null || l == null || s.gap != null || s.handed || task == null ||
                 task.javaClass.getField("taskId").getInt(task) != s.taskId || l.mask.isEmpty
             ) {
                 clearGenie(t, sc)
@@ -1465,7 +1480,7 @@ object FluidWindowHook : Hook {
                     s.flightOwned = true
                     // No hand-over came first (a launch taken back by a tap during a close keeps
                     // the gesture's leash): the flight's window is the seam's.
-                    if (s.leash == null) s.leash = leash
+                    if (!s.handed) s.leash = leash
                     LauncherTrace.write("W seam under a flight at ${"%.2f".format(seamQ(s))}")
                 }
             }
