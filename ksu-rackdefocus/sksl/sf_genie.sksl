@@ -38,8 +38,8 @@ vec4 main(vec2 c) {
     v = os(v, uOverscrollY, 1. / (1. + abs(uOverscrollY)), uInterpolationStrength);
     return uContentTexture.eval(vec2((u - uScrollX) * viewportWidth, (v - uScrollY) * viewportHeight));
   }
-  // Genie, in the stretched layer's own px (a screen recording's mirror scales the whole tree,
-  // so display px would miss): the rect L T R B the window is laid out in (R packs the corner
+  // Genie, in each layer's own px (a screen recording's mirror scales the whole tree, so plain
+  // display px would miss): the rect L T R B the window is laid out in (R packs the corner
   // radius above 4096), rows from its top (u 0) to its bottom (u 1) with center offset and width
   // as fractions of its width, blended by u^0.5 or 1 - (1 - u)^0.5 (side by sign); the content's
   // full height is k × the rect's. Edges are antialiased over one output px.
@@ -61,6 +61,21 @@ vec4 main(vec2 c) {
   float r = floor(uDistDiffX / 4096.);
   float R = uDistDiffX - r * 4096.;
   float B = uDistDiffY;
+  // k >= 99 (windows): the rect is in display px and k = 100 + 100 x the stretched layer's
+  // display scale s; each layer maps it through its own transform (scale sc, translation
+  // uInverseDistanceStretchedY / uDistanceStretchedY), so children offset inside the window
+  // (a SurfaceView under the status bar) get it in their own px. Mirror-invariant: a mirror
+  // scales sc and the translation alike.
+  if (k > 99.) {
+    float s = (k - 100.) / 100.;
+    vec2 o = vec2(uInverseDistanceStretchedY, uDistanceStretchedY) / sc;
+    L = L / s - o.x;
+    R = R / s - o.x;
+    T = T / s - o.y;
+    B = B / s - o.y;
+    r = r / s;
+    k = 1.;
+  }
   float W = R - L;
   float H = B - T;
   float u = clamp((p.y - T) / H, 0., 1.);

@@ -156,8 +156,14 @@ object FluidWindowHook : Hook {
     private var genieTx = 0f
     private var genieTy = 0f
 
-    /** The patched shader takes the rect in the stretched layer's own px (`sf_genie` 2). */
+    /** The patched shader takes the rect in the stretched layer's own px (`sf_genie` 2 or 3). */
     private var genieLocal = false
+
+    /**
+     * `sf_genie` 3: a window's rect goes in display px with its layer's display scale, and every
+     * layer under it maps the rect through its own transform ([putWindowGenie]).
+     */
+    private var genieDisplay = false
     private val genieCrop = Rect()
     private val genieMatrix = android.graphics.Matrix()
 
@@ -274,10 +280,12 @@ object FluidWindowHook : Hook {
                 "setStretchEffect", SurfaceControl::class.java, *Array(10) { Float::class.javaPrimitiveType },
             ).apply { isAccessible = true }
             // 1: the shader works in display px; 2: in the stretched layer's own px (also right in
-            // a screen recording's mirror, which scales the whole tree).
+            // a screen recording's mirror, which scales the whole tree); 3: windows in display px
+            // mapped by each layer itself, so children offset in the window get it right too.
             val v = systemProperty("debug.nothingkit.sf_genie")
-            genieLocal = v == "2"
-            v == "1" || v == "2"
+            genieLocal = v == "2" || v == "3"
+            genieDisplay = v == "3"
+            v == "1" || v == "2" || v == "3"
         }.onFailure { ctx.logError("Fluid window: no SF genie", it) }.getOrDefault(false)
         ctx.log("Fluid window: SF genie ${if (sfGenie) "on" else "off (stock stretch shader)"}")
         ctx.module.hook(props.getDeclaredMethod("setMatrix", android.graphics.Matrix::class.java)).intercept { chain ->
@@ -642,7 +650,7 @@ object FluidWindowHook : Hook {
         try {
             val local = RectF((e.left - tx) / sc, (e.top - ty) / sc, (e.right - tx) / sc, (e.bottom - ty) / sc)
             if (local.right < 4096f && local.bottom < 4096f) {
-                putGenie(t, leash, local, 1f, (radius / sc).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS))
+                putWindowGenie(t, leash, local, sc, tx, ty, radius / sc)
             }
             val clamp = ((e.width() - 2f) / e.height()).coerceIn(0f, 1f)
             val fiv = p.runner?.let { flightIcon[it] }
@@ -813,7 +821,7 @@ object FluidWindowHook : Hook {
         val r = mix(l.radius, radius)
         val shape = FloatArray(4) { i -> mix(l.shape[i], if (i % 2 == 0) 1f else 0f) }
         if (mask.right < 4096f && mask.bottom < 4096f) {
-            putGenie(t, leash, mask, 1f, r.roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = l.sign, track = main)
+            putWindowGenie(t, leash, mask, matrix[0], matrix[2], matrix[5], r, shape = shape, sign = l.sign, track = main)
             if (!main) android.os.Handler(android.os.Looper.getMainLooper()).post { stretched.add(leash) }
         }
         val icon = s.icon ?: return
@@ -1289,7 +1297,7 @@ object FluidWindowHook : Hook {
                 val s = genieScale.coerceAtLeast(0.01f)
                 val local = RectF((e.left - genieTx) / s, (e.top - genieTy) / s, (e.right - genieTx) / s, (e.bottom - genieTy) / s)
                 if (local.right < 4096f && local.bottom < 4096f) {
-                    putGenie(t, sc, local, 1f, (radius / s).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS))
+                    putWindowGenie(t, sc, local, s, genieTx, genieTy, radius / s)
                 }
             } else {
                 putGenie(t, sc, e, 1f, radius.roundToInt().coerceIn(0, 255))
@@ -1315,6 +1323,27 @@ object FluidWindowHook : Hook {
      * for the row blend leaning to the bottom), unused, the rect with the corner radius packed
      * above 4096 into right.
      */
+    /**
+     * A window's genie, [local] (and [radius]) in its layer's own px under the layer's display
+     * transform (uniform [scale], translation [tx] / [ty]). `sf_genie` 3: sent in display px with
+     * the scale in the content factor (100 + 100 × scale), and each layer under the window maps it
+     * through its own transform: SurfaceFlinger hands children their parent's stretch unmapped, so
+     * a child offset inside the window (Chrome's page, 162 px under the status bar) took the
+     * own-px rect 162 px low and its rounded corners let the launch icon show through.
+     */
+    private fun putWindowGenie(
+        t: SurfaceControl.Transaction, sc: SurfaceControl, local: RectF, scale: Float, tx: Float, ty: Float, radius: Float,
+        shape: FloatArray = genieShape, sign: Float = genieSign, track: Boolean = true,
+    ) {
+        if (!genieDisplay || scale <= 0.01f || scale > 3.9f) {
+            putGenie(t, sc, local, 1f, radius.roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = sign, track = track)
+            return
+        }
+        val d = RectF(local.left * scale + tx, local.top * scale + ty, local.right * scale + tx, local.bottom * scale + ty)
+        if (d.right >= 4096f || d.bottom >= 4096f) return
+        putGenie(t, sc, d, 100f + 100f * scale, (radius * scale).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = sign, track = track)
+    }
+
     private fun putGenie(
         t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int, clamp: Float = -1f,
         shape: FloatArray = genieShape, sign: Float = genieSign, track: Boolean = true,

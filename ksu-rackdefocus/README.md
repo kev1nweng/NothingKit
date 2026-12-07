@@ -75,4 +75,10 @@ Notes:
   layer's own px, not display px: a screen recording (MediaProjection) mirrors the display as one
   layer tree scaled by WindowManager, so display px from the layer's transform put the mask off and
   the flying window and icon went missing from recordings. `post-fs-data.sh` sets
-  `debug.nothingkit.sf_genie=2` for this version (1 was display px); the app maps its rect to match.
+  `debug.nothingkit.sf_genie=3` for this version (1 was display px, 2 the stretched layer's own px).
+  Since 3 a window's rect comes in display px with the stretched layer's display scale s (the
+  content factor k = 100 + 100·s) and every layer maps it through its own transform: SurfaceFlinger
+  hands children their parent's stretch unmapped, so in 2 a child offset inside the window (Chrome's
+  page, a SurfaceView 162 px under the status bar) got the rect 162 px low, and the launch icon
+  showed through its rounded corners. Mirror-invariant (the mirror scales a layer's scale and
+  translation alike). Icon layers keep the own-px rect (k < 100).
