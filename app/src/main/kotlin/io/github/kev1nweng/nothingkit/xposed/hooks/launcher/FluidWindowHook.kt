@@ -70,6 +70,19 @@ object FluidWindowHook : Hook {
         /** The home screen scale the target was last placed at. */
         var targetScale = 1f
 
+        /**
+         * M5 (`w`): a close landing on its slot at `S_ref` ([followSlot]): the home screen scale
+         * at the start (the target's size), the scale `mTargetRect` was read at, the `S_ref` the
+         * target is placed at, and the width the flight started from / lands at (for the size
+         * factor).
+         */
+        var slotS0 = Float.NaN
+        var readScale = 1f
+        var slotRef = Float.NaN
+        var slotFrom = 0f
+        var slotIconW = 0f
+        val slotTarget = RectF()
+
         /** M5 sink: the window's leash (one app target), found in the listeners at the first frame. */
         var leash: SurfaceControl? = null
         var leashLooked = false
@@ -160,6 +173,7 @@ object FluidWindowHook : Hook {
         val icon: SurfaceControl?, val genie: Boolean, val runner: Any?,
     )
     private val pending = java.util.WeakHashMap<Any, ArrayList<Pending>>()
+    private val ourMocks = java.util.WeakHashMap<Any, Boolean>()
     private lateinit var mockCtor: java.lang.reflect.Constructor<*>
     private lateinit var mockAlpha: Field
     private lateinit var mockRadius: Field
@@ -426,6 +440,20 @@ object FluidWindowHook : Hook {
             val self = chain.thisObject
             flights[self]?.let { f ->
                 val target = RectF(targetRect.get(self) as RectF)
+                if (!f.opening && !f.slotS0.isNaN()) {
+                    // A slot flight: re-aimed only if the rest slot moved (a button close reports
+                    // its target every frame) ([followSlot]).
+                    val rest = restSlot(target, DirectorDrive.homeViewScale() ?: 1f)
+                    val old = f.restTarget
+                    if (old == null || abs(old.centerX() - rest.centerX()) > 0.5f || abs(old.centerY() - rest.centerY()) > 0.5f ||
+                        abs(old.width() - rest.width()) > 0.5f
+                    ) {
+                        f.restTarget = rest
+                        f.slotRef = Float.NaN
+                    }
+                    (targetRect.get(self) as RectF).set(f.slotTarget)
+                    return@intercept result
+                }
                 if (!f.opening) {
                     f.restTarget = RectF(target)
                     f.targetScale = 1f
@@ -493,10 +521,22 @@ object FluidWindowHook : Hook {
                 return@intercept chain.proceed()
             }
             val m = mockCtor.newInstance(chain.thisObject)
+            ourMocks[m] = true
             val shape = genieShape.copyOf()
             val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
             pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive, dispatching))
             m
+        }
+        // The mock keeps the caller's Matrix / Rect, which Nothing reuses for its next target in
+        // the same frame (a button close sets the home target's translation on the same Matrix):
+        // ours keep a copy, as the real transaction copies the values.
+        ctx.module.hook(mock.getDeclaredMethod("setMatrix", android.graphics.Matrix::class.java)).intercept { chain ->
+            val arg = chain.getArg(0) as? android.graphics.Matrix
+            if (arg != null && ourMocks.containsKey(chain.thisObject)) chain.proceed(arrayOf<Any?>(android.graphics.Matrix(arg))) else chain.proceed()
+        }
+        ctx.module.hook(mock.getDeclaredMethod("setWindowCrop", Rect::class.java)).intercept { chain ->
+            val arg = chain.getArg(0) as? Rect
+            if (arg != null && ourMocks.containsKey(chain.thisObject)) chain.proceed(arrayOf<Any?>(Rect(arg))) else chain.proceed()
         }
         ctx.module.hook(transaction.getDeclaredMethod("getTransaction")).intercept { chain ->
             val list = pending.remove(chain.thisObject)
@@ -698,7 +738,11 @@ object FluidWindowHook : Hook {
         // and the near edge leaves the icon last.
         val g = WindowMotion.genie(icon, window)
         motion.start(from, to, vx, vy, vw, t, params, if (opening) -g else g, opening)
-        return Flight(motion, params, opening, t)
+        return Flight(motion, params, opening, t).also {
+            it.readScale = DirectorDrive.homeViewScale() ?: 1f
+            // The home screen is someone else's from here: icons still placed go back on their slot.
+            if (sinkOn && opening) IconHandover.endAll("launch")
+        }
     }
 
     /** How long [f] runs, by evaluating it ahead (8 ms steps, at most [MAX_FLIGHT_NANOS]). */
@@ -721,11 +765,12 @@ object FluidWindowHook : Hook {
                 continue
             }
             try {
-                if (!f.opening) followIcon(self, f, now)
+                if (!f.opening && !followSlot(self, f, now)) followIcon(self, f, now)
+                if (!f.slotS0.isNaN()) slotFactor(f)
                 f.motion.evaluate(now)
                 val r = f.motion.rect
                 val broken = r.left.isNaN() || r.top.isNaN() || r.right.isNaN() || r.bottom.isNaN()
-                val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || (f.motion.isSettled() && onIcon(f))
+                val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || (f.motion.isSettled() && (!f.slotS0.isNaN() || onIcon(f)))
                 if (settled) {
                     f.motion.snap()
                     f.ending = true
@@ -778,6 +823,58 @@ object FluidWindowHook : Hook {
         val sized = RectF(rest.centerX() - hw, rest.centerY() - hh, rest.centerX() + hw, rest.centerY() + hh)
         (targetRect.get(self) as RectF).set(sized)
         f.motion.retarget(if (sfGenie) visibleIcon(sized) else sized, now, f.params)
+    }
+
+    /**
+     * M5 (`w`, plan §5.1): a close heads for its icon's slot placed at `S_ref` (the home screen's
+     * target scale: 1 heading home), re-aimed when that changes; its size is the slot's at the
+     * scale drawn now, derived each frame ([slotFactor]) rather than a target the springs chase.
+     * The real icon takes over where it lands with a counter-translation ([IconHandover]), so no
+     * lead and no wait for the window to be on the icon as drawn.
+     */
+    private fun followSlot(self: Any, f: Flight, now: Long): Boolean {
+        if (!sinkOn) return false
+        val s = DirectorDrive.homeScaleNow() ?: return false
+        val ref = DirectorDrive.iconScaleRef() ?: return false
+        val c = screen()
+        val rest = f.restTarget ?: restSlot(targetRect.get(self) as RectF, f.readScale).also { f.restTarget = it }
+        if (f.slotS0.isNaN()) {
+            f.slotS0 = s
+            f.slotFrom = f.motion.width.toFloat()
+        }
+        if (f.slotRef.isNaN() || abs(ref - f.slotRef) > 1e-4f) {
+            f.slotRef = ref
+            val cx = c.centerX() + (rest.centerX() - c.centerX()) * ref
+            val cy = c.centerY() + (rest.centerY() - c.centerY()) * ref
+            val hw = rest.width() * f.slotS0 / 2f
+            val hh = rest.height() * f.slotS0 / 2f
+            val sized = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
+            (targetRect.get(self) as RectF).set(sized)
+            f.slotTarget.set(sized)
+            val to = if (sfGenie) visibleIcon(sized) else sized
+            f.slotIconW = to.width()
+            f.motion.retarget(to, now, f.params)
+            LauncherTrace.write("W slot at ref $ref (s0 ${f.slotS0}, read at ${f.readScale})")
+        }
+        return true
+    }
+
+    /** [measured] (an icon's rect as the launcher measured it at home screen scale [scale]) at rest. */
+    private fun restSlot(measured: RectF, scale: Float): RectF {
+        val c = screen()
+        val k = 1f / scale.coerceAtLeast(0.01f)
+        return RectF(
+            c.centerX() + (measured.left - c.centerX()) * k, c.centerY() + (measured.top - c.centerY()) * k,
+            c.centerX() + (measured.right - c.centerX()) * k, c.centerY() + (measured.bottom - c.centerY()) * k,
+        )
+    }
+
+    /** The drawn size's share of the home screen's scale now: 1 at the start, s / s0 on the icon. */
+    private fun slotFactor(f: Flight) {
+        val s = DirectorDrive.homeScaleNow() ?: return
+        val span = f.slotFrom - f.slotIconW
+        val close = if (abs(span) < 1f) 1f else ((f.slotFrom - f.motion.width.toFloat()) / span).coerceIn(0f, 1f)
+        f.motion.sizeFactor = 1.0 + (s / f.slotS0 - 1.0) * close
     }
 
     /**
@@ -990,7 +1087,7 @@ object FluidWindowHook : Hook {
             val fiv = chain.thisObject as android.view.View
             dispatching?.let { if (genieActive) flightIcon[it] = fiv }
             // A sink flight's icon is a pre-rendered layer placed with the window ([IconLayer]).
-            if (sinkFlight != null && IconLayer.enabled) IconLayer.claim(fiv)
+            sinkFlight?.let { if (IconLayer.enabled) IconLayer.claim(fiv, !it.opening) }
             if (!iconUnderGenie(fiv) || r == null || r.width() <= 0f) return@intercept chain.proceed()
             // The icon's visible square spans the rect's width from its top; its bleed hangs
             // outside (the genie's mask cuts it).
@@ -1030,6 +1127,14 @@ object FluidWindowHook : Hook {
     private fun finish(self: Any) {
         running.remove(self)
         for (flag in endedFlags) flag.setBoolean(self, true)
+        flights[self]?.let { f ->
+            val rest = f.restTarget
+            val fiv = flightIcon[self]
+            if (!f.opening && !f.slotRef.isNaN() && rest != null && fiv != null) {
+                val c = screen()
+                IconHandover.expect(fiv, rest.centerX() - c.centerX(), rest.centerY() - c.centerY(), f.slotRef)
+            }
+        }
         maybeOnEnd.invoke(self)
         clearLeftovers()
     }

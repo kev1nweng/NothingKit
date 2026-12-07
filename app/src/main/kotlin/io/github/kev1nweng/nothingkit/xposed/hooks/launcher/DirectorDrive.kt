@@ -236,6 +236,22 @@ internal object DirectorDrive {
     fun iconScale(): Float? = if (ownsScale()) workspace?.let { HomeScalePresenter.shown(it) } else null
 
     /**
+     * M5: the scale a closing window's slot is placed at (`S_ref`, plan §5.1): HomeScale's
+     * target, 1 while the demand is home; null while the scale isn't ours.
+     */
+    fun iconScaleRef(): Float? = when {
+        !ownsScale() -> null
+        home.director.demand == HomeDemand.HOME -> 1f
+        else -> home.scale.target.toFloat()
+    }
+
+    /** The scale the home screen's views carry between frames (what the launcher measures), while on. */
+    fun homeViewScale(): Float? = if (on) workspace?.scaleX else null
+
+    /** The home screen's drawn scale and its pivot (display center) in its own coordinates, while on. */
+    fun homeScaleNow(): Float? = if (on) workspace?.let { HomeScalePresenter.shown(it) } else null
+
+    /**
      * Plan §11's shim for `FluidWindowHook.followIcon` until M5: where the scale will be at
      * [uptimeNanos] while it heads home, closed form from the channel; else null.
      */

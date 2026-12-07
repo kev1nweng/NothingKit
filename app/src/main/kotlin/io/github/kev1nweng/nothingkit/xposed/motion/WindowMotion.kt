@@ -201,7 +201,30 @@ class WindowMotion {
         strain.evaluate(t)
     }
 
+    /**
+     * The drawn shape is scaled by this about the window's center after each evaluation (M5: a
+     * closing window's size is its slot's at the home screen's scale now, derived each frame
+     * rather than a target the springs chase). 1 = none.
+     */
+    var sizeFactor = 1.0
+
     private fun update() {
+        updateShape()
+        val k = sizeFactor
+        if (k == 1.0) return
+        val cx = window.centerX().toDouble()
+        val cy = window.centerY().toDouble()
+        fun sx(v: Float) = (cx + (v - cx) * k).toFloat()
+        fun sy(v: Float) = (cy + (v - cy) * k).toFloat()
+        window.set(sx(window.left), sy(window.top), sx(window.right), sy(window.bottom))
+        rect.set(sx(rect.left), sy(rect.top), sx(rect.right), sy(rect.bottom))
+        tCx = cx + (tCx - cx) * k
+        bCx = cx + (bCx - cx) * k
+        tW *= k
+        bW *= k
+    }
+
+    private fun updateShape() {
         val halfW = (mid.w.value / 2.0).toFloat()
         val halfH = (mid.height / 2.0).toFloat()
         val cx = mid.cx.value.toFloat()
@@ -383,7 +406,7 @@ class WindowMotion {
      */
     fun isSettled(): Boolean {
         if (rows().all { it.settled() }) return true
-        val tw = mid.w.target
+        val tw = mid.w.target * sizeFactor
         val th = tw * mid.ratio.target
         val l = mid.cx.target - tw / 2.0
         val t = mid.cy.target - th / 2.0

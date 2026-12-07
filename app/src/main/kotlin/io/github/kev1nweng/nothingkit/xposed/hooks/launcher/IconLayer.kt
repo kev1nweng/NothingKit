@@ -38,6 +38,7 @@ internal object IconLayer {
 
     private class Layer(val sc: SurfaceControl, val bitmap: Bitmap, val boxPx: Float, val heightPx: Float) {
         var root: View? = null
+        var icon: View? = null
         var placedBase: SurfaceControl? = null
         var placedAnchor: SurfaceControl? = null
         var landing = false
@@ -67,8 +68,11 @@ internal object IconLayer {
     }
 
     /** [fiv] flies with a sink flight: its layer is made now, before the view would draw. */
-    fun claim(fiv: View) {
-        if (!layers.containsKey(fiv)) create(fiv)
+    fun claim(fiv: View, closing: Boolean) {
+        if (layers.containsKey(fiv)) return
+        val l = create(fiv) ?: return
+        // Closing: the icon's label stays hidden until the window has landed ([IconHandover]).
+        if (closing) l.icon?.let(IconHandover::hideLabel)
     }
 
     /** [fiv]'s icon is ours (its layer exists). */
@@ -149,6 +153,7 @@ internal object IconLayer {
         }
         val l = Layer(sc, bitmap, b.toFloat(), h.toFloat())
         l.root = root
+        l.icon = original
         layers[fiv] = l
         fiv.addOnAttachStateChangeListener(detach)
         LauncherTrace.write("W icon layer for ${original.javaClass.simpleName} ${b}x$h adaptive=${drawable is AdaptiveIconDrawable}")
@@ -204,6 +209,8 @@ internal object IconLayer {
         val l = layers[fiv] ?: return false
         if (l.landing) return true
         l.landing = true
+        // The icon is shown in the launcher's next frame: placed where the layer is from it on.
+        l.icon?.let { runCatching { IconHandover.begin(fiv, it) } }
         val root = l.root?.takeIf { it.isAttachedToWindow }
         val attached = root?.rootSurfaceControl
         var ran = false
@@ -242,6 +249,7 @@ internal object IconLayer {
         override fun onViewAttachedToWindow(v: View) {}
         override fun onViewDetachedFromWindow(v: View) {
             val l = layers[v] ?: return
+            l.icon?.let(IconHandover::restore)
             if (!l.landing) {
                 runCatching { if (l.sc.isValid) SurfaceControl.Transaction().use { it.setVisibility(l.sc, false).apply() } }
             }
