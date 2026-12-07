@@ -39,11 +39,8 @@ import kotlin.math.pow
  * - After a card is dismissed in recents, the others close the gap with a spring chain
  *   (`RecentsDismissUtils.buildDismissReflowSpringAnimationChain`): a driver spring, and one spring
  *   per card that chases the one before it. Chasing compounds the curves into a soft start, so
- *   each spring instead goes straight to the chain's final translation on its own easeOutExpo;
- *   each card still starts a frame after its leader. A new touch on recents calls
- *   `SpringSet.speedUpSpringsToEnd` (stiffness 100000) so the layout settles before the next
- *   drag; those springs are handed back to the physics then, or rapid dismisses relayout the
- *   cards mid-animation.
+ *   each spring instead goes straight to the chain's final translation, started by its leader's
+ *   first frame, on the system spring set as its own force (no per-frame hook: [hookRecentsReflow]).
  * - Home → recents (swipe up and hold from home, or the recents key) is an atomic state change
  *   (NORMAL / HINT_STATE → OVERVIEW, 500ms), configured in
  *   `RecentsAtomicAnimationFactory.prepareForAtomicAnimation`: it runs [DURATION_MS] with every
@@ -288,13 +285,11 @@ object LauncherAnimExpoHook : Hook {
         if (android.os.SystemClock.uptimeMillis() <= momentumUntil) releaseRate else 0f
 
     /**
-     * An androidx spring we drive; [timed] is set on its first step. With [fixedTarget] the
-     * spring's own (moving) final position is ignored. [background]: Nothing's launch / home zoom,
+     * An androidx spring we drive; [timed] is set on its first step. [background]: Nothing's launch / home zoom,
      * fade and depth, drawn by the launcher ([Timed.lead]), on the window's curve.
      */
     private class Slot(
         val rebase: Boolean,
-        val fixedTarget: Float? = null,
         val background: Boolean = false,
         val window: Boolean = false,
         val home: HomeKind? = null,
@@ -335,11 +330,6 @@ object LauncherAnimExpoHook : Hook {
                 startVelocity = velocity)
         }
         if (slot.fade) return Timed(slot.from ?: current, target, rebase = false, soft = false, lead = true, fade = true)
-        if (!slot.window && !slot.background) {
-            // Recents reflow: the dismiss's own motion carries on.
-            if (springs()) return Timed(current, target, slot.rebase, soft = false, lead = false, ios = IOS_SYSTEM, startVelocity = velocity)
-            return Timed(current, target, slot.rebase, soft = false, lead = false)
-        }
         val momentum = android.os.SystemClock.uptimeMillis() <= momentumUntil
         val rate = when {
             slot.release != null -> slot.release
@@ -351,22 +341,12 @@ object LauncherAnimExpoHook : Hook {
     }
 
     /**
-     * androidx springs we drive: RectFSpringAnim's (which restart the curve on a real retarget)
-     * and recents reflow springs.
+     * androidx springs we drive: RectFSpringAnim's (which restart the curve on a real retarget),
+     * Nothing's home-screen fade and its depth.
      */
     private val driven = Collections.synchronizedMap(WeakHashMap<Any, Slot>())
 
-    /**
-     * Recents reflow springs that reached the chain's final translation. Their leader, still
-     * moving, keeps calling `animateToFinalPosition` with its own value, which would restart them
-     * (on the stock physics, since they're no longer driven): each restart ends the spring again,
-     * and `SpringSet` counts every end (its count went negative), so the set ended, and the cards
-     * were relaid out, while springs still ran; their later writes left every card one place off
-     * the layout (touches then dismissed the task next to the one shown). Such calls are dropped.
-     */
-    private val settledReflow = Collections.synchronizedMap(WeakHashMap<Any, Unit>())
-
-    /** The chain's final translation while Nothing builds a recents reflow chain. Main thread. */
+    /** The chain's final translation while Nothing builds a recents reflow chain ([hookRecentsReflow]). Main thread. */
     private var buildingReflow: Float? = null
 
     /** Async-engine spring holders (`z8.m`), all of which belong to window animations. */
@@ -734,7 +714,7 @@ object LauncherAnimExpoHook : Hook {
                 setFinal.invoke(f, p)
                 pending.setFloat(anim, Float.MAX_VALUE)
             }
-            var target = slot.fixedTarget ?: finalField?.getDouble(f)?.toFloat() ?: getFinal.invoke(f) as Float
+            var target = finalField?.getDouble(f)?.toFloat() ?: getFinal.invoke(f) as Float
             // iOS dims the home screen behind an app to 0.95, not Nothing's 0.5.
             if (slot.home == HomeKind.FADE && FluidWindowHook.active && target < 0.999f) target = IOS_HOME_ALPHA
             val current = value.getFloat(anim)
@@ -744,7 +724,6 @@ object LauncherAnimExpoHook : Hook {
             velocity.setFloat(anim, timed.velocity)
             if (timed.done) {
                 driven.remove(anim)
-                if (slot.fixedTarget != null) settledReflow[anim] = Unit
                 true
             } else {
                 false
@@ -1029,44 +1008,78 @@ object LauncherAnimExpoHook : Hook {
         }
     }
 
+    /**
+     * Recents reflow after a dismiss (M6, plan §5.6): each card's spring gets the system spring
+     * ([IOS_SYSTEM], critically damped) as its force, and goes straight to the chain's final
+     * translation from its leader's first frame instead of chasing the leader (chasing compounded
+     * the curves into a soft start). Nothing's own springs keep running, so `SpringSet` sees each
+     * end once and relays out when they are all done; no per-frame hook on androidx is needed.
+     */
     private fun hookRecentsReflow(ctx: HookContext) {
         val utils = ctx.findClass("com.android.quickstep.views.RecentsDismissUtils")
         val spring = ctx.findClass("androidx.dynamicanimation.animation.SpringAnimation")
+        val dynamic = spring.superclass
+        val listenerType = ctx.findClass("androidx.dynamicanimation.animation.DynamicAnimation\$OnAnimationUpdateListener")
+        val animateTo = spring.getMethod("animateToFinalPosition", Float::class.javaPrimitiveType)
+        val forceClass = ctx.findClass("androidx.dynamicanimation.animation.SpringForce")
+        val setStiffness = forceClass.getMethod("setStiffness", Float::class.javaPrimitiveType)
+        val setDamping = forceClass.getMethod("setDampingRatio", Float::class.javaPrimitiveType)
+        val omega = 2.0 * Math.PI / IOS_SYSTEM.response
+        val stiffness = (omega * omega).toFloat()
+        // createExpressiveGridReflowSpringForce(finalPosition): the reflow chain's and the grid end's.
+        val force = utils.declaredMethods.single { it.name == "createExpressiveGridReflowSpringForce" && it.parameterCount == 1 && !it.isBridge }
+        ctx.module.hook(force).intercept { chain ->
+            val f = chain.proceed() ?: return@intercept null
+            runCatching {
+                setStiffness.invoke(f, stiffness)
+                setDamping.invoke(f, IOS_SYSTEM.damping.toFloat())
+                LauncherTrace.write("reflow force ${chain.getArg(0)} stiffness $stiffness")
+            }.onFailure { ctx.logError("Recents reflow keeps Nothing's spring", it) }
+            f
+        }
+        runCatching { ctx.deoptimize(force) }
         // buildDismissReflowSpringAnimationChain(tasks, translation, driver, springSet, sliding)
         val chainBuilder = utils.declaredMethods.single {
             it.name == "buildDismissReflowSpringAnimationChain" && it.parameterCount == 5
         }
         ctx.module.hook(chainBuilder).intercept { chain ->
-            val translation = chain.getArg(1) as Float
-            chain.getArg(2)?.let { driven[it] = Slot(rebase = false, fixedTarget = translation) }
-            buildingReflow = translation
+            buildingReflow = chain.getArg(1) as Float
             try {
                 chain.proceed()
             } finally {
                 buildingReflow = null
             }
         }
-        // A new touch snaps running reflows to the end with a very stiff spring; let it.
-        val springSet = ctx.findClass("com.android.quickstep.views.RecentsDismissUtils\$SpringSet")
-        val trackedSprings = springSet.getDeclaredField("trackedSprings").apply { isAccessible = true }
-        val speedUp = springSet.getDeclaredMethod("speedUpSpringsToEnd")
-        ctx.deoptimize(speedUp)
-        ctx.findClassOrNull("com.android.launcher3.uioverrides.touchcontrollers.TaskViewDismissTouchController")
-            ?.declaredMethods?.filter { it.name == "onControllerInterceptTouchEvent" }?.forEach { ctx.deoptimize(it) }
-        ctx.module.hook(speedUp).intercept { chain ->
-            (trackedSprings.get(chain.thisObject) as? Collection<*>)?.forEach { driven.remove(it) }
-            chain.proceed()
-        }
-        // A settled reflow spring stays where it is (see [settledReflow]).
-        val animateTo = spring.getDeclaredMethod("animateToFinalPosition", Float::class.javaPrimitiveType)
-        ctx.module.hook(animateTo).intercept { chain ->
-            if (settledReflow.containsKey(chain.thisObject)) null else chain.proceed()
-        }
-        // Every spring given a SpringForce while the chain is built is a per-card reflow spring.
-        val setSpring = spring.declaredMethods.single { it.name == "setSpring" && it.parameterCount == 1 }
-        ctx.module.hook(setSpring).intercept { chain ->
-            buildingReflow?.let { driven[chain.thisObject] = Slot(rebase = false, fixedTarget = it) }
-            chain.proceed()
+        // While the chain is built, a leader's "follower.animateToFinalPosition(my value)" listener
+        // (a lambda holding only the follower) becomes a one-shot start toward the final translation.
+        val add = dynamic.getMethod("addUpdateListener", listenerType)
+        ctx.module.hook(add).intercept { chain ->
+            val final = buildingReflow ?: return@intercept chain.proceed()
+            val listener = chain.getArg(0) ?: return@intercept chain.proceed()
+            val fields = listener.javaClass.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            val follower = fields.singleOrNull()?.takeIf { spring.isAssignableFrom(it.type) }
+                ?.apply { isAccessible = true }?.get(listener)
+            if (follower == null || follower === chain.thisObject) return@intercept chain.proceed()
+            var started = false
+            val once = java.lang.reflect.Proxy.newProxyInstance(listenerType.classLoader, arrayOf(listenerType)) { proxy, m, a ->
+                when (m.name) {
+                    "onAnimationUpdate" -> {
+                        if (!started) {
+                            started = true
+                            LauncherTrace.write("reflow card started toward $final")
+                            runCatching { animateTo.invoke(follower, final) }.onFailure { ctx.logError("Recents reflow card not started", it) }
+                        }
+                        null
+                    }
+                    "equals" -> proxy === a?.get(0)
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "NothingKit reflow start"
+                    else -> null
+                }
+            }
+            val args = chain.args.toTypedArray()
+            args[0] = once
+            chain.proceed(args)
         }
     }
 

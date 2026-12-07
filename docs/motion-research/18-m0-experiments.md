@@ -435,3 +435,13 @@ smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时
 适配层 `CardsRise`：两张属性的 setter 上记宿主值（账本）、叠加上浮写入（缩放 × (1 − 0.0242 r)，平移 + 3dp × r × 方向系数，竖屏向上）；上浮不为零时经属性读回宿主值，避免被宿主读进去再写回。帧驱动在上浮变化时用账本值重写一次并 `redrawLiveTile()`（只写平移时活动卡片的窗口不跟，M0 #18）。宿主在同一帧的写入、结尾的非动画 `goToState(OVERVIEW)` 都经过同一个 setter，自然叠加。
 
 **真机**（默认路径）：四条路径都播，峰值组合缩放 0.976–0.978、上移 9px，约 0.5s 内回到 1/0；录屏逐帧看活动卡片窗口始终在卡片框内。原生的 P1 只有 2px，现在每条路径都按 P2 的幅度，留到 M7 由你调。
+
+## M6 第二步：重排不再拦 androidx 的逐帧
+
+原来的重排补丁：链上每根弹簧登记进 `driven`，由全局的 `updateValueAndVelocity` 钩子按 `Timed` 驱动到链的终点；终点到了以后，领头者还在动，每帧对它 `animateToFinalPosition`，于是又加了全局的 `animateToFinalPosition` 钩子丢掉这些调用（`settledReflow`，否则 `SpringSet` 数到两次结束、提前重新布局，卡片错一格）。
+
+现在：`createExpressiveGridReflowSpringForce` 返回的力直接改成系统弹簧（临界阻尼，刚度 546，= `IOS_SYSTEM`）；建链期间（`buildDismissReflowSpringAnimationChain` 里）`addUpdateListener` 收到的"跟随者追领头者"监听（只捕获一个 `SpringAnimation` 且不是被加的那根）换成一次性的：领头者第一帧时让跟随者奔向终点，之后不再碰它。弹簧仍是 Nothing 自己的，`SpringSet` 每根只数一次结束。删掉了 `settledReflow`、`animateToFinalPosition` 和 `setSpring` 两个钩子、`speedUpSpringsToEnd` 的钩子和去优化、`Slot.fixedTarget` 和 `Timed` 的重排分支。不开 Fluid 时重排原来是 500ms easeOutExpo，现在也是系统弹簧。
+
+真机（只消除自己开的测试应用：设置、Files、录音机）：单张消除、280ms 内连续消除两张，消掉的都是该消的，之后排布正确（uiautomator 看 bounds），点中间卡片打开的就是它；trace 里三根弹簧的刚度都是 546，两张跟随卡片各启动一次。链上的卡片在同一帧启动（AnimationHandler 本帧就处理新加入的动画），原来写的"晚领头者一帧"差 8ms，看不出。
+
+补测进入多任务的路径：P4b（桌面停顿后继续上推，宿主阻力在上浮回落时接上，叠加正常）、P3c（抽屉里按多任务键）、P7（快速切换后停顿）都上浮一次，无错误。
