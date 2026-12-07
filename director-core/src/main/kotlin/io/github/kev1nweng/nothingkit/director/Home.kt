@@ -535,8 +535,12 @@ class Home(val director: Director, val journal: Journal? = null) {
         /** Out quicker (95% ≈ 150ms): content waits for it before the icons may return. */
         val TIP_OUT = Spring(0.2, 1.0)
 
-        /** Blur rising behind a launch: the window's easeOutExpo tween it followed as depth (current feel, §9). */
-        val BLUR_IN = Timed(0.5, Easings.EaseOutExpo)
+        /**
+         * Blur rising behind a launch: a smoothstep over 500ms (10% at 100ms, half at 250ms) while the
+         * window grows from the icon. The window's easeOutExpo, which the depth followed, was 75%
+         * blurred at 100ms, before the window had left the icon: too early on the phone.
+         */
+        val BLUR_IN = Timed(0.5, Easings.Smoothstep)
 
         /**
          * Blur clearing at home: an easeOut over 350ms (half gone at ≈70ms). A smoothstep, timed with
