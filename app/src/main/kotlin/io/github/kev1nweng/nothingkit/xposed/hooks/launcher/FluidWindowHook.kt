@@ -83,6 +83,10 @@ object FluidWindowHook : Hook {
         var slotIconW = 0f
         val slotTarget = RectF()
 
+        /** M5 step 6: what this flight last put on screen (an interrupted launch's seam starts there). */
+        val last = LastFrame()
+        var hasLast = false
+
         /** M5 sink: the window's leash (one app target), found in the listeners at the first frame. */
         var leash: SurfaceControl? = null
         var leashLooked = false
@@ -171,6 +175,7 @@ object FluidWindowHook : Hook {
     private class Pending(
         val leash: SurfaceControl, val mock: Any, val envelope: RectF, val shape: FloatArray, val sign: Float,
         val icon: SurfaceControl?, val genie: Boolean, val runner: Any?,
+        val flight: Flight? = null, val seam: Boolean = false,
     )
     private val pending = java.util.WeakHashMap<Any, ArrayList<Pending>>()
     private val ourMocks = java.util.WeakHashMap<Any, Boolean>()
@@ -517,6 +522,16 @@ object FluidWindowHook : Hook {
             val f = sinkFlight
             val leash = f?.leash
             val sc = chain.getArg(0) as? SurfaceControl
+            val sm = seam
+            val seamLeash = sm?.leash
+            if (f == null && sc != null && seamLeash != null && sameAs(sc, seamLeash)) {
+                // The interrupted launch's window under the gesture's blend ([writeSeam]).
+                val m = mockCtor.newInstance(chain.thisObject)
+                ourMocks[m] = true
+                pending.getOrPut(chain.thisObject) { ArrayList() }
+                    .add(Pending(sc, m, RectF(), FloatArray(4), 1f, null, false, null, null, seam = true))
+                return@intercept m
+            }
             if (f == null || leash == null || sc == null || !(sc === leash || runCatching { sameSurface.invoke(sc, leash) as Boolean }.getOrDefault(false))) {
                 return@intercept chain.proceed()
             }
@@ -524,7 +539,7 @@ object FluidWindowHook : Hook {
             ourMocks[m] = true
             val shape = genieShape.copyOf()
             val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
-            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive, dispatching))
+            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive, dispatching, f))
             m
         }
         // The mock keeps the caller's Matrix / Rect, which Nothing reuses for its next target in
@@ -542,7 +557,7 @@ object FluidWindowHook : Hook {
             val list = pending.remove(chain.thisObject)
             val t = chain.proceed() as SurfaceControl.Transaction
             if (list != null) {
-                for (p in list) runCatching { writeSink(t, p) }.onFailure { ctx.logError("Fluid window: sink write failed", it) }
+                for (p in list) runCatching { if (p.seam) writeSeamFromMock(t, p) else writeSink(t, p) }.onFailure { ctx.logError("Fluid window: sink write failed", it) }
             }
             t
         }
@@ -553,6 +568,19 @@ object FluidWindowHook : Hook {
         ).forEach { (cls, name) ->
             ctx.findClassOrNull(cls)?.declaredMethods?.filter { it.name == name }?.forEach { runCatching { ctx.deoptimize(it) } }
         }
+        // The gesture's leash after an interrupted launch starts from the snapshot.
+        runCatching {
+            val helper = ctx.findClass("com.android.quickstep.utils.TransitionSmoothHelper")
+            val start = helper.declaredMethods.single {
+                it.name == "buildStartTransaction" && it.parameterCount == 4 && it.parameterTypes[0] == SurfaceControl.Transaction::class.java
+            }
+            ctx.module.hook(start).intercept { chain ->
+                val result = chain.proceed()
+                runCatching { seamStart(chain.getArg(0) as SurfaceControl.Transaction, chain.getArg(1) as Array<*>) }
+                    .onFailure { ctx.logError("Fluid window: seam start failed", it) }
+                result
+            }
+        }.onFailure { ctx.logError("Fluid window: no seam start", it) }
         sinkOn = true
         LauncherTrace.write("W sink on")
         IconLayer.install(ctx)
@@ -592,13 +620,9 @@ object FluidWindowHook : Hook {
         val ty = e.top
         sinkMatrix.setScale(sc, sc)
         sinkMatrix.postTranslate(tx, ty)
-        // Through setMatrix with Nothing's own matrix as [undeformed]: [LaunchHandoff] records it.
-        undeformed = hostMatrix
-        try {
-            txSetMatrix.invoke(t, leash, sinkMatrix, FloatArray(9))
-        } finally {
-            undeformed = null
-        }
+        // [LaunchHandoff] records this one (the matrix on screen): an interrupted launch's snapshot
+        // is ours too ([seamSwap]).
+        txSetMatrix.invoke(t, leash, sinkMatrix, FloatArray(9))
         txSetCrop.invoke(t, leash, Rect(
             0, 0,
             screen.width().toInt().coerceAtLeast(hostCrop?.right ?: 0), screen.height().toInt().coerceAtLeast(hostCrop?.bottom ?: 0),
@@ -608,6 +632,10 @@ object FluidWindowHook : Hook {
         val sign = genieSign
         p.shape.copyInto(genieShape)
         genieSign = p.sign
+        if (seam != null) {
+            val fade = seamResidual(t, leash, e, radius, genieShape, genieSign)
+            if (fade < 1f && alpha >= 0f) t.setAlpha(leash, alpha * fade)
+        }
         try {
             val local = RectF((e.left - tx) / sc, (e.top - ty) / sc, (e.right - tx) / sc, (e.bottom - ty) / sc)
             if (local.right < 4096f && local.bottom < 4096f) {
@@ -615,6 +643,22 @@ object FluidWindowHook : Hook {
             }
             val clamp = ((e.width() - 2f) / e.height()).coerceIn(0f, 1f)
             val fiv = p.runner?.let { flightIcon[it] }
+            p.flight?.let { f ->
+                val l = f.last
+                sinkMatrix.getValues(l.cover)
+                l.cropW = screen.width().toInt().coerceAtLeast(hostCrop?.right ?: 0)
+                l.cropH = screen.height().toInt().coerceAtLeast(hostCrop?.bottom ?: 0)
+                l.mask.set(local)
+                p.shape.copyInto(l.shape)
+                l.sign = p.sign
+                l.radius = radius / sc
+                l.alpha = if (alpha >= 0f) alpha else 1f
+                l.fiv = fiv
+                l.iconAlpha = fiv?.alpha ?: 0f
+                l.nanos = System.nanoTime()
+                f.hasLast = true
+                if (f.opening) lastOpen = f
+            }
             val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, fiv.alpha) else null
             if (placed != null) {
                 // In the icon layer's own px (its matrix is a uniform scale and a translation).
@@ -628,6 +672,208 @@ object FluidWindowHook : Hook {
             shape.copyInto(genieShape)
             genieSign = sign
         }
+    }
+
+    /** A sink flight's window as last written: cover matrix, crop, genie (layer px), alpha, icon. */
+    private class LastFrame {
+        val cover = FloatArray(9)
+        var cropW = 0
+        var cropH = 0
+        val mask = RectF()
+        val shape = FloatArray(4)
+        var sign = 1f
+        var radius = 0f
+        var alpha = 1f
+        var fiv: android.view.View? = null
+        var iconAlpha = 0f
+        var nanos = 0L
+
+        fun copy() = LastFrame().also {
+            cover.copyInto(it.cover); it.cropW = cropW; it.cropH = cropH; it.mask.set(mask); shape.copyInto(it.shape)
+            it.sign = sign; it.radius = radius; it.alpha = alpha; it.fiv = fiv; it.iconAlpha = iconAlpha; it.nanos = nanos
+        }
+    }
+
+    /**
+     * M5 step 6 (plan §5.1, "the seam"): a swipe up interrupting a launch. Nothing stores the
+     * launch window's last transform ([seamSwap] makes it the one on screen: our cover matrix, not
+     * Nothing's mapping of the genie's rect, which drew the window at the rect's size), starts the
+     * gesture's leash from it (`TransitionSmoothHelper.buildStartTransaction`) and blends it into
+     * the gesture's transform ([LaunchHandoff]). Over that blend ([p], the handoff's progress) the
+     * window keeps the launch's genie, alpha and icon, easing into the host's plain rect: the
+     * mask from the launch's rect to the host's crop, the rows to the full width, the alpha to the
+     * host's, the icon (handed over by [IconLayer] instead of hidden) out.
+     */
+    private class Seam(val taskId: Int, val last: LastFrame) {
+        var leash: SurfaceControl? = null
+        var icon: Any? = null
+        var p = 0f
+        val startNanos = System.nanoTime()
+
+        /** A flight has the window now: only the residual ([seamResidual]). */
+        var flightOwned = false
+    }
+
+    private var lastOpen: Flight? = null
+    private var seam: Seam? = null
+
+    private fun sameAs(a: SurfaceControl, b: SurfaceControl) =
+        a === b || runCatching { sameSurface.invoke(a, b) as Boolean }.getOrDefault(false)
+
+    /** `TransitionSmoothHelper.putData` args (taskId, matrix, crop, radius, scale): ours, if a sink launch was just on screen. */
+    fun seamSwap(args: Array<Any?>) {
+        if (!sinkOn) return
+        val f = lastOpen ?: return
+        lastOpen = null
+        // Nothing stores the snapshot at the end of every launch: a seam only for one cut short.
+        if (f.ending || !f.hasLast || System.nanoTime() - f.last.nanos > SEAM_FRESH_NANOS) return
+        val l = f.last.copy()
+        endSeam("replaced", clearLeash = true)
+        val taskId = args[0] as? Int ?: return
+        seam = Seam(taskId, l)
+        args[1] = android.graphics.Matrix().apply { setValues(l.cover) }
+        args[2] = Rect(0, 0, l.cropW, l.cropH)
+        // The layer's own corners: the genie rounds the window ([writeSeam]).
+        args[3] = 0f
+        args[4] = l.cover[0]
+        LauncherTrace.write("W seam from a launch: scale ${l.cover[0]} mask ${l.mask} alpha ${l.alpha} icon ${l.iconAlpha}")
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (seam != null && System.nanoTime() - (seam?.startNanos ?: 0L) > SEAM_MAX_NANOS) endSeam("late", clearLeash = true)
+        }, SEAM_MAX_NANOS / 1_000_000L + 50L)
+    }
+
+    /** [fiv]'s launch was interrupted: its icon layer fades out under the seam instead of hiding. */
+    fun seamAdopt(fiv: android.view.View): Boolean {
+        val s = seam ?: return false
+        if (s.icon != null || s.last.fiv !== fiv) return false
+        s.icon = IconLayer.orphan(fiv)
+        return s.icon != null
+    }
+
+    /** The handoff's blend progress (0 → 1, the release spring's). */
+    fun seamProgress(p: Float) {
+        seam?.p = p
+    }
+
+    /** The gesture's leash starts from the snapshot: the launch's look with it. */
+    private fun seamStart(t: SurfaceControl.Transaction, targets: Array<*>) {
+        val s = seam ?: return
+        for (target in targets) {
+            if (target == null || targetMode(target) != MODE_CLOSING) continue
+            val info = remoteTarget.getField("taskInfo").get(target) ?: continue
+            if (info.javaClass.getField("taskId").getInt(info) != s.taskId) continue
+            val leash = targetLeash(target) ?: continue
+            s.leash = leash
+            writeSeam(t, leash, s.last.cover, Rect(0, 0, s.last.cropW, s.last.cropH), 1f, 0f)
+            LauncherTrace.write("W seam takes the gesture's leash")
+            return
+        }
+    }
+
+    private fun writeSeamFromMock(t: SurfaceControl.Transaction, p: Pending) {
+        val leash = p.leash
+        if (!leash.isValid) return
+        val hostMatrix = mockMatrix.get(p.mock) as? android.graphics.Matrix
+        val hostCrop = mockCrop.get(p.mock) as? Rect
+        val alpha = mockAlpha.getFloat(p.mock)
+        val radius = mockRadius.getFloat(p.mock)
+        // Nothing's values as it wrote them, then ours over them.
+        if (hostMatrix != null) txSetMatrix.invoke(t, leash, hostMatrix, FloatArray(9))
+        if (hostCrop != null) txSetCrop.invoke(t, leash, hostCrop)
+        if (radius >= 0f) setCornerRadius.invoke(t, leash, radius)
+        if (alpha >= 0f) t.setAlpha(leash, alpha)
+        val values = FloatArray(9)
+        if (hostMatrix != null) hostMatrix.getValues(values) else android.graphics.Matrix().getValues(values)
+        writeSeam(t, leash, values, hostCrop ?: Rect(0, 0, seam?.last?.cropW ?: 0, seam?.last?.cropH ?: 0),
+            if (alpha >= 0f) alpha else 1f, radius.coerceAtLeast(0f))
+    }
+
+    /**
+     * The seam's frame at its progress over the host's [matrix] (values), [crop], [alpha] and
+     * corner [radius] (layer px): ends (genie cleared, icon gone) once the blend is done.
+     */
+    private fun writeSeam(t: SurfaceControl.Transaction, leash: SurfaceControl, matrix: FloatArray, crop: Rect, alpha: Float, radius: Float) {
+        val s = seam ?: return
+        val main = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        val q = seamQ(s)
+        if (q >= 1f || crop.isEmpty) {
+            if (!main) return
+            endSeam("done", clearLeash = false, t = t)
+            if (stretched.remove(leash) && leash.isValid) clearGenie(t, leash)
+            return
+        }
+        val l = s.last
+        fun mix(a: Float, b: Float) = a + (b - a) * q
+        t.setAlpha(leash, mix(l.alpha, alpha))
+        val mask = RectF(mix(l.mask.left, crop.left.toFloat()), mix(l.mask.top, crop.top.toFloat()),
+            mix(l.mask.right, crop.right.toFloat()), mix(l.mask.bottom, crop.bottom.toFloat()))
+        val r = mix(l.radius, radius)
+        val shape = FloatArray(4) { i -> mix(l.shape[i], if (i % 2 == 0) 1f else 0f) }
+        if (mask.right < 4096f && mask.bottom < 4096f) {
+            putGenie(t, leash, mask, 1f, r.roundToInt().coerceIn(0, MAX_LOCAL_RADIUS), shape = shape, sign = l.sign, track = main)
+            if (!main) android.os.Handler(android.os.Looper.getMainLooper()).post { stretched.add(leash) }
+        }
+        val icon = s.icon ?: return
+        // The rect on screen: the host's matrix is a uniform scale and a translation.
+        val k = matrix[android.graphics.Matrix.MSCALE_X]
+        val tx = matrix[android.graphics.Matrix.MTRANS_X]
+        val ty = matrix[android.graphics.Matrix.MTRANS_Y]
+        val e = RectF(tx + mask.left * k, ty + mask.top * k, tx + mask.right * k, ty + mask.bottom * k)
+        placeSeamIcon(t, icon, e, r * k, l.iconAlpha * (1f - q), shape, l.sign, main)
+    }
+
+    private fun placeSeamIcon(
+        t: SurfaceControl.Transaction, icon: Any, e: RectF, radiusPx: Float, alpha: Float, shape: FloatArray, sign: Float, main: Boolean,
+    ) {
+        val placed = IconLayer.placeOrphan(t, icon, e, iconInset, alpha) ?: return
+        val pk = placed.scale
+        val il = RectF((e.left - placed.left) / pk, (e.top - placed.top) / pk, (e.right - placed.left) / pk, (e.bottom - placed.top) / pk)
+        putGenie(t, placed.sc, il, 1f, (radiusPx / pk).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS),
+            ((e.width() - 2f) / e.height()).coerceIn(0f, 1f), shape = shape, sign = sign, track = main)
+    }
+
+    /** The seam's progress: the handoff's blend, or its spring by time once a flight has the window. */
+    private fun seamQ(s: Seam): Float =
+        maxOf(s.p, seamSpring.progress((System.nanoTime() - s.startNanos) / 1e9f)).coerceIn(0f, 1f)
+
+    private val seamSpring = io.github.kev1nweng.nothingkit.xposed.util.ReleaseSpring(0f)
+
+    /**
+     * A flight took the window before the seam's blend ended (released mid-blend): what is left
+     * of the seam (alpha, the rows' narrowing, the icon) keeps fading over the flight's frames.
+     */
+    private fun seamResidual(t: SurfaceControl.Transaction, leash: SurfaceControl, e: RectF, radiusPx: Float, shape: FloatArray, sign: Float): Float {
+        val s = seam ?: return 1f
+        val sl = s.leash ?: return 1f
+        if (!s.flightOwned || !sameAs(sl, leash)) return 1f
+        val q = seamQ(s)
+        if (q >= 1f) {
+            endSeam("settled under a flight", clearLeash = false, t = t)
+            return 1f
+        }
+        val l = s.last
+        for (i in 0 until 4) shape[i] += (l.shape[i] - (if (i % 2 == 0) 1f else 0f)) * (1f - q)
+        s.icon?.let { placeSeamIcon(t, it, e, radiusPx, l.iconAlpha * (1f - q), shape, sign, true) }
+        return l.alpha + (1f - l.alpha) * q
+    }
+
+    /** The seam ends: its icon layer goes (in [t], or applied now), and the window's genie if [clearLeash]. */
+    private fun endSeam(reason: String, clearLeash: Boolean, t: SurfaceControl.Transaction? = null) {
+        val s = seam ?: return
+        seam = null
+        val tx = t ?: SurfaceControl.Transaction()
+        s.icon?.let { IconLayer.releaseOrphan(tx, it) }
+        val leash = s.leash
+        if (clearLeash && leash != null && leash.isValid && stretched.remove(leash)) clearGenie(tx, leash)
+        if (t == null) tx.apply()
+        LauncherTrace.write("W seam ended ($reason) at ${"%.2f".format(s.p)} after ${(System.nanoTime() - s.startNanos) / 1_000_000}ms")
+    }
+
+    /** Whether [sc] is drawn by the seam (its genie stays until the seam ends). */
+    private fun seamSurface(sc: SurfaceControl): Boolean {
+        val s = seam ?: return false
+        val leash = s.leash
+        return (leash != null && sameAs(sc, leash)) || (s.icon != null && IconLayer.orphanSurface(s.icon) === sc)
     }
 
     /** The single app window [self]'s listeners move (null: none, or several, e.g. split). */
@@ -991,6 +1237,9 @@ object FluidWindowHook : Hook {
                 LauncherTrace.write("W sink ${if (f.leash != null) "takes" else "skips"} ${if (f.opening) "an open" else "a close"}")
             }
             sinkFlight = f.takeIf { it.leash != null }
+            // A flight of the window takes over from the seam (its frames write the genie; the
+            // seam's remainder fades over them).
+            seam?.let { s -> if (sinkFlight != null && !s.flightOwned) { s.flightOwned = true; LauncherTrace.write("W seam under a flight at ${"%.2f".format(seamQ(s))}") } }
         }
         try {
             dispatching = self
@@ -1055,17 +1304,21 @@ object FluidWindowHook : Hook {
      * for the row blend leaning to the bottom), unused, the rect with the corner radius packed
      * above 4096 into right.
      */
-    private fun putGenie(t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int, clamp: Float = -1f) {
+    private fun putGenie(
+        t: SurfaceControl.Transaction, sc: SurfaceControl, e: RectF, k: Float, radius: Int, clamp: Float = -1f,
+        shape: FloatArray = genieShape, sign: Float = genieSign, track: Boolean = true,
+    ) {
         if (!sc.isValid) return
         val m = when {
-            clamp >= 0f -> (if (genieSign > 0f) 2000f else 3000f) + clamp
-            genieSign > 0f -> k
+            clamp >= 0f -> (if (sign > 0f) 2000f else 3000f) + clamp
+            sign > 0f -> k
             else -> k + 1000f
         }
         setStretch.invoke(
-            t, sc, genieShape[0], genieShape[2], genieShape[1] + 10f, genieShape[3] + 10f,
+            t, sc, shape[0], shape[2], shape[1] + 10f, shape[3] + 10f,
             -m, 1f, e.left, e.top, e.right + 4096f * radius, e.bottom,
         )
+        if (!track) return
         stretched.add(sc)
         setThisFrame.add(sc)
     }
@@ -1118,6 +1371,12 @@ object FluidWindowHook : Hook {
      */
     private const val DEFORM = false
 
+    /** A launch's last frame older than this has no seam (it stood still or ended). */
+    private const val SEAM_FRESH_NANOS = 100_000_000L
+
+    /** A seam still on after this ends on its own (the blend never finished). */
+    private const val SEAM_MAX_NANOS = 1_500_000_000L
+
     /** Corner radius packed above 4096 in the layer's own px: 1023 keeps right within ¼ px. */
     private const val MAX_LOCAL_RADIUS = 1023
 
@@ -1147,7 +1406,7 @@ object FluidWindowHook : Hook {
         if (running.isNotEmpty() || stretched.isEmpty()) return
         val t = SurfaceControl.Transaction()
         // A lifted icon keeps its mask until its layer hides ([clearStretch]).
-        for (sc in stretched) if (sc.isValid && !LaunchIconLift.isLifted(sc)) clearGenie(t, sc)
+        for (sc in stretched) if (sc.isValid && !LaunchIconLift.isLifted(sc) && !seamSurface(sc)) clearGenie(t, sc)
         t.apply()
         // Kept in [stretched]: the last frame's transaction (with the genie at the old rect) may
         // still be waiting for the launcher's next draw and land after this one, leaving the

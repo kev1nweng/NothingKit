@@ -82,7 +82,10 @@ internal object LaunchHandoff {
             helper.getMethod("putData", Int::class.javaPrimitiveType, Matrix::class.java, Rect::class.java,
                 Float::class.javaPrimitiveType, Float::class.javaPrimitiveType),
         ).intercept { chain ->
-            val result = chain.proceed()
+            // A fluid window's snapshot is the window on screen, not Nothing's mapping of its rect.
+            val args = chain.args.toTypedArray()
+            runCatching { FluidWindowHook.seamSwap(args) }.onFailure { ctx.logError("Fluid window: seam unavailable", it) }
+            val result = chain.proceed(args)
             runCatching {
                 val data = getData.invoke(null, chain.getArg(0) as Int) ?: return@runCatching
                 val m = FloatArray(9).also { (getMatrix.invoke(data) as Matrix).getValues(it) }
@@ -124,6 +127,7 @@ internal object LaunchHandoff {
                 )
             }
             val p = if (f >= 1f) 1f else release.progress(sec).coerceIn(0f, 1f)
+            FluidWindowHook.seamProgress(p)
             val args = chain.args.toTypedArray()
             args[0] = p
             val result = chain.proceed(args)

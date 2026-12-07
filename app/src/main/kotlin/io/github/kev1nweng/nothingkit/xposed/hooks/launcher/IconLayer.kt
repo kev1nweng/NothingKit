@@ -88,8 +88,13 @@ internal object IconLayer {
     fun place(t: SurfaceControl.Transaction, fiv: View, e: RectF, inset: Float, alpha: Float): Placed? {
         if (e.width() <= 1f || e.height() <= 1f) return null
         val l = layers[fiv] ?: create(fiv) ?: return null
+        return placeLayer(t, l, e, inset, alpha)
+    }
+
+    private fun placeLayer(t: SurfaceControl.Transaction, l: Layer, e: RectF, inset: Float, alpha: Float): Placed? {
+        if (e.width() <= 1f || e.height() <= 1f) return null
         if (!l.sc.isValid || l.landing) return null
-        if (!anchor(t, l, fiv)) return null
+        if (!anchor(t, l)) return null
         val box = e.width() / (1f - 2f * inset)
         val k = box / l.boxPx
         val left = e.left - inset * box
@@ -108,7 +113,7 @@ internal object IconLayer {
     class Placed(val sc: SurfaceControl, val scale: Float, val left: Float, val top: Float)
 
     /** On top of the launcher window's content: above the blur's anchor while it is there. */
-    private fun anchor(t: SurfaceControl.Transaction, l: Layer, fiv: View): Boolean {
+    private fun anchor(t: SurfaceControl.Transaction, l: Layer): Boolean {
         val lift = LauncherBlurGate.liftTarget()
         val base: SurfaceControl
         val anchor: SurfaceControl?
@@ -116,7 +121,7 @@ internal object IconLayer {
             base = lift.first
             anchor = lift.second
         } else {
-            base = rootSurface(fiv) ?: return false
+            base = l.root?.let(::rootSurface) ?: return false
             anchor = null
         }
         if (!base.isValid) return false
@@ -206,6 +211,8 @@ internal object IconLayer {
      * finish) runs once SurfaceFlinger applied that, or after [LAND_TIMEOUT_MS].
      */
     fun land(fiv: View, done: () -> Unit): Boolean {
+        // An interrupted launch: the seam fades the layer out with the window's blend.
+        if (FluidWindowHook.seamAdopt(fiv)) return false
         val l = layers[fiv] ?: return false
         if (l.landing) return true
         l.landing = true
@@ -233,6 +240,32 @@ internal object IconLayer {
         root.invalidate()
         root.postDelayed(run, LAND_TIMEOUT_MS)
         return true
+    }
+
+    /** [fiv]'s layer, no longer its (the seam places and releases it): a token, null if none. */
+    fun orphan(fiv: View): Any? {
+        val l = layers.remove(fiv) ?: return null
+        fiv.removeOnAttachStateChangeListener(detach)
+        return l
+    }
+
+    fun placeOrphan(t: SurfaceControl.Transaction, token: Any, e: RectF, inset: Float, alpha: Float): Placed? =
+        (token as? Layer)?.let { placeLayer(t, it, e, inset, alpha) }
+
+    fun orphanSurface(token: Any?): SurfaceControl? = (token as? Layer)?.sc
+
+    /** Hidden and removed in [t]; freed once that is surely applied. */
+    fun releaseOrphan(t: SurfaceControl.Transaction, token: Any) {
+        val l = token as? Layer ?: return
+        if (l.sc.isValid) {
+            t.setVisibility(l.sc, false)
+            FluidWindowHook.clearStretch(t, l.sc)
+            t.reparent(l.sc, null)
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { l.sc.release() }
+            l.bitmap.recycle()
+        }, ORPHAN_FREE_MS)
     }
 
     private fun release(fiv: View) {
@@ -264,4 +297,5 @@ internal object IconLayer {
     private const val LAYER_INSET = -0.075f
 
     private const val LAND_TIMEOUT_MS = 100L
+    private const val ORPHAN_FREE_MS = 500L
 }
