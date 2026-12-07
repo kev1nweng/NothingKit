@@ -145,7 +145,7 @@ object FluidWindowHook : Hook {
     private var nothingScale = 1f
 
     /**
-     * M5 step 1 (trace flag `w`, with `m`; plan §5.1 "飞行"): a closing flight's leash is written by
+     * M5 steps 1–4 (trace flag `w`, with `m`; plan §5.1 "飞行"): a flight's leash (open, close, turned around) is written by
      * us. While its frame is dispatched, `SurfaceTransaction.forSurface(leash)` hands Nothing its
      * own `MockProperties`, so Nothing's writes stay there (read back as the host's values); when
      * the transaction is taken to be applied (`getTransaction`), the window's matrix, crop, genie,
@@ -157,7 +157,7 @@ object FluidWindowHook : Hook {
     /** A leash handed a mock in a transaction, with this frame's genie to write when it is applied. */
     private class Pending(
         val leash: SurfaceControl, val mock: Any, val envelope: RectF, val shape: FloatArray, val sign: Float,
-        val icon: SurfaceControl?,
+        val icon: SurfaceControl?, val genie: Boolean,
     )
     private val pending = java.util.WeakHashMap<Any, ArrayList<Pending>>()
     private lateinit var mockCtor: java.lang.reflect.Constructor<*>
@@ -166,6 +166,11 @@ object FluidWindowHook : Hook {
     private lateinit var mockMatrix: Field
     private lateinit var mockCrop: Field
     private val sinkValues = FloatArray(9)
+    private val sinkMatrix = android.graphics.Matrix()
+    private val txSetMatrix by lazy {
+        SurfaceControl.Transaction::class.java.getMethod("setMatrix", SurfaceControl::class.java, android.graphics.Matrix::class.java, FloatArray::class.java)
+    }
+    private val txSetCrop by lazy { SurfaceControl.Transaction::class.java.getMethod("setWindowCrop", SurfaceControl::class.java, Rect::class.java) }
     private val sameSurface by lazy { SurfaceControl::class.java.getMethod("isSameSurface", SurfaceControl::class.java) }
     private val setCornerRadius by lazy {
         SurfaceControl.Transaction::class.java.getMethod("setCornerRadius", SurfaceControl::class.java, Float::class.javaPrimitiveType)
@@ -490,7 +495,7 @@ object FluidWindowHook : Hook {
             val m = mockCtor.newInstance(chain.thisObject)
             val shape = genieShape.copyOf()
             val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
-            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon))
+            pending.getOrPut(chain.thisObject) { ArrayList() }.add(Pending(sc, m, RectF(currentEnvelope), shape, genieSign, icon, genieActive))
             m
         }
         ctx.module.hook(transaction.getDeclaredMethod("getTransaction")).intercept { chain ->
@@ -522,24 +527,42 @@ object FluidWindowHook : Hook {
         val leash = p.leash
         if (!leash.isValid) return
         val e = p.envelope
-        if (e.width() <= 1f || e.height() <= 1f) return
+        val hostMatrix = mockMatrix.get(p.mock) as? android.graphics.Matrix
+        val hostCrop = mockCrop.get(p.mock) as? Rect
+        val alpha = mockAlpha.getFloat(p.mock)
+        hostMatrix?.getValues(sinkValues)
+        val hostScale = if (hostMatrix != null) sinkValues[0] else 1f
+        val plainHost = hostMatrix == null ||
+            (abs(sinkValues[0] - 1f) < 1e-4f && sinkValues[1] == 0f && sinkValues[3] == 0f)
+        val radius = mockRadius.getFloat(p.mock) * hostScale
+        if (alpha >= 0f) t.setAlpha(leash, alpha)
+        t.setVisibility(leash, true)
+        if (!p.genie || plainHost || e.width() <= 1f || e.height() <= 1f) {
+            // Nothing's own frame (unscaled, or an opening's last frame): as it wrote it, plain.
+            if (hostMatrix != null) txSetMatrix.invoke(t, leash, hostMatrix, FloatArray(9))
+            if (hostCrop != null) txSetCrop.invoke(t, leash, hostCrop)
+            setCornerRadius.invoke(t, leash, mockRadius.getFloat(p.mock))
+            if (stretched.remove(leash)) clearGenie(t, leash)
+            return
+        }
         val screen = screen()
         val sc = maxOf(e.width() / screen.width(), e.height() / screen.height()).coerceAtLeast(0.01f)
         val tx = e.centerX() - sc * screen.width() / 2f
         val ty = e.top
-        t.setScale(leash, sc, sc)
-        t.setPosition(leash, tx, ty)
-        val hostCrop = mockCrop.get(p.mock) as? Rect
-        t.setCrop(leash, Rect(
+        sinkMatrix.setScale(sc, sc)
+        sinkMatrix.postTranslate(tx, ty)
+        // Through setMatrix with Nothing's own matrix as [undeformed]: [LaunchHandoff] records it.
+        undeformed = hostMatrix
+        try {
+            txSetMatrix.invoke(t, leash, sinkMatrix, FloatArray(9))
+        } finally {
+            undeformed = null
+        }
+        txSetCrop.invoke(t, leash, Rect(
             0, 0,
             screen.width().toInt().coerceAtLeast(hostCrop?.right ?: 0), screen.height().toInt().coerceAtLeast(hostCrop?.bottom ?: 0),
         ))
-        val alpha = mockAlpha.getFloat(p.mock)
-        if (alpha >= 0f) t.setAlpha(leash, alpha)
-        val hostScale = (mockMatrix.get(p.mock) as? android.graphics.Matrix)?.let { it.getValues(sinkValues); sinkValues[0] } ?: 1f
-        val radius = mockRadius.getFloat(p.mock) * hostScale
         setCornerRadius.invoke(t, leash, radius / sc)
-        t.setVisibility(leash, true)
         val shape = genieShape.copyOf()
         val sign = genieSign
         p.shape.copyInto(genieShape)
@@ -854,11 +877,11 @@ object FluidWindowHook : Hook {
             genieCrop.setEmpty()
         }
         deforming = DEFORM && f.motion.deformation(deform)
-        if (sinkOn && !f.opening && f.reverseProgress < 0f) {
+        if (sinkOn) {
             if (!f.leashLooked) {
                 f.leashLooked = true
                 f.leash = runCatching { findLeash(self) }.onFailure { logError("Fluid window: no leash for the sink", it) }.getOrNull()
-                LauncherTrace.write("W sink ${if (f.leash != null) "takes" else "skips"} a close")
+                LauncherTrace.write("W sink ${if (f.leash != null) "takes" else "skips"} ${if (f.opening) "an open" else "a close"}")
             }
             sinkFlight = f.takeIf { it.leash != null }
         }

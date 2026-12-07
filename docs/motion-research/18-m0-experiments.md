@@ -367,3 +367,5 @@ smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时
 7. 切换，删除旧路径。
 
 **第 1 步**：leash 来自监听器（`SpringAnimRunner.appTargets` 里与它的 mode 相同的那个；上滑回家是 `SpringAnimationRunner.mLocalTransformParams` 的目标集里 mode 为关闭的那个；不止一个时（分屏）不接管）。写入的值：矩阵按 genie 矩形覆盖（和旧路径的 `setMatrix` 覆盖相同），裁剪为整窗，genie 在图层自身坐标里，圆角和透明度先用宿主写进空壳的值（`cornerRadius` × 宿主矩阵的缩放 = 屏幕像素），所以画面应与旧路径一致。真机：上滑回家、Home 键关闭各一次，日志 `W sink takes a close`，逐帧与旧路径对照一致。
+
+**第 3、4 步（写入点部分）**：打开飞行和反向重开走同一个写入点（打开的 leash 是 `SpringAnimRunner` 里 mode 为打开的目标）。宿主的矩阵是单位缩放、或打开的最后一帧时，按宿主写进空壳的值原样写（和旧路径相同：那几帧没有 genie）；其余帧是覆盖矩阵 + genie。矩阵仍经 `Transaction.setMatrix` 写入，期间把空壳里的宿主矩阵设为 `undeformed`，`LaunchHandoff` 照常记录打开窗口的轨迹。真机录屏：打开、上滑回家、关闭途中点同一图标反向重开、启动中被上滑打断，逐帧连续，与旧路径一致。反向和打开的目标、genie 的差值形式随第 5 步（目标改为 `S_ref`、图标层交接）一起改：旧代码的提前量和 `onIcon` 是为了让窗口落在图标此刻画出的位置，删掉它们的前提是交接时的派生反向位移。
