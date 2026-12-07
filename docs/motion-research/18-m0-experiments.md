@@ -353,3 +353,17 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 
 **启动时的模糊升起改为 smoothstep**（用户反馈：模糊来得太早）。`BLUR_IN` 原来是 500ms easeOutExpo（沿用窗口补间上的景深），100ms 时已到 75%，窗口还没离开图标。改为 500ms smoothstep：100ms 时 10%，250ms 时一半。真机启动 + 回桌面一轮，强制计数为 0。
 smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时约 40%，250ms 时 80%。
+
+## M5：Window 和 IconLayer（标志 `w`，配合 `m`）
+
+开发期间旧路径仍是默认，新路径按下面的顺序在 `w` 后面逐项完成，全部场景通过后一次切换（§11）：
+
+1. **关闭飞行的写入点**：飞行期间 `forSurface(leash)` 给宿主 `MockProperties`，事务被取去提交时（`SurfaceTransaction.getTransaction`）由我们写 leash。
+2. **关闭的目标和结束**：中心 → 槽位按 `S_ref`（HomeScale 的目标），尺寸 × HomeScale 本帧值；契约结束 = 应用画面透明度为 0；删掉 `followIcon` 的提前量、`LEAD_FADE`、`ON_ICON_PX`。
+3. **反向重开**：同一条记录，目标改回全屏，genie 用差值形式。
+4. **打开飞行**：同一个写入点。
+5. **IconLayer**：按槽位的预渲染图层、交接时的派生反向位移、标签隐藏和淡入，替换 `LaunchIconLift` / `LaunchWindowFade`。
+6. **那条缝**：拖动时在宿主矩阵上叠加衰减偏移，替换 `LaunchHandoff`。
+7. 切换，删除旧路径。
+
+**第 1 步**：leash 来自监听器（`SpringAnimRunner.appTargets` 里与它的 mode 相同的那个；上滑回家是 `SpringAnimationRunner.mLocalTransformParams` 的目标集里 mode 为关闭的那个；不止一个时（分屏）不接管）。写入的值：矩阵按 genie 矩形覆盖（和旧路径的 `setMatrix` 覆盖相同），裁剪为整窗，genie 在图层自身坐标里，圆角和透明度先用宿主写进空壳的值（`cornerRadius` × 宿主矩阵的缩放 = 屏幕像素），所以画面应与旧路径一致。真机：上滑回家、Home 键关闭各一次，日志 `W sink takes a close`，逐帧与旧路径对照一致。
