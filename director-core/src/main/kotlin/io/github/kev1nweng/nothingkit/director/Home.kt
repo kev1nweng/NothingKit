@@ -131,7 +131,9 @@ class Home(val director: Director, val journal: Journal? = null) {
         get() {
             // Synchronous with the event that takes the content (before its first frame).
             val d = director.demand
-            return !ownsAlpha || content == Content.CARDS || d != HomeDemand.PEEK && d != HomeDemand.SWITCHER
+            // Released to overview while we still show the icons: the cards wait for their fade too.
+            return !ownsAlpha || content == Content.CARDS ||
+                d != HomeDemand.PEEK && d != HomeDemand.SWITCHER && !(d == HomeDemand.OVERVIEW && heading != null)
         }
 
     /** The blur's place as applied (M3 step 1: the radius is still the host's). */
@@ -309,6 +311,9 @@ class Home(val director: Director, val journal: Journal? = null) {
             !ownsAlpha -> null
             d == HomeDemand.SWITCHER -> if (actsNow) Content.CARDS else heading ?: Content.ICONS
             d == HomeDemand.PEEK || d == HomeDemand.HOME -> Content.ICONS
+            // Released to overview before the switcher verdict acted (or during its fade): the
+            // icons fade out as under a held finger, not on the host's quick hide.
+            d == HomeDemand.OVERVIEW && heading != null && content != Content.CARDS -> Content.CARDS
             // Still ours elsewhere (released to recents, a launch…): follow the host, then hand back.
             else -> null
         }
@@ -431,7 +436,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         if (handbackSince == NEVER) handbackSince = realNanos
         // Rest reconciliation (§6.2): back to the host once it shows what we do, so nothing jumps.
         val agreed = alpha.isDone(t, EPSILON) && kotlin.math.abs(alpha.value(t) - host) <= EPSILON &&
-            (h != Content.ICONS || content == Content.ICONS)
+            (h != Content.ICONS || content == Content.ICONS) && (h != Content.CARDS || content == Content.CARDS)
         val late = realNanos - handbackSince >= HANDBACK_MAX_NANOS
         if (agreed || late) {
             if (!agreed) {

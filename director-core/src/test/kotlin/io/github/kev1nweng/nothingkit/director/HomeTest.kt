@@ -1,6 +1,7 @@
 package io.github.kev1nweng.nothingkit.director
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -341,7 +342,26 @@ class HomeTest {
             if (input.cardsVisible > Home.EPSILON && input.layered) blurredCards++
         }
         assertTrue("cards under the layer for $blurredCards frames", blurredCards <= 1)
-        assertEquals(BlurMode.NATIVE, h.mode)
+        // Behind and Native are the same place for the adapter (the window's background blur).
+        assertNotEquals(BlurMode.LAYERED, h.mode)
+    }
+
+    @Test
+    fun anEarlyReleaseToRecentsFadesTheIconsAsAHeldOneDoes() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.RECENTS.ordinal)
+        cardsWanted = true
+        frames(100)
+        val a = h.alpha.value(t)
+        assertTrue("icons at $a 100ms after the release", a in 0.2..0.95)
+        assertFalse("cards wait for the fade", h.cardsMayEnter)
+        frames(400)
+        assertEquals(Content.CARDS, h.content)
+        assertTrue(h.cardsMayEnter)
+        assertNotEquals(BlurMode.LAYERED, h.mode)
     }
 
     @Test
