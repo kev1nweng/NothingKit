@@ -538,8 +538,11 @@ class Home(val director: Director, val journal: Journal? = null) {
         /** Blur rising behind a launch: the window's easeOutExpo tween it followed as depth (current feel, §9). */
         val BLUR_IN = Timed(0.5, Easings.EaseOutExpo)
 
-        /** Blur clearing at home: with the icons' 350ms smoothstep crossfade, so they land sharp. */
-        val BLUR_OUT = Timed(0.35, Easings.Smoothstep)
+        /**
+         * Blur clearing at home: an easeOut over 350ms (half gone at ≈70ms). A smoothstep, timed with
+         * the icons' crossfade, read as slow on the phone: it barely moves for the first 100ms.
+         */
+        val BLUR_OUT = Timed(0.35, Easings.EaseOutCubic)
 
         /** Toward the host's radius before handing back (overview, pass-through). */
         val BLUR_FOLLOW = Spring(0.25, 1.0)

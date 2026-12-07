@@ -182,7 +182,7 @@ class DynamicsTest {
 
     @Test
     fun easingsStartAtZeroEndAtOneAndTheirSlopesAreTheirDerivatives() {
-        for (e in arrayOf(Easings.Linear, Easings.EaseOutExpo, Easings.Smoothstep)) {
+        for (e in arrayOf(Easings.Linear, Easings.EaseOutExpo, Easings.EaseOutCubic, Easings.Smoothstep)) {
             assertEquals(0.0, e.value(0.0), 0.0)
             assertEquals(1.0, e.value(1.0), 0.0)
             assertEquals(e.slope(1.0), e.endSlope, 1e-12)
