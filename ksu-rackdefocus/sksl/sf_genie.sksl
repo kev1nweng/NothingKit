@@ -16,8 +16,8 @@ uniform float viewportWidth;
 uniform float viewportHeight;
 uniform float uInterpolationStrength;
 // Patched createSkShader: uDistanceStretchedX = maxAmountX, uDistDiff = mappedChildBounds
-// right / bottom (raw), uInverseDistanceStretchedX/Y and uDistanceStretchedY = the layer's display
-// transform (scale, tx, ty). maxAmountX < 0: genie (NothingKit), else AOSP's stretch.
+// right / bottom (raw), uInverseDistanceStretchedX = the layer's display scale (AA only).
+// maxAmountX < 0: genie (NothingKit), else AOSP's stretch.
 float os(float p, float o, float d, float k) {
   float q = p;
   if (o > 0.) {
@@ -38,13 +38,13 @@ vec4 main(vec2 c) {
     v = os(v, uOverscrollY, 1. / (1. + abs(uOverscrollY)), uInterpolationStrength);
     return uContentTexture.eval(vec2((u - uScrollX) * viewportWidth, (v - uScrollY) * viewportHeight));
   }
-  // Genie, in display px: the rect L T R B the window is laid out in (R packs the corner radius
-  // above 4096), rows from its top (u 0) to its bottom (u 1) with center offset and width as
-  // fractions of its width, blended by u^0.5 or 1 - (1 - u)^0.5 (side by sign); the content's
-  // full height is k × the rect's.
+  // Genie, in the stretched layer's own px (a screen recording's mirror scales the whole tree,
+  // so display px would miss): the rect L T R B the window is laid out in (R packs the corner
+  // radius above 4096), rows from its top (u 0) to its bottom (u 1) with center offset and width
+  // as fractions of its width, blended by u^0.5 or 1 - (1 - u)^0.5 (side by sign); the content's
+  // full height is k × the rect's. Edges are antialiased over one output px.
   float sc = uInverseDistanceStretchedX;
-  vec2 t = vec2(uInverseDistanceStretchedY, uDistanceStretchedY);
-  vec2 p = c * sc + t;
+  vec2 p = c;
   float m = -uDistanceStretchedX;
   // m 2000 + c / 3000 + c (the launch icon): k = 1, rows below c × the rect's height take the
   // row at c (iOS extends the icon's bottom row down the window's shape).
@@ -76,8 +76,8 @@ vec4 main(vec2 c) {
   // into a stem and notched where the row widths change fast.
   float rr = min(r, min(.5 * min(viewportWidth, viewportHeight) * W, .5 * H));
   if (dx < rr && dy < rr) d = rr - length(vec2(rr - dx, rr - dy));
-  float a = clamp(d + .5, 0., 1.);
+  float a = clamp(d * sc + .5, 0., 1.);
   if (a <= 0.) return vec4(0.);
   vec2 q = vec2(L + clamp(xs, 0., 1.) * W, T + min(u * k, cl) * H);
-  return uContentTexture.eval((q - t) / sc) * a;
+  return uContentTexture.eval(q) * a;
 }

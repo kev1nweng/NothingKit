@@ -70,3 +70,9 @@ Notes:
 - Don't hot-swap SF after boot: `ctl.restart surfaceflinger` restarts zygote, and repeated zygote
   restarts make Zygisk Next stop itself for the boot ("Stop zygisk due to crash"), taking Vector
   and NothingKit's hooks with it.
+
+- The genie (`sksl/sf_genie.sksl`, NothingKit's launch / close window) works in the stretched
+  layer's own px, not display px: a screen recording (MediaProjection) mirrors the display as one
+  layer tree scaled by WindowManager, so display px from the layer's transform put the mask off and
+  the flying window and icon went missing from recordings. `post-fs-data.sh` sets
+  `debug.nothingkit.sf_genie=2` for this version (1 was display px); the app maps its rect to match.

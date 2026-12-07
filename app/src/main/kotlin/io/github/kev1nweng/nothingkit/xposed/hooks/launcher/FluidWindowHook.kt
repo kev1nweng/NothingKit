@@ -127,6 +127,13 @@ object FluidWindowHook : Hook {
     private var genieSign = 1f
     private var genieSurface: SurfaceControl? = null
     private var genieScale = 1f
+
+    /** The genie layer's translation this frame (with [genieScale], its matrix). */
+    private var genieTx = 0f
+    private var genieTy = 0f
+
+    /** The patched shader takes the rect in the stretched layer's own px (`sf_genie` 2). */
+    private var genieLocal = false
     private val genieCrop = Rect()
     private val genieMatrix = android.graphics.Matrix()
 
@@ -208,7 +215,11 @@ object FluidWindowHook : Hook {
             setStretch = SurfaceControl.Transaction::class.java.getDeclaredMethod(
                 "setStretchEffect", SurfaceControl::class.java, *Array(10) { Float::class.javaPrimitiveType },
             ).apply { isAccessible = true }
-            systemProperty("debug.nothingkit.sf_genie") == "1"
+            // 1: the shader works in display px; 2: in the stretched layer's own px (also right in
+            // a screen recording's mirror, which scales the whole tree).
+            val v = systemProperty("debug.nothingkit.sf_genie")
+            genieLocal = v == "2"
+            v == "1" || v == "2"
         }.onFailure { ctx.logError("Fluid window: no SF genie", it) }.getOrDefault(false)
         ctx.log("Fluid window: SF genie ${if (sfGenie) "on" else "off (stock stretch shader)"}")
         ctx.module.hook(props.getDeclaredMethod("setMatrix", android.graphics.Matrix::class.java)).intercept { chain ->
@@ -227,7 +238,9 @@ object FluidWindowHook : Hook {
                     genieScale = sc
                     nothingScale = values[0]
                     genieMatrix.setScale(sc, sc)
-                    genieMatrix.postTranslate(e.centerX() - sc * screen.width() / 2f, e.top)
+                    genieTx = e.centerX() - sc * screen.width() / 2f
+                    genieTy = e.top
+                    genieMatrix.postTranslate(genieTx, genieTy)
                     undeformed = m
                     return@intercept try {
                         chain.proceed(arrayOf<Any?>(genieMatrix))
@@ -235,6 +248,13 @@ object FluidWindowHook : Hook {
                         undeformed = null
                     }
                 }
+            }
+            if (genieActive && m != null && propsSurface.get(chain.thisObject) === genieSurface) {
+                // Unscaled this frame (the matrix override skipped): the layer's own px follow it.
+                m.getValues(values)
+                genieScale = values[0]
+                genieTx = values[2]
+                genieTy = values[5]
             }
             if (!deforming || m == null) return@intercept chain.proceed()
             // Only the flying window's: it is scaled. Other targets in the same transaction (the
@@ -713,8 +733,17 @@ object FluidWindowHook : Hook {
             // Like iOS, the mask crops the content: the setMatrix override already scales it to
             // cover the rect (width-fit while the rect is wider than the screen's aspect), top
             // anchored and centered across, so the rows map 1:1 (k = 1) and the bottom is cut.
+            if (genieLocal) {
+                // In the window layer's own px: through the inverse of the matrix set above.
+                val s = genieScale.coerceAtLeast(0.01f)
+                val local = RectF((e.left - genieTx) / s, (e.top - genieTy) / s, (e.right - genieTx) / s, (e.bottom - genieTy) / s)
+                if (local.right < 4096f && local.bottom < 4096f) {
+                    putGenie(t, sc, local, 1f, (radius / s).roundToInt().coerceIn(0, MAX_LOCAL_RADIUS))
+                }
+            } else {
+                putGenie(t, sc, e, 1f, radius.roundToInt().coerceIn(0, 255))
+            }
             val r = radius.roundToInt().coerceIn(0, 255)
-            putGenie(t, sc, e, 1f, r)
             val icon = LaunchIconLift.surfaceOf(dispatching?.let { flightIcon[it] })
             // The icon is drawn as a full square at the rect's top, unclipped (see the
             // FloatingIconView hook and `LaunchWindowFade`; the shader rounds the corners): rows
@@ -795,6 +824,9 @@ object FluidWindowHook : Hook {
      * stretch, not iOS's genie (edge near the icon snapping to its width first).
      */
     private const val DEFORM = false
+
+    /** Corner radius packed above 4096 in the layer's own px: 1023 keeps right within ¼ px. */
+    private const val MAX_LOCAL_RADIUS = 1023
 
     /** Longest a flight runs before it is snapped to its end (a stuck spring never holds the shell). */
     private const val MAX_FLIGHT_NANOS = 1_200_000_000L
