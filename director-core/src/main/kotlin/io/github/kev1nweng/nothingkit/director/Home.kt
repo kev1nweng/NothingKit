@@ -33,8 +33,11 @@ class FrameInput {
      */
     @JvmField var tipLifts = false
 
-    /** The host's blur radius as applied, a fraction of its maximum. */
+    /** The blur radius as applied (ours while owned), a fraction of its maximum. */
     @JvmField var blur = 0.0
+
+    /** The radius the host would apply now (its depth through its mapping), a fraction of its maximum. */
+    @JvmField var hostBlur = 0.0
 }
 
 /**
@@ -57,6 +60,16 @@ class Home(val director: Director, val journal: Journal? = null) {
     val clock = MotionClock()
     val alpha = BoundedChannel(CH_ALPHA, 0.0, 1.0, journal, EPSILON)
     val tip = BoundedChannel(CH_TIP, 0.0, 1.0, journal, EPSILON)
+
+    /** The blur radius, a fraction of the host's maximum (M3 step 2). */
+    val blurRadius = BoundedChannel(CH_BLUR, 0.0, 1.0, journal, EPSILON)
+
+    /** The radius is ours: the host's depth mapping is overridden. */
+    var ownsBlur = false
+        private set
+
+    var forcedBlurHandbacks = 0
+        private set
 
     /** Guards hold the host's HomeAlpha writes back. */
     var ownsAlpha = false
@@ -105,6 +118,9 @@ class Home(val director: Director, val journal: Journal? = null) {
     private var tipTarget = 0.0
     private var started = false
     private var modeMismatchSince = NEVER
+    private var blurTaken = false
+    private var blurTarget = Double.NaN
+    private var blurHandbackSince = NEVER
 
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
@@ -126,7 +142,16 @@ class Home(val director: Director, val journal: Journal? = null) {
             alphaTarget = Double.NaN
         }
         if (d != HomeDemand.SWITCHER && d != HomeDemand.HOLD) switcherSince = NEVER
+        if (blursFull(d) && !ownsBlur) {
+            ownsBlur = true
+            blurTaken = false
+            blurTarget = Double.NaN
+        }
     }
+
+    /** Demands whose radius is full and ours (§2.4a). */
+    private fun blursFull(d: HomeDemand) =
+        d == HomeDemand.AWAY || d == HomeDemand.PEEK || d == HomeDemand.SWITCHER || d == HomeDemand.PARKED
 
     /** One frame at [realNanos]; returns its motion time. Channels are read with [alpha] / [tip] at it. */
     fun frame(realNanos: Long, frameIntervalNanos: Long, input: FrameInput): Long {
@@ -134,6 +159,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         journal?.frame(t, realNanos, frameIntervalNanos)
         alpha.instant = clock.animationsOff
         tip.instant = clock.animationsOff
+        blurRadius.instant = clock.animationsOff
         if (!started) {
             started = true
             alpha.jump(input.hostAlpha.coerceIn(0.0, 1.0), REASON_TAKEN, t)
@@ -168,6 +194,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         driveMode(t, realNanos, d, iconsShown, input)
 
         if (ownsAlpha) driveAlpha(t, realNanos, d, input)
+        if (ownsBlur) driveBlur(t, realNanos, d, input)
         driveTip(t, input)
         return t
     }
@@ -284,6 +311,59 @@ class Home(val director: Director, val journal: Journal? = null) {
         }
     }
 
+    /**
+     * Full behind and under apps (Away, Peek, Switcher, parked), cleared going home with the icons'
+     * crossfade, the host's elsewhere; back to the host once it applies the same at rest (§6.2).
+     */
+    private fun driveBlur(t: Long, realNanos: Long, d: HomeDemand, input: FrameInput) {
+        if (d == HomeDemand.HOLD) return
+        val host = input.hostBlur.coerceIn(0.0, 1.0)
+        if (!blurTaken) {
+            blurTaken = true
+            // From what is on screen.
+            blurRadius.jump(input.blur.coerceIn(0.0, 1.0), REASON_TAKEN, t)
+            blurTarget = Double.NaN
+        }
+        val full = blursFull(d)
+        val to = when {
+            full -> 1.0
+            d == HomeDemand.HOME -> 0.0
+            else -> host
+        }
+        if (blurTarget.isNaN() || kotlin.math.abs(to - blurTarget) > EPSILON / 2) {
+            val from = blurRadius.value(t)
+            val dynamics = when {
+                d == HomeDemand.HOME -> BLUR_OUT
+                full && to >= from -> BLUR_IN
+                else -> BLUR_FOLLOW
+            }
+            blurTarget = to
+            blurRadius.animTo(to, dynamics, t)
+        }
+        if (blurRadius.isDone(t, EPSILON) && blurRadius.value(t) != to) blurRadius.jump(to, Reason.SETTLED, t)
+        if (full) {
+            blurHandbackSince = NEVER
+            return
+        }
+        if (blurHandbackSince == NEVER) blurHandbackSince = realNanos
+        val agreed = blurRadius.isDone(t, EPSILON) && kotlin.math.abs(blurRadius.value(t) - host) <= EPSILON
+        val late = realNanos - blurHandbackSince >= HANDBACK_MAX_NANOS
+        if (agreed || late) {
+            if (!agreed) {
+                forcedBlurHandbacks++
+                journal?.record(FORCED, t, -2, realNanos - blurHandbackSince, 0L, blurRadius.value(t), host, 0.0)
+            }
+            ownsBlur = false
+            blurTarget = Double.NaN
+            blurHandbackSince = NEVER
+        }
+    }
+
+    /** Frames are needed for the radius: it moves, or waits to be handed back. */
+    val blurBusy: Boolean
+        get() = ownsBlur && (blurHandbackSince != NEVER || !blursFull(director.demand) || blurTarget.isNaN() ||
+            blurRadius.value(clock.motionNanos) != blurTarget)
+
     private fun driveTip(t: Long, input: FrameInput) {
         val mayShow = cardsMayEnter && heading != Content.ICONS ||
             input.tipLifts && input.layered && heading == Content.CARDS
@@ -298,6 +378,7 @@ class Home(val director: Director, val journal: Journal? = null) {
     companion object {
         const val CH_ALPHA = 20
         const val CH_TIP = 21
+        const val CH_BLUR = 22
 
         /** Plan appendix A: alpha-like resolution. */
         const val EPSILON = 0.02
@@ -333,5 +414,14 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         /** Out quicker (95% ≈ 150ms): content waits for it before the icons may return. */
         val TIP_OUT = Spring(0.2, 1.0)
+
+        /** Blur rising behind a launch: the window's easeOutExpo tween it followed as depth (current feel, §9). */
+        val BLUR_IN = Timed(0.5, Easings.EaseOutExpo)
+
+        /** Blur clearing at home: with the icons' 350ms smoothstep crossfade, so they land sharp. */
+        val BLUR_OUT = Timed(0.35, Easings.Smoothstep)
+
+        /** Toward the host's radius before handing back (overview, pass-through). */
+        val BLUR_FOLLOW = Spring(0.25, 1.0)
     }
 }

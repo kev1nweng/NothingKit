@@ -168,6 +168,20 @@ internal object DirectorDrive {
             }
     }
 
+    /** The host's radius from its depth mapping, and ours as last applied (fractions of its maximum). */
+    private var hostBlur = 0f
+    private var appliedBlur = 0f
+
+    /** [appliedBlur] is this ownership's (set by a frame since it was taken). */
+    private var blurValid = false
+
+    /** `mapDepthToBlur`'s result: ours while the director owns the radius; [host] is the host's truth. */
+    fun blurFor(host: Float): Float {
+        hostBlur = host
+        // Taken in an event, before its first frame: still the host's (ours starts from it).
+        return if (on && home.ownsBlur && blurValid) appliedBlur else host
+    }
+
     /** HomeAlpha while ours, null while the host's. */
     fun alpha(): Float? = if (on && home.ownsAlpha) alpha else null
 
@@ -199,10 +213,21 @@ internal object DirectorDrive {
         input.layerPossible = LauncherBlurGate.oneLayerPossible()
         input.tipLifts = TipLift.enabled
         input.blur = LauncherBlurGate.blurFraction().toDouble()
+        input.hostBlur = hostBlur.toDouble()
         val modeBefore = home.mode
         val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
         alpha = home.alpha.value(t).toFloat()
+        if (home.ownsBlur) {
+            val b = home.blurRadius.value(t).toFloat()
+            if (b != appliedBlur || !blurValid) {
+                appliedBlur = b
+                blurValid = true
+                LauncherBlurGate.reapply()
+            }
+        } else {
+            blurValid = false
+        }
         tip = home.tip.value(t).toFloat()
         if (wasGated && home.cardsMayEnter) {
             releaseAttach()
@@ -219,7 +244,7 @@ internal object DirectorDrive {
         // A mode waiting for its moment, or a layer kept until the blur is gone (home, overview…).
         val modeWaits = home.mode != home.wantMode || home.mode == BlurMode.LAYERED &&
             (d == HomeDemand.HOME || d == HomeDemand.OVERVIEW || d == HomeDemand.PASS_THROUGH)
-        val active = modeWaits || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
+        val active = modeWaits || home.blurBusy || home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -249,10 +274,10 @@ internal object DirectorDrive {
 
     private fun log() {
         val line = "own=${home.ownsAlpha} heading=${home.heading} content=${home.content} gate=${home.cardsMayEnter} " +
-            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}/${home.forcedModes} mode=${home.mode}"
+            "layered=${input.layered} tipWanted=$tipWanted forced=${home.forcedSwitches}/${home.forcedHandbacks}/${home.forcedModes}/${home.forcedBlurHandbacks} mode=${home.mode} ownBlur=${home.ownsBlur}"
         if (line != last) {
             last = line
-            LauncherTrace.write("M = $line a=${"%.2f".format(alpha)} host=${"%.2f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)}")
+            LauncherTrace.write("M = $line a=${"%.2f".format(alpha)} host=${"%.2f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)} blur=${"%.2f".format(appliedBlur)}/${"%.2f".format(hostBlur)}")
         }
         if (home.content != Content.ICONS || home.ownsAlpha) {
             LauncherTrace.log { "M f a=${"%.3f".format(alpha)} host=${"%.3f".format(hostAlpha)} cards=${"%.2f".format(input.cardsVisible)} tip=${"%.2f".format(tip)}" }

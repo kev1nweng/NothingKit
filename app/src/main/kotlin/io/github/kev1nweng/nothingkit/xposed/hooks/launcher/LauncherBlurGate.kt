@@ -119,6 +119,14 @@ internal object LauncherBlurGate {
     private var currentBlurField: java.lang.reflect.Field? = null
     private var containerField: java.lang.reflect.Field? = null
 
+    private var applyNow: java.lang.reflect.Method? = null
+
+    /** Re-applies the depth and blur now (the director's radius moved without a depth change). */
+    fun reapply() {
+        val c = lastDepthController?.get() ?: return
+        runCatching { applyNow?.invoke(c) }
+    }
+
     /** The launcher of the last depth update ([DirectorDrive] reads its home screen outside swipes). */
     fun launcher(): Any? = runCatching { lastDepthController?.get()?.let { containerField?.get(it) } }.getOrNull()
     private var maxBlurField: java.lang.reflect.Field? = null
@@ -202,6 +210,7 @@ internal object LauncherBlurGate {
         oneLayer = unify
         val currentBlur = depthController.getDeclaredField("mCurrentBlur").apply { isAccessible = true }
         currentBlurField = currentBlur
+        applyNow = runCatching { depthController.getDeclaredMethod("applyDepthAndBlur").apply { isAccessible = true } }.getOrNull()
         containerField = runCatching { depthController.getDeclaredField("mContainer").apply { isAccessible = true } }.getOrNull()
         maxBlurField = runCatching { depthController.getDeclaredField("mMaxBlurRadius").apply { isAccessible = true } }.getOrNull()
         val depthField = depthController.getDeclaredField("mDepth").apply { isAccessible = true }
@@ -258,12 +267,13 @@ internal object LauncherBlurGate {
         }
         val map = depthController.getDeclaredMethod("mapDepthToBlur", Float::class.javaPrimitiveType)
         ctx.deoptimize(map)
+        // Every result goes through the director (M3): its radius while it owns it; the host's mapping is its truth (§6.3).
         ctx.module.hook(map).intercept { chain ->
-            if (applyingDrawer) return@intercept chain.proceed()
+            if (applyingDrawer) return@intercept DirectorDrive.blurFor(chain.proceed() as Float)
             val raw = chain.getArg(0) as Float
             if (applyingArrange) {
                 // Only what is left above the arranging state's own depth (see ARRANGE_DEPTH).
-                return@intercept ((raw - ARRANGE_DEPTH) / (FULL_BLUR_DEPTH - ARRANGE_DEPTH)).coerceIn(0f, 1f)
+                return@intercept DirectorDrive.blurFor(((raw - ARRANGE_DEPTH) / (FULL_BLUR_DEPTH - ARRANGE_DEPTH)).coerceIn(0f, 1f))
             }
             val depth = raw
             val wasFalling = falling
@@ -274,14 +284,14 @@ internal object LauncherBlurGate {
             }
             lastDepth = depth
             if (falling && depthTweened && iconsHiddenAtRelease && !applyingFromOverview) {
-                if (depth <= 1e-3f) return@intercept 0f
+                if (depth <= 1e-3f) return@intercept DirectorDrive.blurFor(0f)
                 val t = ((android.os.SystemClock.uptimeMillis() - fallStart).toFloat() /
                     (LauncherAnimExpoHook.CROSSFADE_PART * LauncherAnimExpoHook.DURATION_MS)).coerceIn(0f, 1f)
-                return@intercept (fallFrom / FULL_BLUR_DEPTH).coerceIn(0f, 1f) * (1f - t * t * (3f - 2f * t))
+                return@intercept DirectorDrive.blurFor((fallFrom / FULL_BLUR_DEPTH).coerceIn(0f, 1f) * (1f - t * t * (3f - 2f * t)))
             }
             // Overview → home is a short linear tween, not the spring's long tail: clear over all of it.
             val from = if (falling && !applyingFromOverview && !depthTweened) CLEAR_BY_DEPTH else 0f
-            ((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f)
+            DirectorDrive.blurFor(((depth - from) / (FULL_BLUR_DEPTH - from)).coerceIn(0f, 1f))
         }
 
         // Icons: the base implementation serves every stable state but ALL_APPS (which keeps its own).

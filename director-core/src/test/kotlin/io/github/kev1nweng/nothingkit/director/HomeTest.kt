@@ -28,11 +28,13 @@ class HomeTest {
         val end = now + ms * 1_000_000L
         while (now < end) {
             now += FRAME
-            // The adapter applies the mode before the next frame.
+            // The adapter applies the mode and the radius before the next frame.
             input.layered = h.mode == BlurMode.LAYERED && input.layerPossible
             val cardsTarget = if (cardsWanted && h.cardsMayEnter) 1.0 else 0.0
             input.cardsVisible += (cardsTarget - input.cardsVisible).coerceIn(-0.1, 0.1)
             t = h.frame(now, FRAME, input)
+            // What the adapter applies this frame, read back on the next.
+            input.blur = if (h.ownsBlur) h.blurRadius.value(t) else input.hostBlur
             val a = shownAlpha()
             if (!last.isNaN()) maxStep = maxOf(maxStep, abs(a - last))
             last = a
@@ -46,6 +48,7 @@ class HomeTest {
     private fun underApp() {
         input.hostAlpha = 0.0
         // Behind an app the home screen is fully blurred (the host's depth, BACKGROUND_APP).
+        input.hostBlur = 1.0
         input.blur = 1.0
         send(Ev.INIT, arg = LauncherState.NORMAL.ordinal, flag = true)
         frames(20)
@@ -268,7 +271,7 @@ class HomeTest {
         // No blur yet: the move can't be seen.
         frames(10)
         assertEquals(BlurMode.LAYERED, h.mode)
-        input.blur = 1.0
+        input.hostBlur = 1.0
         send(Ev.FLIGHT_END_REQUESTED, task = 1)
         send(Ev.LAUNCH_ENDED, task = 1)
         send(Ev.LEASH_ATTACHED, task = 1)
@@ -281,8 +284,9 @@ class HomeTest {
         // Home with the blur still on: the place is kept while icons show.
         frames(100)
         assertEquals(BlurMode.LAYERED, h.mode)
-        input.blur = 0.01
-        frames(10)
+        input.hostBlur = 0.01
+        // Ours clears on the icons' crossfade, then the place goes.
+        frames(400)
         assertEquals(BlurMode.NATIVE, h.mode)
         assertEquals(0, h.forcedModes)
     }
@@ -293,7 +297,7 @@ class HomeTest {
         send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
         send(Ev.LAUNCH_STARTED, task = 1, flag = true)
         frames(20)
-        input.blur = 0.5
+        input.hostBlur = 0.5
         frames(20)
         assertEquals(BlurMode.LAYERED, h.mode)
         send(Ev.FLIGHT_END_REQUESTED, task = 1)
@@ -305,8 +309,8 @@ class HomeTest {
         input.layerPossible = false
         frames(50)
         assertFalse(input.layered)
-        input.blur = 0.0
-        frames(10)
+        input.hostBlur = 0.0
+        frames(400)
         assertEquals(BlurMode.NATIVE, h.mode)
         assertEquals(0, h.forcedModes)
     }
@@ -328,6 +332,27 @@ class HomeTest {
         }
         assertTrue("cards under the layer for $blurredCards frames", blurredCards <= 1)
         assertEquals(BlurMode.NATIVE, h.mode)
+    }
+
+    @Test
+    fun theBlurIsOursUnderASwipeAndClearsGoingHome() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        assertTrue(h.ownsBlur)
+        assertEquals(1.0, input.blur, 0.0)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.HOME.ordinal)
+        send(Ev.CLOSE_STARTED, task = 1, arg = CloseKind.GESTURE.ordinal, flag = true)
+        input.hostAlpha = 1.0
+        frames(150)
+        assertTrue("clearing", input.blur in 0.1..0.9)
+        // The host's depth clears too.
+        input.hostBlur = 0.0
+        frames(300)
+        assertEquals(0.0, input.blur, 0.0)
+        assertFalse(h.ownsBlur)
+        assertEquals(0, h.forcedBlurHandbacks)
     }
 
     @Test
