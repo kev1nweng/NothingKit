@@ -153,6 +153,20 @@ object Easings {
         override val endSlope = RATE * 2.0.pow(-10.0) / NORM
     }
 
+    /** 1 − (1 − x)²: a gentler easeOut. */
+    object EaseOutQuad : Easing {
+        override fun value(x: Double): Double {
+            val r = 1.0 - x.coerceIn(0.0, 1.0)
+            return 1.0 - r * r
+        }
+
+        override fun slope(x: Double): Double = 2.0 * (1.0 - x.coerceIn(0.0, 1.0))
+
+        override val maxSlope = 2.0
+        override val maxCurvature = 2.0
+        override val endSlope = 0.0
+    }
+
     /** 1 − (1 − x)³: most of the way early, a soft stop. */
     object EaseOutCubic : Easing {
         override fun value(x: Double): Double {

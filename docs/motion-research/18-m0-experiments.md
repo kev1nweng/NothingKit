@@ -352,3 +352,4 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 **回桌面的模糊清除改为 easeOut**（用户反馈：smoothstep 前 100ms 几乎不动，显得慢）。`BLUR_OUT` 改为 350ms easeOutCubic（约 70ms 清掉一半）。真机：松手后约 135ms 半径 0.21，略快于宿主自己的映射（0.28）；单层仍保持到飞行图标落地，强制计数为 0。
 
 **启动时的模糊升起改为 smoothstep**（用户反馈：模糊来得太早）。`BLUR_IN` 原来是 500ms easeOutExpo（沿用窗口补间上的景深），100ms 时已到 75%，窗口还没离开图标。改为 500ms smoothstep：100ms 时 10%，250ms 时一半。真机启动 + 回桌面一轮，强制计数为 0。
+smoothstep 又太晚（用户反馈），折中为 450ms easeOutQuad：100ms 时约 40%，250ms 时 80%。
