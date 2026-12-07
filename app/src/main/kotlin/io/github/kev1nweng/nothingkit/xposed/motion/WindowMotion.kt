@@ -84,7 +84,19 @@ class WindowMotion {
             wy.snap()
             ratio.snap()
         }
+
+        fun copy(): Row = Row(fx, fy).also {
+            it.cx.set(cx)
+            it.w.set(w)
+            it.cy.set(cy)
+            it.wy.set(wy)
+            it.ratio.set(ratio)
+        }
     }
+
+    /** Bumped by every change of course ([start], [retarget], [setGenie], [snap]): a copy older than this is stale. */
+    var version = 0
+        private set
 
     /** The window as a whole (no factor): [window], [width], progress. */
     private var mid = Row(1.0, 1.0)
@@ -127,6 +139,7 @@ class WindowMotion {
         from: RectF, to: RectF, vx: Double, vy: Double, vw: Double, t: Long, params: WindowParams, g: Double,
         opening: Boolean = false,
     ) {
+        version++
         genieG = g
         mid = Row(1.0, 1.0)
         rows = Array(ROWS) { i ->
@@ -146,6 +159,7 @@ class WindowMotion {
 
     /** Heads for [to] from the current state, velocity kept. */
     fun retarget(to: RectF, t: Long, params: WindowParams) {
+        version++
         mid.retarget(to, t, params)
         for (r in rows) r.retarget(to, t, params)
     }
@@ -336,10 +350,34 @@ class WindowMotion {
 
     /** Puts every spring at rest on its target, [rect] on the target rect, no deformation. */
     fun snap() {
+        version++
         mid.snap()
         for (r in rows) r.snap()
         update()
         strain.snap()
+    }
+
+    /**
+     * An independent copy of the whole state (every spring, the last evaluation, the stretch),
+     * for another thread to evaluate: the springs are closed form, so it gives the same rect at
+     * any time until this one changes course ([version]). The stretch ([deformation]) and the
+     * shader's tie-break follow the evaluations made, so they can differ slightly.
+     */
+    fun copy(): WindowMotion = WindowMotion().also {
+        it.version = version
+        it.mid = mid.copy()
+        it.rows = Array(rows.size) { i -> rows[i].copy() }
+        it.rect.set(rect)
+        it.window.set(window)
+        it.tCx = tCx
+        it.tW = tW
+        it.bCx = bCx
+        it.bW = bW
+        it.genieSign = genieSign
+        it.strain.set(strain)
+        it.strainAngle = strainAngle
+        it.genieG = genieG
+        it.sizeFactor = sizeFactor
     }
 
     companion object {

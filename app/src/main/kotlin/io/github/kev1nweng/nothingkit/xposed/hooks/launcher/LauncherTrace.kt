@@ -12,7 +12,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
  * of work inside a frame ([FrameProbe]); `N` installs no launcher feature hook (the native launcher); `s` runs the transition director in shadow mode
  * ([DirectorShadow], on its own); `m` lets it drive HomeAlpha, the tip and the card gate ([DirectorDrive],
- * M2); `t` with it draws the tip above the one-layer blur ([TipLift], an experiment); digits and capitals run [M0Probe]'s experiments. Without the property
+ * M2); `t` with it draws the tip above the one-layer blur ([TipLift], an experiment); `v` evaluates every
+ * window flight again on its own thread in shadow ([WindowThread], docs/motion-research/20 P1); digits and capitals run [M0Probe]'s experiments. Without the property
  * nothing is hooked.
  */
 internal object LauncherTrace {

@@ -1,6 +1,6 @@
 # 20 窗口飞行放到独立线程：调研与设计
 
-状态：调研完成，未实现。2026-12-07。
+状态：调研完成；P1（影子线程）已实现，未在机上跑过。2026-12-07。
 
 ## 1. 为什么要做
 
@@ -111,6 +111,9 @@ iOS 的动画在 render server 进程里插值和合成；ColorOS 的窗口在 `
   - 轻、重两种前台应用各 20 次开 / 关，记录 framestats、atrace（sched + gfx）、simpleperf，把掉帧归到"主线程晚""RenderThread/GPU""SF"。
   - 主线程那类不占大头就停在这里，先做别的（例如削减动画回调的 2.5 ms）。
 - **P1 影子线程**：动画线程跑闭式运动，只记录不写，和主线程每帧的矩形比对；测重负载下它的帧回调抖动和 ADPF 效果。
+  实现：`WindowThread`（trace flag `v`）。主线程每帧算完后发布一份快照（`WindowMotion.copy()`，只在改道时重新拷贝，`version` 计数），线程 `nk.window`（nice −19、自己的 ADPF 会话）用 app vsync 的 `postVsyncCallback` 逐帧：先在副本上重算主线程那一帧（矩形必须一致），再算自己这一帧。
+  跑法：`setprop debug.nothingkit.trace v`，重启启动器，`adb logcat -v monotonic -s NothingKit > log.txt` 同时用 `tools/touch/run.sh` 重复开关应用（轻、重两种前台应用），然后 `tools/windowthread/analyze.py log.txt`：每段飞行里两边各跳过多少个 vsync、线程有帧而主线程没有的帧数、线程回调延迟和工作耗时、副本和主线程矩形的最大差。
+  通过标准：副本差 < 0.01 px；重负载下线程跳过的 vsync 明显少于主线程，回调延迟 p95 < 2 ms，工作 < 0.5 ms。
 - **P2 关闭**：仅关闭、无打断时接管；开头交接 + 结尾交接。用屏幕捕获逐帧看交接帧，atrace 看重负载下是否不再掉帧。
 - **P3 打开**。
 - **P4 打断**（seam、反向打开、多开），加上 binder 线程的锁和等待。

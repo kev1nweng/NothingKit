@@ -105,15 +105,18 @@ class Spring {
     }
 
     /** An independent copy of this spring's state, for evaluating ahead. */
-    fun copy(): Spring = Spring().also {
-        it.response = response
-        it.damping = damping
-        it.target = target
-        it.x0 = x0
-        it.v0 = v0
-        it.t0 = t0
-        it.value = value
-        it.velocity = velocity
+    fun copy(): Spring = Spring().also { it.set(this) }
+
+    /** Takes [other]'s whole state. */
+    fun set(other: Spring) {
+        response = other.response
+        damping = other.damping
+        target = other.target
+        x0 = other.x0
+        v0 = other.v0
+        t0 = other.t0
+        value = other.value
+        velocity = other.velocity
     }
 
     /** Ends at rest on [target]. */

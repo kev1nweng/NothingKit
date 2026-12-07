@@ -267,6 +267,7 @@ object FluidWindowHook : Hook {
 
     override fun install(ctx: HookContext) {
         logError = { msg, t -> ctx.logError(msg, t) }
+        if (LauncherTrace.has('v')) runCatching { WindowThread.install(ctx) }.onFailure { ctx.logError("Window thread", it) }
         val anim = ctx.findClass("com.android.quickstep.util.RectFSpringAnim")
         fun field(name: String) = anim.getDeclaredField(name).apply { isAccessible = true }
         startRect = field("mStartRect")
@@ -1281,6 +1282,7 @@ object FluidWindowHook : Hook {
                 if (!f.opening && !followSlot(self, f, now)) followIcon(self, f, now)
                 if (!f.slotS0.isNaN()) slotFactor(f)
                 f.motion.evaluate(now)
+                WindowThread.mainFrame(System.identityHashCode(self), f.motion, now)
                 val r = f.motion.rect
                 val broken = r.left.isNaN() || r.top.isNaN() || r.right.isNaN() || r.bottom.isNaN()
                 val settled = broken || now - f.startNanos > MAX_FLIGHT_NANOS || (f.motion.isSettled() && (!f.slotS0.isNaN() || onIcon(f)))
@@ -1289,6 +1291,7 @@ object FluidWindowHook : Hook {
                     f.ending = true
                 }
                 if (endedFlags.all { it.getBoolean(self) }) {
+                    WindowThread.ended(System.identityHashCode(self))
                     running.remove(self)
                     continue
                 }
@@ -1732,6 +1735,7 @@ object FluidWindowHook : Hook {
     private const val MAX_FLIGHT_NANOS = 1_200_000_000L
 
     private fun finish(self: Any) {
+        WindowThread.ended(System.identityHashCode(self))
         running.remove(self)
         for (flag in endedFlags) flag.setBoolean(self, true)
         flights[self]?.let { f ->
