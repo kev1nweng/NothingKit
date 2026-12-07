@@ -259,7 +259,7 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 
 适配层（`DirectorDrive`）：FrameDriver 在 `CALLBACK_INSETS_ANIMATION`；HomeAlpha 的宿主真值在这里回读（工作区 alpha 不等于上次写的就是宿主写的）；写入仍由 `HomePeek` 的 pre-draw 做（连同它的取消隐藏），提示仍由 `WindowModeTip` 的变换做；旧单层模糊在总控管内容时改读 `holdsOneLayer = 想要 Layered 或图标可见量 > ε`，并在 pre-draw 里跟随，不再看 recents 是否可见。
 
-**实验 21 的一半**：相邻卡片的吸附可以推迟。门控点是 `AbsSwipeUpHandler.maybeUpdateRecentsAttachedState(boolean, boolean, boolean)`（全部调用方都经过它；jadx 反编译失败，hook 正常）：门关且未吸附时跳过并记下最后一次参数，门开的那一帧用原参数重放（手指停住后宿主不会再调它）。`setDrawLiveTileBelowRecents` 还没门控。
+**实验 21 的一半**：相邻卡片的吸附可以推迟。门控点是 `AbsSwipeUpHandler.maybeUpdateRecentsAttachedState(boolean, boolean, boolean)`（全部调用方都经过它；jadx 反编译失败，hook 正常）：门关且未吸附时跳过并记下最后一次参数，门开的那一帧用原参数重放（手指停住后宿主不会再调它）。
 
 **判定规则改了**：原来"已暂停且不能进小窗 → 多任务"。实测（影子模式，旧 hook 开着，Photos 可进小窗）宿主在每次暂停时立即吸附卡片（`RECENTS_ATTACHED` 比 `PAUSE_CHANGED` 早 3ms，来自 `onMotionPauseDetected`），所以吸附本来就跟着暂停走。门控后吸附要等判定，判定又等吸附，会卡在"桌面"：现在暂停本身就判多任务（有提示时判小窗）。另外，手指停在高处时提示要到松手那一刻才计算出来（停住后没有 `updateDisplacement`），所以高处停顿松手进小窗，拖动中看到的是卡片。
 
@@ -274,3 +274,16 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 | 横滑快速切换 | 立即 Cards：图标 100ms 淡出后才放行吸附 | 相邻卡片比原来晚约 115ms 出现（窗口挡着图标，看不出淡出） |
 
 强制切换、强制交还都是 0 次；无异常日志。
+
+**实验 21 的另一半**：活动卡片压到模糊层下（`BlurUtils.setDrawLiveTileBelowRecents(true)`，把模糊的基底换成活动卡片的 leash，会把模糊从单层上拿走）也按同样方式门控：门关时扣下，门开时重放，收到 `false` 时丢弃扣下的调用。宿主只在两处传 `true`：`RecentsView.onGestureAnimationEnd`（目标是多任务时，松手动画结束）和 `onTaskLaunchAnimationEnd(false)`。实测它在松手后约 475ms 才到，那时门早已打开、模糊已离开单层，所以门控在实际路径上从不生效，只是兜底。两个调用方一起去优化。
+
+第二轮真机（同一 APK，再用 `cmd package compile -m speed-profile -f` 编译后重测一次，两处门控都仍生效）：
+
+| 场景 | 序列 | 结果 |
+|---|---|---|
+| 停顿进多任务 | 同上；`liveTile true` 在松手后约 475ms 到，门开着 | 正常 |
+| 上滑一点、停顿、拉回应用（取消） | 暂停 → 判定多任务 → 恢复移动 → 判定回桌面，图标从 0 升到 0.39 → 松手，宿主目标 LAST_TASK → 需求 SWITCHER（RELEASED_TASK），图标再淡出 → 放行吸附 | 与宿主一致：AOSP 的 LAST_TASK 本来就吸附卡片（`recentsAttachedToAppWindow`）。图标先升后降是手势本身的反复，不是抖动 |
+| 短促轻扫回桌面 | Peek → 松手 HOME → 约 160ms 后交还 | 正常 |
+| 从桌面上滑停顿进多任务 | HOME_SWIPE，PASS_THROUGH，从不接管 | 正常 |
+| 慢滑回桌面 | 约 140ms 后交还 | 正常 |
+| 停顿时滑得过高（约 990px，屏高 2800 的 35%） | 松手时才算出小窗提示 → 判定小窗 → 应用进了小窗 | 宿主行为（提示在手指停住时不重新计算，见上），不是门控造成的 |

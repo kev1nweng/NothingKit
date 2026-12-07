@@ -24,7 +24,9 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * Card gate (§5.5): `AbsSwipeUpHandler.maybeUpdateRecentsAttachedState(boolean, boolean, boolean)`
  * (every caller of the adjacent cards' attach goes through it) is skipped while the cards may
  * not enter and are not attached; once they may, it is called again, since a paused finger
- * sends no more moves. Main thread.
+ * sends no more moves. The live tile's move under the blur (`BlurUtils.setDrawLiveTileBelowRecents(true)`,
+ * an override of the blur's base surface that takes it from the one layer) is held the same way;
+ * a `false` call drops a held one. Main thread.
  */
 internal object DirectorDrive {
     @Volatile var on = false
@@ -46,6 +48,10 @@ internal object DirectorDrive {
     private var heldAttach: Any? = null
     private var heldArgs: Array<Any?> = emptyArray()
     private var attachMethod: java.lang.reflect.Method? = null
+
+    /** The `BlurUtils` whose live tile was to go under the blur, held until the cards may enter. */
+    private var heldLiveTile: Any? = null
+    private var liveTileMethod: java.lang.reflect.Method? = null
 
     private var posted = false
     private var root: View? = null
@@ -93,12 +99,36 @@ internal object DirectorDrive {
             }
         }
         runCatching { ctx.deoptimize(m) }
+        runCatching { gateLiveTile(ctx) }.onFailure { ctx.logError("TRACE M live tile gate", it) }
         @Suppress("UNCHECKED_CAST")
         adjacentOffset = runCatching {
             ctx.findClass("com.android.quickstep.views.RecentsView").getField("ADJACENT_PAGE_HORIZONTAL_OFFSET").get(null) as android.util.Property<Any, Float>
         }.getOrNull()
         on = true
         LauncherTrace.write("M on")
+    }
+
+    private fun gateLiveTile(ctx: HookContext) {
+        val blur = ctx.findClass("com.android.quickstep.views.BlurUtils")
+        val m = blur.getDeclaredMethod("setDrawLiveTileBelowRecents", Boolean::class.javaPrimitiveType)
+        liveTileMethod = m.apply { isAccessible = true }
+        ctx.module.hook(m).intercept { chain ->
+            val below = chain.getArg(0) as Boolean
+            val gated = on && !home.cardsMayEnter
+            LauncherTrace.write("M liveTile $below gated=$gated content=${home.content} layered=${LauncherBlurGate.oneLayerActive()}")
+            if (below && gated) {
+                heldLiveTile = chain.thisObject
+                null
+            } else {
+                if (!below) heldLiveTile = null
+                chain.proceed()
+            }
+        }
+        runCatching { ctx.deoptimize(m) }
+        // Its callers: small enough for dexopt to inline it there.
+        val recents = ctx.findClass("com.android.quickstep.views.RecentsView")
+        recents.declaredMethods.filter { it.name == "onGestureAnimationEnd" || it.name == "onTaskLaunchAnimationEnd" }
+            .forEach { runCatching { ctx.deoptimize(it) } }
     }
 
     /** A swipe from an app began over [launcher] with this [workspace]. */
@@ -113,6 +143,7 @@ internal object DirectorDrive {
         written = Float.NaN
         hostAlpha = workspace?.alpha ?: 1f
         heldAttach = null
+        heldLiveTile = null
     }
 
     /** Something changed in the regions: frames run until nothing is ours. */
@@ -162,13 +193,16 @@ internal object DirectorDrive {
         val t = home.frame(now, interval, input)
         alpha = home.alpha.value(t).toFloat()
         tip = home.tip.value(t).toFloat()
-        if (wasGated && home.cardsMayEnter) releaseAttach()
+        if (wasGated && home.cardsMayEnter) {
+            releaseAttach()
+            releaseLiveTile()
+        }
         // The swipe is over: its handler is not to be called any more.
         if (home.director.gesture == Gesture.NONE) heldAttach = null
         WindowModeTip.drive(tip, tipWanted)
         root?.invalidate()
         log()
-        val active = home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null ||
+        val active = home.ownsAlpha || tip > 0f || tipWanted || heldAttach != null || heldLiveTile != null ||
             home.director.gesture != Gesture.NONE
         if (active) wake() else LauncherTrace.write("M idle after $frames frames")
         frames = if (active) frames + 1 else 0
@@ -180,6 +214,13 @@ internal object DirectorDrive {
         LauncherTrace.write("M attach released")
         // The last held call as it was made (the pause's is animated: `(true, true, …)`).
         runCatching { attachMethod?.invoke(swipe, *heldArgs) }.onFailure { ctx.logError("TRACE M attach replay", it) }
+    }
+
+    private fun releaseLiveTile() {
+        val blur = heldLiveTile ?: return
+        heldLiveTile = null
+        LauncherTrace.write("M liveTile released")
+        runCatching { liveTileMethod?.invoke(blur, true) }.onFailure { ctx.logError("TRACE M live tile replay", it) }
     }
 
     private fun cardsVisible(): Float {
