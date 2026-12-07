@@ -132,7 +132,8 @@ class Home(val director: Director, val journal: Journal? = null) {
             // Synchronous with the event that takes the content (before its first frame).
             val d = director.demand
             // Released to overview while we still show the icons: the cards wait for their fade too.
-            return !ownsAlpha || content == Content.CARDS ||
+            // A quick switch's neighbour slides in under the finger from its first move.
+            return !ownsAlpha || content == Content.CARDS || quickSwitch(d) ||
                 d != HomeDemand.PEEK && d != HomeDemand.SWITCHER && !(d == HomeDemand.OVERVIEW && heading != null)
         }
 
@@ -277,6 +278,9 @@ class Home(val director: Director, val journal: Journal? = null) {
         scaleHandbackSince = NEVER
     }
 
+    private fun quickSwitch(d: HomeDemand) =
+        d == HomeDemand.SWITCHER && director.gesture == Gesture.APP_SWIPE && director.verdict == Verdict.QUICK_SWITCH
+
     /** Demands whose radius is full and ours (§2.4a). */
     private fun blursFull(d: HomeDemand) =
         d == HomeDemand.AWAY || d == HomeDemand.PEEK || d == HomeDemand.SWITCHER || d == HomeDemand.PARKED
@@ -322,6 +326,13 @@ class Home(val director: Director, val journal: Journal? = null) {
             taken = true
             alpha.jump(input.hostAlpha.coerceIn(0.0, 1.0), REASON_TAKEN, t)
             alphaTarget = Double.NaN
+        }
+        // A quick switch hides the icons at once, as the host does: the neighbour comes in beside
+        // the app from the first move, and a fade first left it out (the home screen's blur where it
+        // belongs) for ≈250ms.
+        if (ownsAlpha && quickSwitch(d) && alpha.value(t) > 0.0) {
+            alpha.jump(0.0, REASON_QUICK_SWITCH, t)
+            alphaTarget = 0.0
         }
         val iconsShown = if (ownsAlpha) alpha.value(t) else input.hostAlpha
         advanceContent(t, realNanos, iconsShown, input)
@@ -612,6 +623,9 @@ class Home(val director: Director, val journal: Journal? = null) {
 
         /** First frame of ownership: the channel starts from the host's value. */
         const val REASON_TAKEN = Reason.FIRST_CUSTOM + 1
+
+        /** A quick switch: the icons leave without a fade. */
+        const val REASON_QUICK_SWITCH = Reason.FIRST_CUSTOM + 3
 
         /** Journal kind of an Empty dwell cut short. */
         const val FORCED = 'D'.code.toByte()
