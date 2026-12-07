@@ -36,6 +36,12 @@ class FrameInput {
     /** The blur radius as applied (ours while owned), a fraction of its maximum. */
     @JvmField var blur = 0.0
 
+    /**
+     * A launch / close icon is drawn in its own layer above the one layer (`LaunchIconLift`): only
+     * there is it the genie's masked square; leaving the layer puts it back in the window unmasked.
+     */
+    @JvmField var iconsLifted = false
+
     /** The radius the host would apply now (its depth through its mapping), a fraction of its maximum. */
     @JvmField var hostBlur = 0.0
 }
@@ -235,6 +241,9 @@ class Home(val director: Director, val journal: Journal? = null) {
         // deadline with icons and blur showing.
         return when {
             h != null -> if (h == Content.ICONS) BlurMode.LAYERED else BlurMode.BEHIND
+            // A flying icon is drawn above the layer until it lands: leaving earlier showed it
+            // unmasked (a square) and off its place for a frame at the end of a close.
+            input.iconsLifted && mode == BlurMode.LAYERED -> BlurMode.LAYERED
             // A card launching from overview: the other cards stay sharp until the app covers them.
             input.cardsVisible > EPSILON && mode != BlurMode.LAYERED -> mode
             d == HomeDemand.AWAY || d == HomeDemand.PEEK || d == HomeDemand.PARKED -> BlurMode.LAYERED

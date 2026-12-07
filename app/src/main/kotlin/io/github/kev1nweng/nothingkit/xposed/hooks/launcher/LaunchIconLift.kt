@@ -68,6 +68,9 @@ internal object LaunchIconLift {
     /** Whether [sc] is a layer drawing an icon now (its genie stays until it hides). */
     fun isLifted(sc: SurfaceControl): Boolean = lifts.values.any { it.surface === sc }
 
+    /** Some floating icon is drawn by its layer (the director keeps the blur on the one layer until it lands). */
+    fun anyLifted(): Boolean = lifts.isNotEmpty()
+
     fun drawnByLayer(fiv: View?): Boolean = fiv?.let { lifts[it] }?.let { it.ready && it.surface.isValid } ?: false
 
     private lateinit var ctx: HookContext

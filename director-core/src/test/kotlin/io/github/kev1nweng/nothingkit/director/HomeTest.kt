@@ -285,8 +285,12 @@ class HomeTest {
         frames(100)
         assertEquals(BlurMode.LAYERED, h.mode)
         input.hostBlur = 0.01
-        // Ours clears on the icons' crossfade, then the place goes.
+        // The closing icon still flies in its own layer: the place stays until it lands.
+        input.iconsLifted = true
         frames(400)
+        assertEquals(BlurMode.LAYERED, h.mode)
+        input.iconsLifted = false
+        frames(10)
         assertEquals(BlurMode.NATIVE, h.mode)
         assertEquals(0, h.forcedModes)
     }

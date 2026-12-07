@@ -214,6 +214,7 @@ internal object DirectorDrive {
         input.tipLifts = TipLift.enabled
         input.blur = LauncherBlurGate.blurFraction().toDouble()
         input.hostBlur = hostBlur.toDouble()
+        input.iconsLifted = LaunchIconLift.anyLifted()
         val modeBefore = home.mode
         val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
