@@ -681,13 +681,16 @@ object FluidWindowHook : Hook {
                 if (f.hasLast && now > l.nanos && a > l.alpha) l.fadeRate = (a - l.alpha) / ((now - l.nanos) / 1e9f)
                 l.alpha = a
                 l.fiv = fiv
-                l.iconAlpha = if (fiv != null && f.opening) 1f else fiv?.alpha ?: 0f
+                l.iconAlpha = fiv?.alpha ?: 0f
                 l.nanos = now
                 f.hasLast = true
                 if (f.opening) lastOpen = f
             }
-            // Opening, the icon is opaque under the window (also once Nothing finished its view).
-            val iconAlpha = if (p.flight?.opening == true) 1f else fiv?.alpha ?: 0f
+            // Opening, the icon only covers the app's fade-in: once the window is opaque it hides
+            // it, except where the app is transparent or the masks part (its rounded corners, a
+            // splash screen's status bar strip), where the icon showed behind a finished launch
+            // for the rest of its settle.
+            val iconAlpha = if (fiv == null) 0f else if (p.flight?.opening == true && alpha >= 1f) 0f else fiv.alpha
             val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, iconAlpha) else null
             if (placed != null) {
                 // In the icon layer's own px (its matrix is a uniform scale and a translation).
@@ -761,6 +764,19 @@ object FluidWindowHook : Hook {
 
     /** `TransitionSmoothHelper.putData` args (taskId, matrix, crop, radius, scale): ours, if a sink launch was just on screen. */
     fun seamSwap(args: Array<Any?>) {
+        try {
+            seamSwapInner(args)
+        } finally {
+            // A held icon goes now, to the seam or landed as usual: held on, it stood where the
+            // flight last placed it (full screen, opaque) until a timer let it go.
+            held?.let { (v, d) ->
+                held = null
+                landHeld(v, d)
+            }
+        }
+    }
+
+    private fun seamSwapInner(args: Array<Any?>) {
         if (!sinkOn) return
         val f = lastOpen ?: return
         lastOpen = null
@@ -770,10 +786,6 @@ object FluidWindowHook : Hook {
         endSeam("replaced", clearLeash = true)
         val taskId = args[0] as? Int ?: return
         seam = Seam(taskId, l)
-        held?.let { (v, d) ->
-            held = null
-            landHeld(v, d)
-        }
         args[1] = android.graphics.Matrix().apply { setValues(l.cover) }
         args[2] = Rect(0, 0, l.cropW, l.cropH)
         // The layer's own corners: the genie rounds the window ([writeSeam]).
@@ -792,12 +804,18 @@ object FluidWindowHook : Hook {
      * Nothing finishes the launch's floating icon as a swipe starts, a frame or two before the
      * launch is cancelled and its snapshot stored ([seamSwap]): landed then, the icon layer was
      * gone before the seam could adopt it, and the app, still fading in, showed the home screen
-     * through it. While [fiv]'s opening flight runs, its layer stays (placed by the flight's
-     * frames) and [done] waits for the seam, or for the flight to end.
+     * through it. While [fiv]'s app is still fading in, its layer stays (placed by the flight's
+     * frames) and [done] waits for [seamSwap], which hands it to the seam or lands it, or for
+     * [SEAM_FRESH_NANOS] (no seam came).
      */
     fun holdForSeam(fiv: android.view.View, done: () -> Unit): Boolean {
-        if (!sinkOn) return false
-        val flying = running.any { r -> flightIcon[r] === fiv && flights[r]?.let { it.opening && !it.ending } == true }
+        if (!sinkOn || landing === fiv) return false
+        // Only while the app is still fading in over it: an opaque window hides the icon anyway,
+        // and a launch long past its fade (its flight still settling) kept a full-screen icon
+        // behind the app, showing at its corners.
+        val flying = running.any { r ->
+            flightIcon[r] === fiv && flights[r]?.let { it.opening && !it.ending && it.hasLast && it.last.alpha < 1f } == true
+        }
         if (!flying) return false
         held?.let { (v, d) -> if (v !== fiv) { held = null; landHeld(v, d) } }
         held = fiv to done
@@ -811,8 +829,16 @@ object FluidWindowHook : Hook {
         return true
     }
 
+    /** Set while a held icon lands, so it is not held again. */
+    private var landing: android.view.View? = null
+
     private fun landHeld(fiv: android.view.View, done: () -> Unit) {
-        if (!IconLayer.land(fiv, done)) done()
+        landing = fiv
+        try {
+            if (!IconLayer.land(fiv, done)) done()
+        } finally {
+            landing = null
+        }
     }
 
     /** [fiv]'s launch was interrupted: its icon layer fades out under the seam instead of hiding. */
