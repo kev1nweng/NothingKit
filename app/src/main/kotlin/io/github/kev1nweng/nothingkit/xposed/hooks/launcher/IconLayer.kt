@@ -144,13 +144,24 @@ internal object IconLayer {
         val info = original.tag ?: return null
         val iconSize = iconSize(original)
         if (iconSize <= 0) return null
-        val drawable = fullDrawable(fiv, info, iconSize) ?: return null
+        // A folder's icon (`FolderAdaptiveIcon`) lays its preview out in the icon's own px and
+        // doesn't scale with its bounds: asked at 3× it drew a third-size preview without its
+        // plate (the landing showed a tiny folder until the real one took over). Asked at 1×, it
+        // is drawn scaled up.
+        val folder = info.javaClass.name.contains("Folder") || original.javaClass.name.contains("Folder")
         val root = fiv.rootView
         val screenW = root.width.coerceAtLeast(1)
         val screenH = root.height.coerceAtLeast(1)
         val b = (iconSize * SOURCE_SCALE).coerceAtMost(screenW)
         val h = (b * screenH.toFloat() / screenW * 1.1f).toInt()
-        val bitmap = render(drawable, b, h)
+        // A folder is drawn as the home screen draws it (its plate, preview and stroke), so the
+        // hand-over to the real one doesn't jump; the launcher's folder drawable is a different
+        // shape and layout (a rounded square), and its preview doesn't scale with its bounds.
+        val bitmap = (if (folder) renderFolder(original, b, h) else null) ?: run {
+            val sourcePx = iconSize * SOURCE_SCALE
+            val drawable = fullDrawable(fiv, info, sourcePx) ?: return null
+            render(drawable, b, h, sourcePx, square = true)
+        }
         val sc = SurfaceControl.Builder().setName("NothingKit icon layer").setHidden(true)
             .setFormat(android.graphics.PixelFormat.RGBA_8888).build()
         SurfaceControl.Transaction().use { t ->
@@ -162,7 +173,7 @@ internal object IconLayer {
         l.icon = original
         layers[fiv] = l
         fiv.addOnAttachStateChangeListener(detach)
-        LauncherTrace.write("W icon layer for ${original.javaClass.simpleName} ${b}x$h adaptive=${drawable is AdaptiveIconDrawable}")
+        LauncherTrace.write("W icon layer for ${original.javaClass.simpleName} ${b}x$h folder=$folder")
         l
     }.onFailure { ctx.logError("Icon layer: not created", it) }.getOrNull()
 
@@ -178,27 +189,60 @@ internal object IconLayer {
         val component = activity.javaClass.getMethod("getActivityComponent").invoke(activity)
         val loader = component.javaClass.getMethod("getIconLoader").apply { isAccessible = true }.invoke(component)
         val m = loader.javaClass.declaredMethods.first { it.name == "getFullDrawable" && it.parameterCount == 5 }
-        val px = size * SOURCE_SCALE
-        val result = m.invoke(loader, info, px, px, false, null) ?: return null
+        val result = m.invoke(loader, info, size, size, false, null) ?: return null
         return result.javaClass.getField("icon").get(result) as? Drawable
     }
 
-    /** The icon's unmasked square in the top [side]² of a [side] × [height] buffer. */
-    private fun render(d: Drawable, side: Int, height: Int): Bitmap {
+    /** [folder]'s icon bounds as it draws them, scaled into the top [side]² of a [side] × [height] buffer. */
+    private fun renderFolder(folder: View, side: Int, height: Int): Bitmap? = runCatching {
+        val r = android.graphics.Rect()
+        folder.javaClass.getMethod("getIconBounds", android.graphics.Rect::class.java).invoke(folder, r)
+        if (r.width() <= 0) return null
+        val visible = runCatching { folder.javaClass.getMethod("getBackgroundIsVisible").invoke(folder) as Boolean }.getOrNull()
+        val setVisible = folder.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType)
         val picture = Picture()
         val c = picture.beginRecording(side, height)
-        val adaptive = d as? AdaptiveIconDrawable
+        c.scale(side.toFloat() / r.width(), side.toFloat() / r.width())
+        c.translate(-r.left.toFloat(), -r.top.toFloat())
+        // Hidden while it flies (`setIconVisible(false)`): shown for this draw only.
+        if (visible == false) setVisible.invoke(folder, true)
+        try {
+            // The plate is drawn by the cell layout while delegated (`drawingDelegated`): here too.
+            runCatching {
+                val bg = folder.javaClass.getMethod("getBackground").invoke(folder)!!
+                val delegated = bg.javaClass.getDeclaredMethod("drawingDelegated").apply { isAccessible = true }
+                if (delegated.invoke(bg) == true) {
+                    bg.javaClass.getMethod("drawBackground", android.graphics.Canvas::class.java).invoke(bg, c)
+                }
+            }.onFailure { LauncherTrace.write("W folder plate not drawn: $it") }
+            folder.draw(c)
+        } finally {
+            if (visible == false) setVisible.invoke(folder, false)
+        }
+        picture.endRecording()
+        Bitmap.createBitmap(picture, side, height, Bitmap.Config.HARDWARE)
+    }.onFailure { ctx.logError("Icon layer: folder not drawn", it) }.getOrNull()
+
+    /** The icon's unmasked square in the top [side]² of a [side] × [height] buffer. */
+    private fun render(d: Drawable, side: Int, height: Int, sourcePx: Int, square: Boolean): Bitmap {
+        val picture = Picture()
+        val c = picture.beginRecording(side, height)
+        // Drawn at the size it was asked at, scaled up to the buffer's square.
+        val px = sourcePx.coerceAtLeast(1)
+        c.scale(side.toFloat() / px, side.toFloat() / px)
+        // Not an app's icon (a folder): drawn whole, in its own shape (plan §5.2: no square).
+        val adaptive = (d as? AdaptiveIconDrawable)?.takeIf { square }
         if (adaptive != null) {
-            val i = (side * LAYER_INSET).toInt()
+            val i = (px * LAYER_INSET).toInt()
             for (layer in listOfNotNull(adaptive.background, adaptive.foreground)) {
                 val old = android.graphics.Rect(layer.bounds)
-                layer.setBounds(i, i, side - i, side - i)
+                layer.setBounds(i, i, px - i, px - i)
                 layer.draw(c)
                 layer.bounds = old
             }
         } else {
             val old = android.graphics.Rect(d.bounds)
-            d.setBounds(0, 0, side, side)
+            d.setBounds(0, 0, px, px)
             d.draw(c)
             d.bounds = old
         }
