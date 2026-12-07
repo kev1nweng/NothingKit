@@ -5,6 +5,7 @@ import android.graphics.RectF
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** A spring's damping ratio and response (s), as Apple specifies them. */
@@ -364,7 +365,11 @@ class WindowMotion {
         private fun rowFactor(g: Double, v: Double, opening: Boolean): Double {
             val m = if (opening) M_OPEN else M_CLOSE
             val e = if (g >= 0.0) sqrt(v) else 1.0 - sqrt(1.0 - v)
-            return 1.0 + m * g - 2.0 * m * g * e
+            val f = 1.0 + m * g - 2.0 * m * g * e
+            // Closing, the far rows keep the window's pace (f ≤ 1): slower, they landed ≈300ms after
+            // the window and the icon sat lopsided meanwhile. iOS shows no such tail; the fit is
+            // the same either way (27.8 px).
+            return if (opening) f else min(f, 1.0)
         }
 
         /**

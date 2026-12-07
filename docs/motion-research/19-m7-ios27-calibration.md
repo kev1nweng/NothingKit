@@ -91,3 +91,9 @@ blend are least-squared onto 9 rows.
 So under the shipped structure iOS 27's opening springs are close to the iOS 26 fit (position
 0.25 → 0.255, scale 0.295 → 0.288) except layout (0.15 → 0.248); the faster values above belong to
 the chase model.
+
+Closing far rows capped at f ≤ 1 (they keep the window's pace): the fit scored row widths only
+while the shape was taller than 600 px, so it never saw the tail, where far rows on f up to 1.45
+(position ζ ≈ 0.84) landed ≈300 ms after the window and left the icon lopsided. With the cap the
+fit is unchanged (27.8 px); on the phone (Chrome, dock) the top row at 310 ms is 0.96 of the
+window's width with offset −0.01 (was 0.90 / −0.05).
