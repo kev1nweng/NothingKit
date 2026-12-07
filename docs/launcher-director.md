@@ -484,7 +484,7 @@ r 是图标自身边界（`getIconBounds`）的中心，不是整个 view 的中
 - v2 说的"用 `y8.e.v()` 这个开关"是错的：它是动画状态，不是开关。不拦状态的 getter，因为别的代码也读它们的值。
 - 可见性要显式恢复：hotseat 的可见性是随透明度一起切的。
 - 直通阶段放行并观察。
-- 目标见 §2.4a。Switcher 的淡出是限时的（350ms，见 §5.5）；Overview 和 PassThrough 直通宿主。
+- 目标见 §2.4a。Switcher 的淡出是限时的（250ms，见 §5.5）；Overview 和 PassThrough 直通宿主。
 - 工作区和 hotseat 的上移位移、页面指示器归这个通道。
 - `HomePeek` 整个删除。
 
@@ -526,7 +526,7 @@ SurfaceFlinger 的模糊全局是 RackDefocus，`Layered` 和 `Behind` 用同一
 Icons（图标可见；有模糊时是 Layered） ⇄ Empty（都不可见，可以切换方式） ⇄ Cards（卡片或提示可见，Behind）
 ```
 
-- Icons → Cards：图标限时淡出（350ms）→ Empty → 切到 `Behind` → **启动**卡片和提示的入场。门控的是入场何时开始。
+- Icons → Cards：图标限时淡出（250ms）→ Empty → 切到 `Behind` → **启动**卡片和提示的入场。门控的是入场何时开始。
 - Cards → Icons（判定抖回桌面）：先等宿主把卡片撤走（`CardsVisible` 到 ε）→ Empty → 切到 `Layered` → 图标淡入。
 - Empty 的停留有上限（150ms）；到了就按当时想要的方向走。
 - 卡片的可见量在 Cards 通道接管之前，来自 RecentsView 上的观察点（事件 `CardsVisible`）。
@@ -812,7 +812,7 @@ M0 和 M1 都不改变手机上的行为。M0 里事件来源的待定项已经�
 |---|---|---|
 | ε（透明度类） | 0.02 | 到达后 `jump` 到 0 |
 | ε（模糊半径） | 最大半径 × 0.02 | |
-| Switcher 的图标淡出 | 350ms，`Timed` smoothstep | 原定 ≤100ms，真机上看着像一下切掉，按用户反馈延长（卡片随之晚 250ms 入场） |
+| Switcher 的图标淡出 | 250ms，`Timed` smoothstep | 原定 ≤100ms，真机上看着像一下切掉；试过 350ms 太长，按用户反馈定为 250ms（卡片随之晚 150ms 入场）。从桌面进多任务的图标淡出同为 250ms |
 | 进入 `Native` 族的强制切换 | 半径 ≤ 120ms 降到 ε | |
 | 方式不一致的上限 | 300ms | 超过强制切换并记录 |
 | Empty 的停留上限 | 150ms | |

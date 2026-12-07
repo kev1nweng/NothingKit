@@ -77,6 +77,9 @@ object LauncherAnimExpoHook : Hook {
 
     const val DURATION_MS = 500L
 
+    /** Home → recents: the icons fade out over this (the director's switcher fade). */
+    private const val HOME_FADE_OUT_MS = 250f
+
     private fun easeOutExpo(t: Float): Float = if (t >= 1f) 1f else 1f - 2f.pow(-10f * t)
 
     private object EaseOutExpo : Interpolator {
@@ -1102,6 +1105,15 @@ object LauncherAnimExpoHook : Hook {
                     val orig = array[i]
                     if (orig == null || orig.getInterpolation(0.01f) < 0.99f) array[i] = curve
                 }
+                // The icons' fade (workspace 3, hotseat 16): on the front-loaded curve they were
+                // gone in ≈150ms; a smoothstep over HOME_FADE_OUT_MS of the transition instead,
+                // as the director's switcher fade.
+                val total = durationField.getLong(cfg).coerceAtLeast(1L).toFloat()
+                val fade = Interpolator { x ->
+                    val p = (x * total / HOME_FADE_OUT_MS).coerceIn(0f, 1f)
+                    p * p * (3f - 2f * p)
+                }
+                for (i in intArrayOf(3, 16)) if (i < array.size) array[i] = fade
             }
             result
         }

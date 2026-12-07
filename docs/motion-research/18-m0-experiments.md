@@ -292,4 +292,4 @@ M0 的 50 次打断记录（`x10.log`）里，顺序每次都是：`putData`（�
 
 **守卫推迟到 M4**：宿主对 HomeAlpha 的写入分散在几层（工作区和 Hotseat 的 alpha、每页 `ShortcutAndWidgetContainer` 的 alpha、Hotseat 的可见性、上移 112px），而且都在 `setWorkspaceProperty` / `applyChildState` 和 `y8.l` / `y8.w` 里与缩放、位移一起写。缩放要到 M4 才由总控接管，如果现在在这些咽喉点只拦 alpha，就得把一次写入拆开处理。M2 期间继续用 `HomePeek` 在 pre-draw 里覆盖：它在绘制前执行，宿主的值不会出现在任何一帧里；宿主真值靠回读拿到。M4 一并在这些咽喉点装守卫。
 
-**切换器淡出延长到 350ms**（用户反馈：100ms 看着像一下切掉）。卡片和提示仍等淡出结束、模糊离开单层之后才入场，所以停顿后约 500ms（150ms 确认 + 350ms 淡出）才开始进来。
+**切换器淡出延长到 250ms**（用户反馈：100ms 看着像一下切掉，350ms 太长）。卡片和提示仍等淡出结束、模糊离开单层之后才入场，所以停顿后约 400ms（150ms 确认 + 250ms 淡出）才开始进来。从桌面进多任务（宿主的原子状态切换，`LauncherAnimExpoHook`）的图标淡出（config 第 3、16 路）同样改为 250ms smoothstep，原来跟着 easeOutExpo / iOS 弹簧，约 150ms 就看不见了。

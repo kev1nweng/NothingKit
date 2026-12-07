@@ -241,7 +241,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         val IN = Spring(0.23, 1.0)
 
         /** The switcher fade-out (§5.5): 100ms read as a cut on the phone; the cards wait for it. */
-        val OUT = Timed(0.35, Easings.Smoothstep)
+        val OUT = Timed(0.25, Easings.Smoothstep)
 
         /** Tip fly-in / out: critically damped, to be fitted (`WindowModeTip` was 450 / 300ms). */
         val TIP = Spring(0.45, 1.0)
