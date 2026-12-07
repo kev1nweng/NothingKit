@@ -600,11 +600,11 @@ object FluidWindowHook : Hook {
             val finish = helper.getDeclaredMethod("buildFinishTransaction", info, SurfaceControl.Transaction::class.java)
             ctx.module.hook(finish).intercept { chain ->
                 val result = chain.proceed()
-                runCatching { seamFinish(chain.getArg(0) ?: return@runCatching, chain.getArg(1) as SurfaceControl.Transaction) }
-                    .onFailure { ctx.logError("Fluid window: seam finish failed", it) }
+                runCatching { finishPlain(chain.getArg(0) ?: return@runCatching, chain.getArg(1) as SurfaceControl.Transaction) }
+                    .onFailure { ctx.logError("Fluid window: finish transaction not cleared", it) }
                 result
             }
-        }.onFailure { ctx.logError("Fluid window: no seam finish", it) }
+        }.onFailure { ctx.logError("Fluid window: no finish transaction hook", it) }
         sinkOn = true
         ctx.log("Fluid window: window sink and icon layer on")
         IconLayer.install(ctx)
@@ -676,22 +676,14 @@ object FluidWindowHook : Hook {
                 p.shape.copyInto(l.shape)
                 l.sign = p.sign
                 l.radius = radius / sc
-                val a = if (alpha >= 0f) alpha else 1f
-                val now = System.nanoTime()
-                if (f.hasLast && now > l.nanos && a > l.alpha) l.fadeRate = (a - l.alpha) / ((now - l.nanos) / 1e9f)
-                l.alpha = a
+                l.alpha = if (alpha >= 0f) alpha else 1f
                 l.fiv = fiv
                 l.iconAlpha = fiv?.alpha ?: 0f
-                l.nanos = now
+                l.nanos = System.nanoTime()
                 f.hasLast = true
                 if (f.opening) lastOpen = f
             }
-            // Opening, the icon only covers the app's fade-in: once the window is opaque it hides
-            // it, except where the app is transparent or the masks part (its rounded corners, a
-            // splash screen's status bar strip), where the icon showed behind a finished launch
-            // for the rest of its settle.
-            val iconAlpha = if (fiv == null) 0f else if (p.flight?.opening == true && alpha >= 1f) 0f else fiv.alpha
-            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, iconAlpha) else null
+            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, fiv.alpha) else null
             if (placed != null) {
                 // In the icon layer's own px (its matrix is a uniform scale and a translation).
                 val k = placed.scale
@@ -720,13 +712,9 @@ object FluidWindowHook : Hook {
         var iconAlpha = 0f
         var nanos = 0L
 
-        /** The window's fade-in speed (alpha per second) over its last frames. */
-        var fadeRate = 0f
-
         fun copy() = LastFrame().also {
             cover.copyInto(it.cover); it.cropW = cropW; it.cropH = cropH; it.mask.set(mask); shape.copyInto(it.shape)
             it.sign = sign; it.radius = radius; it.alpha = alpha; it.fiv = fiv; it.iconAlpha = iconAlpha; it.nanos = nanos
-            it.fadeRate = fadeRate
         }
     }
 
@@ -746,12 +734,6 @@ object FluidWindowHook : Hook {
         var p = 0f
         val startNanos = System.nanoTime()
 
-        /** The host's values of the seam's last frame ([writeSeam]): matrix, crop, alpha, radius. */
-        val hostMatrix = FloatArray(9)
-        val hostCrop = Rect()
-        var hostAlpha = 1f
-        var hostRadius = 0f
-
         /** A flight has the window now: only the residual ([seamResidual]). */
         var flightOwned = false
     }
@@ -764,19 +746,6 @@ object FluidWindowHook : Hook {
 
     /** `TransitionSmoothHelper.putData` args (taskId, matrix, crop, radius, scale): ours, if a sink launch was just on screen. */
     fun seamSwap(args: Array<Any?>) {
-        try {
-            seamSwapInner(args)
-        } finally {
-            // A held icon goes now, to the seam or landed as usual: held on, it stood where the
-            // flight last placed it (full screen, opaque) until a timer let it go.
-            held?.let { (v, d) ->
-                held = null
-                landHeld(v, d)
-            }
-        }
-    }
-
-    private fun seamSwapInner(args: Array<Any?>) {
         if (!sinkOn) return
         val f = lastOpen ?: return
         lastOpen = null
@@ -795,50 +764,6 @@ object FluidWindowHook : Hook {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (seam != null && System.nanoTime() - (seam?.startNanos ?: 0L) > SEAM_MAX_NANOS) endSeam("late", clearLeash = true)
         }, SEAM_MAX_NANOS / 1_000_000L + 50L)
-    }
-
-    /** A launch icon Nothing finished while its flight still ran, and that finish ([holdForSeam]). */
-    private var held: Pair<android.view.View, () -> Unit>? = null
-
-    /**
-     * Nothing finishes the launch's floating icon as a swipe starts, a frame or two before the
-     * launch is cancelled and its snapshot stored ([seamSwap]): landed then, the icon layer was
-     * gone before the seam could adopt it, and the app, still fading in, showed the home screen
-     * through it. While [fiv]'s app is still fading in, its layer stays (placed by the flight's
-     * frames) and [done] waits for [seamSwap], which hands it to the seam or lands it, or for
-     * [SEAM_FRESH_NANOS] (no seam came).
-     */
-    fun holdForSeam(fiv: android.view.View, done: () -> Unit): Boolean {
-        if (!sinkOn || landing === fiv) return false
-        // Only while the app is still fading in over it: an opaque window hides the icon anyway,
-        // and a launch long past its fade (its flight still settling) kept a full-screen icon
-        // behind the app, showing at its corners.
-        val flying = running.any { r ->
-            flightIcon[r] === fiv && flights[r]?.let { it.opening && !it.ending && it.hasLast && it.last.alpha < 1f } == true
-        }
-        if (!flying) return false
-        held?.let { (v, d) -> if (v !== fiv) { held = null; landHeld(v, d) } }
-        held = fiv to done
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            val h = held
-            if (h != null && h.first === fiv) {
-                held = null
-                landHeld(fiv, h.second)
-            }
-        }, SEAM_FRESH_NANOS / 1_000_000L + 50L)
-        return true
-    }
-
-    /** Set while a held icon lands, so it is not held again. */
-    private var landing: android.view.View? = null
-
-    private fun landHeld(fiv: android.view.View, done: () -> Unit) {
-        landing = fiv
-        try {
-            if (!IconLayer.land(fiv, done)) done()
-        } finally {
-            landing = null
-        }
     }
 
     /** [fiv]'s launch was interrupted: its icon layer fades out under the seam instead of hiding. */
@@ -870,29 +795,20 @@ object FluidWindowHook : Hook {
     }
 
     /**
-     * The interrupted launch's transition finishes after the gesture took its window: Nothing's
-     * finish transaction sets the task's leash to the stored snapshot plain (matrix, full crop,
-     * alpha 1, no corners), which reached the screen as one frame of a large opaque rect without
-     * the genie. It gets the seam's last frame instead.
+     * Nothing's finish transaction of an interrupted launch (`TransitionSmoothHelper`) writes the
+     * tasks' own surfaces (`Change.getLeash()`: what the shell wraps in its transition leashes),
+     * and the shell applies it when it sees fit, also long after the gesture. Those surfaces
+     * outlive every transition and nobody resets a stretch on them: a genie written there (once
+     * tried, to keep the launch's look between the two leashes) masked the app for good, at rest
+     * and under every later flight's own genie (two masks: the window cut short of its icon, the
+     * icon showing around the app). So the genie is only ever put on leashes, and this
+     * transaction takes any stretch off the surfaces it touches.
      */
-    private fun seamFinish(info: Any, t: SurfaceControl.Transaction) {
-        val s = seam ?: return
+    private fun finishPlain(info: Any, t: SurfaceControl.Transaction) {
         val changes = info.javaClass.getMethod("getChanges").invoke(info) as? List<*> ?: return
         for (change in changes) {
-            if (change == null) continue
-            val task = change.javaClass.getMethod("getTaskInfo").invoke(change) ?: continue
-            if (task.javaClass.getField("taskId").getInt(task) != s.taskId) continue
-            val leash = change.javaClass.getMethod("getLeash").invoke(change) as? SurfaceControl ?: continue
-            if (!leash.isValid) continue
-            if (s.hostCrop.isEmpty) {
-                writeSeam(t, leash, s.last.cover, Rect(0, 0, s.last.cropW, s.last.cropH), 1f, 0f)
-            } else {
-                val m = android.graphics.Matrix().apply { setValues(s.hostMatrix) }
-                txSetMatrix.invoke(t, leash, m, FloatArray(9))
-                txSetCrop.invoke(t, leash, Rect(s.hostCrop))
-                writeSeam(t, leash, s.hostMatrix.copyOf(), Rect(s.hostCrop), s.hostAlpha, s.hostRadius)
-            }
-            LauncherTrace.write("W seam keeps the finished launch's leash")
+            val sc = change?.javaClass?.getMethod("getLeash")?.invoke(change) as? SurfaceControl ?: continue
+            if (sc.isValid) clearGenie(t, sc)
         }
     }
 
@@ -929,12 +845,8 @@ object FluidWindowHook : Hook {
             return
         }
         val l = s.last
-        if (matrix !== s.hostMatrix) matrix.copyInto(s.hostMatrix)
-        s.hostCrop.set(crop)
-        s.hostAlpha = alpha
-        s.hostRadius = radius
         fun mix(a: Float, b: Float) = a + (b - a) * q
-        t.setAlpha(leash, l.alpha + (alpha - l.alpha) * seamOpaque(s))
+        t.setAlpha(leash, mix(l.alpha, alpha))
         val mask = RectF(mix(l.mask.left, crop.left.toFloat()), mix(l.mask.top, crop.top.toFloat()),
             mix(l.mask.right, crop.right.toFloat()), mix(l.mask.bottom, crop.bottom.toFloat()))
         val r = mix(l.radius, radius)
@@ -948,12 +860,8 @@ object FluidWindowHook : Hook {
         val k = matrix[android.graphics.Matrix.MSCALE_X]
         val tx = matrix[android.graphics.Matrix.MTRANS_X]
         val ty = matrix[android.graphics.Matrix.MTRANS_Y]
-        // The window shows the genie's mask within the host's crop (a card's is shorter than the
-        // window): the icon under it takes the same part, or it stood out above and beside it.
-        val shown = RectF(mask)
-        if (!shown.intersect(crop.left.toFloat(), crop.top.toFloat(), crop.right.toFloat(), crop.bottom.toFloat())) shown.setEmpty()
-        val e = RectF(tx + shown.left * k, ty + shown.top * k, tx + shown.right * k, ty + shown.bottom * k)
-        placeSeamIcon(t, icon, e, r * k, seamIconAlpha(s), shape, l.sign, main)
+        val e = RectF(tx + mask.left * k, ty + mask.top * k, tx + mask.right * k, ty + mask.bottom * k)
+        placeSeamIcon(t, icon, e, r * k, l.iconAlpha * (1f - q), shape, l.sign, main)
     }
 
     private fun placeSeamIcon(
@@ -987,8 +895,8 @@ object FluidWindowHook : Hook {
         }
         val l = s.last
         for (i in 0 until 4) shape[i] += (l.shape[i] - (if (i % 2 == 0) 1f else 0f)) * (1f - q)
-        s.icon?.let { placeSeamIcon(t, it, e, radiusPx, seamIconAlpha(s), shape, sign, true) }
-        return l.alpha + (1f - l.alpha) * seamOpaque(s)
+        s.icon?.let { placeSeamIcon(t, it, e, radiusPx, l.iconAlpha * (1f - q), shape, sign, true) }
+        return l.alpha + (1f - l.alpha) * q
     }
 
     /** The seam ends: its icon layer goes (in [t], or applied now), and the window's genie if [clearLeash]. */
@@ -1536,31 +1444,6 @@ object FluidWindowHook : Hook {
      */
     private const val DEFORM = false
 
-    /**
-     * The interrupted launch's fade-in carries on at its own speed ([LastFrame.fadeRate], the
-     * launch's alpha per second as it was cut), not with the gesture's blend: tied to the blend
-     * (≈500ms), the window stayed translucent long after the launch would have been opaque, and
-     * the icon under it had to stay as long. Never slower than [SEAM_FADE_MAX_S] for the rest.
-     */
-    private const val SEAM_FADE_MAX_S = 0.2f
-
-    /** The window's way from the launch's alpha to the host's (1: opaque), by time. */
-    private fun seamOpaque(s: Seam): Float {
-        val l = s.last
-        val left = 1f - l.alpha
-        if (left <= 0f) return 1f
-        val rate = maxOf(l.fadeRate, left / SEAM_FADE_MAX_S)
-        val elapsed = (System.nanoTime() - s.startNanos) / 1e9f
-        return (rate * elapsed / left).coerceIn(0f, 1f)
-    }
-
-    /**
-     * The icon under the seam (iOS: no part of the app's fade-in is translucent over the home
-     * screen): opaque while the window is not, gone in the frame the window is. The window's own
-     * transparent parts (a splash screen's status bar strip) would otherwise show it after.
-     */
-    private fun seamIconAlpha(s: Seam) = if (seamOpaque(s) < 1f) 1f else 0f
-
     /** A launch's last frame older than this has no seam (it stood still or ended). */
     private const val SEAM_FRESH_NANOS = 100_000_000L
 
@@ -1594,17 +1477,6 @@ object FluidWindowHook : Hook {
      */
     private fun clearLeftovers() {
         if (running.isNotEmpty() || stretched.isEmpty()) return
-        // A launch cut short ends here before Nothing stores its snapshot ([seamSwap]) and the
-        // gesture's leash takes the window ([seamStart]): cleared now, its window showed for a
-        // frame at the cover matrix, uncropped (a large plain rect), and its icon unmasked.
-        val open = lastOpen
-        if (open != null && !open.ending && open.hasLast && System.nanoTime() - open.last.nanos < SEAM_FRESH_NANOS) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (lastOpen === open) lastOpen = null
-                clearLeftovers()
-            }, SEAM_FRESH_NANOS / 1_000_000L + 50L)
-            return
-        }
         val t = SurfaceControl.Transaction()
         // A lifted icon keeps its mask until its layer hides ([clearStretch]).
         for (sc in stretched) if (sc.isValid && !LaunchIconLift.isLifted(sc) && !seamSurface(sc)) clearGenie(t, sc)

@@ -258,7 +258,6 @@ internal object IconLayer {
     fun land(fiv: View, done: () -> Unit): Boolean {
         // An interrupted launch: the seam fades the layer out with the window's blend.
         if (FluidWindowHook.seamAdopt(fiv)) return false
-        if (layers.containsKey(fiv) && FluidWindowHook.holdForSeam(fiv, done)) return true
         val l = layers[fiv] ?: return false
         if (l.landing) return true
         l.landing = true
