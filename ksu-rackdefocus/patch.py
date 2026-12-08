@@ -335,11 +335,42 @@ def main():
         fail(f"stretch buffer check: {len(checks)} candidates")
     struct.pack_into("<I", elf, rbase + 4 * checks[0], 0xD503201F)
 
+    # 9. LayerSnapshotBuilder::updateRoundedCorner (inlined twice in updateSnapshot): Android 17
+    #    hands a child its parent's rounded corners only if the child's bounds overlap one of the
+    #    parent's corner regions (childOverlapsParentCornerRegion). The genie's mark is a corner
+    #    radius of a fraction of a px, so a child clear of the window's corners (a SurfaceView
+    #    162 px under its top, bilibili's page and its black "Background for …" color layer) lost
+    #    it and cut the mask in its own px, 131 px low: a black chin under the window, the icon at
+    #    its top corners. Inheritance as in Android 16: `ldr s1, [x19, #0xe4]; ldr s3, [x19, #0xec];
+    #    fcmp s1, s3; b.pl inherit; ldr s2, [x19, #0xe8]; ldr s4, [x19, #0xf0]; fcmp s2, s4;
+    #    b.pl inherit` (the child crop's isEmpty → overlap) → the first fcmp becomes `b inherit`.
+    def bpl_target(i):
+        w = winsns[i]
+        if w & 0xFF00001F != 0x54000005:  # b.pl
+            return None
+        imm = (w >> 5) & 0x7FFFF
+        if imm & 0x40000:
+            imm -= 0x80000
+        return i + imm
+    winsns = uinsns
+    corner_sites = []
+    for i in range(len(winsns) - 8):
+        if (winsns[i:i + 3] == [0xBD40E661, 0xBD40EE63, 0x1E232020]
+                and winsns[i + 4:i + 7] == [0xBD40EA62, 0xBD40F264, 0x1E242040]):
+            t1, t2 = bpl_target(i + 3), bpl_target(i + 7)
+            if t1 is not None and t1 == t2:
+                corner_sites.append((i + 2, t1))
+    if len(corner_sites) != 2:
+        fail(f"rounded-corner overlap check: {len(corner_sites)} candidates")
+    for i, t in corner_sites:
+        struct.pack_into("<I", elf, ubase + 4 * i, 0x14000000 | ((t - i) & 0x3FFFFFF))
+
     Path(sys.argv[2]).write_bytes(elf)
     print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}, "
           f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}, "
           f"cache limit at {cva + 4 * limits[0]:#x}, stretch uniforms at {gva + 4 * hits[0]:#x}, "
-          f"child mask {val:#x} at {uva + 4 * k:#x}, color stretch at {rva + 4 * checks[0]:#x}")
+          f"child mask {val:#x} at {uva + 4 * k:#x}, color stretch at {rva + 4 * checks[0]:#x}, "
+          f"corner inheritance at {', '.join(hex(uva + 4 * i) for i, _ in corner_sites)}")
 
 
 main()

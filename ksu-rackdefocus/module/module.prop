@@ -1,6 +1,6 @@
 id=nothingkit_rackdefocus
 name=RackDefocus for SurfaceFlinger
-version=0.6
-versionCode=6
+version=0.7
+versionCode=7
 author=酷安 @ 小翁同学丶
 description=Lens-defocus window blur. Mounts the patched SurfaceFlinger every boot; disables itself if a patched boot does not complete. Off: touch /data/adb/nk_rackdefocus/disable

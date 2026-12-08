@@ -97,5 +97,11 @@ Notes:
   task shown at 1 / 0.7, on every warm launch) lost its top-left and showed past the window's
   bottom, undeformed. A layer with rounded corners of its own that win over its parent's (its
   crop does not contain the parent's) has no mark and takes the rect unmapped.
+  Android 17 hands a child its parent's rounded corners only if the child's bounds overlap one
+  of the parent's corner regions (`childOverlapsParentCornerRegion`); the mark's radius is a
+  fraction of a px, so a child clear of the window's corners lost it: bilibili's SurfaceViews
+  (162 px under the window's top) and their black `Background for …` color layers cut the mask
+  131 px low, a black chin under the window and the icon at its top corners. Patch 9 (0.7)
+  restores Android 16's inheritance (both inlined copies in `updateSnapshot`).
   `tools/sksl/run.sh sksl/*.sksl` compiles the shaders with the phone's own Skia before a build
   is flashed: one that does not compile aborts SurfaceFlinger at boot.
