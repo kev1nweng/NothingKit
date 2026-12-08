@@ -291,7 +291,6 @@ object AospQuickSettingsHook : Hook {
                     collapseFrom = if (kotlin.math.abs(fraction) < 0.01f) page else 0
                     if (collapseFrom > 0) {
                         lowerRowTiles = lowerRows()
-                        ctx.log("QS collapse from page $collapseFrom (${lowerRowTiles.size} tiles below the first two rows stay)")
                         scrollHome(pager, collapseFrom, m.third)
                     }
                 }

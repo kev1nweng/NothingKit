@@ -16,8 +16,8 @@ import java.util.WeakHashMap
 import kotlin.math.pow
 
 /**
- * Heads-up banners fly in from fully above the screen (500ms easeOutExpo) and fly back out
- * (500ms easeInExpo), with no clip reveal.
+ * Heads-up banners fly in from fully above the screen and land on the system spring
+ * ([SpringCurve.SYSTEM]), and fly back out (500ms easeInExpo), with no clip reveal.
  *
  * Stock: the appear start (`StackStateAnimator.processAnimationEvents`, reason `…headsUpAppear`) and
  * the animating-away target (`StackScrollAlgorithm.updateHeadsUpStates`, reason `…notDozing`; a

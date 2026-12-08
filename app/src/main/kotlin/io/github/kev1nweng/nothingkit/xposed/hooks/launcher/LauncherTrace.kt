@@ -9,11 +9,10 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * (`setprop debug.nothingkit.trace e`, then restart the launcher; `logcat -s NothingKit | grep
  * TRACE`). Flags: `e` logs every event source of the transition director's hook table
  * (docs/launcher-director.md §2.2) with thread, arguments and time, plus the hooks' own trace
- * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `f` the order
- * of work inside a frame ([FrameProbe]); `N` installs no launcher feature hook (the native launcher); `s` runs the transition director in shadow mode
+ * lines; `c` counts the per-frame sources; `d` every depth write with its caller; `N` installs no
+ * launcher feature hook (the native launcher); `s` runs the transition director in shadow mode
  * ([DirectorShadow], on its own); `m` lets it drive HomeAlpha, the tip and the card gate ([DirectorDrive],
- * M2); `t` with it draws the tip above the one-layer blur ([TipLift], an experiment); `v` evaluates every
- * window flight again on its own thread in shadow ([WindowThread], docs/motion-research/20 P1); digits and capitals run [M0Probe]'s experiments. Without the property
+ * M2); `t` with it draws the tip above the one-layer blur ([TipLift]). Without the property
  * nothing is hooked.
  */
 internal object LauncherTrace {
@@ -82,11 +81,9 @@ internal object LauncherTrace {
         if ('s' in flags || 'm' in flags || LauncherDirector.byDefault) runCatching { DirectorShadow.install(ctx, drive = 'm' in flags || LauncherDirector.byDefault) }.onFailure { ctx.logError("TRACE shadow", it) }
         // The small-window tip drawn above the one-layer blur: with the director, or `t` (with `m`).
         if ('t' in flags || 'm' in flags || LauncherDirector.byDefault) runCatching { TipLift.install(ctx) }.onFailure { ctx.logError("TRACE tip lift", it) }
-        if ('f' in flags) runCatching { FrameProbe.install(ctx) }.onFailure { ctx.logError("TRACE frame probe", it) }
         if ('d' in flags) installDepth(ctx)
         if ('e' in flags) installEvents(ctx)
         if ('c' in flags) installCounters(ctx)
-        if (flags.any { it.isDigit() || (it.isUpperCase() && it != 'N') }) runCatching { M0Probe.install(ctx, flags) }.onFailure { ctx.logError("TRACE m0", it) }
     }
 
     private fun installEvents(ctx: HookContext) {

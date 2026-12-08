@@ -6,7 +6,8 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.util.ExpoSettle
 
 /**
- * Shade (QQS) ↔ QuickSettings scene transitions use [ExpoSettle]'s 500ms easeOutExpo:
+ * Shade (QQS) ↔ QuickSettings scene transitions use [ExpoSettle]'s spec (run as the system spring
+ * from the current speed by its `Animatable.animateTo` hook):
  * - programmatic changes (`FromShadeToQuickSettingsTransitionKt`) get it as the transition spec
  *   instead of a linear-ish `tween(500)`;
  * - released swipes between the two scenes get it in `SwipeAnimation.animateOffset` instead of

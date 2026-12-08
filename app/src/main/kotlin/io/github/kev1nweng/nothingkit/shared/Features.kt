@@ -20,10 +20,12 @@ data class Feature(
 )
 
 enum class Category(@param:StringRes val title: Int) {
+    // Shown in this order. The names are pref keys (see masterKey): never rename one.
     LOCKSCREEN(R.string.category_lockscreen),
     BOUNCER(R.string.category_bouncer),
-    NAVIGATION(R.string.category_navigation),
     SHADE(R.string.category_shade),
+    LAUNCHER(R.string.category_launcher),
+    NAVIGATION(R.string.category_navigation),
     WALLPAPER(R.string.category_wallpaper),
     DISPLAY(R.string.category_display),
     SOUND(R.string.category_sound),
@@ -121,7 +123,7 @@ object Features {
 
     val LUCENT_LIVE_BLUR = Feature(
         key = "lucent_live_blur",
-        category = Category.LOCKSCREEN,
+        category = Category.WALLPAPER,
         title = R.string.feature_lucent_live_blur_title,
         summary = R.string.feature_lucent_live_blur_summary,
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
@@ -209,7 +211,7 @@ object Features {
 
     val DRAWER_BLUR = Feature(
         key = "drawer_blur",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_drawer_blur_title,
         summary = R.string.feature_drawer_blur_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -217,7 +219,7 @@ object Features {
 
     val DRAWER_BACK = Feature(
         key = "drawer_back",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_drawer_back_title,
         summary = R.string.feature_drawer_back_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -225,7 +227,7 @@ object Features {
 
     val THUMB_REACH = Feature(
         key = "thumb_reach",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_thumb_reach_title,
         summary = R.string.feature_thumb_reach_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -233,7 +235,7 @@ object Features {
 
     val APP_TRANSITION_BLUR = Feature(
         key = "app_transition_blur",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_app_transition_blur_title,
         summary = R.string.feature_app_transition_blur_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -241,7 +243,7 @@ object Features {
 
     val LAUNCHER_ANIM_EXPO = Feature(
         key = "launcher_anim_expo",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_launcher_anim_expo_title,
         summary = R.string.feature_launcher_anim_expo_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -249,7 +251,7 @@ object Features {
 
     val LAUNCHER_FLUID_WINDOW = Feature(
         key = "launcher_fluid_window",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_launcher_fluid_window_title,
         summary = R.string.feature_launcher_fluid_window_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -257,7 +259,7 @@ object Features {
 
     val LAUNCHER_GESTURE_LEAN = Feature(
         key = "launcher_gesture_lean",
-        category = Category.NAVIGATION,
+        category = Category.LAUNCHER,
         title = R.string.feature_launcher_gesture_lean_title,
         summary = R.string.feature_launcher_gesture_lean_summary,
         targets = setOf(Packages.NOTHING_LAUNCHER),
@@ -314,7 +316,7 @@ object Features {
 
     val GLASS_RIM = Feature(
         key = "glass_rim",
-        category = Category.SHADE,
+        category = Category.WALLPAPER,
         title = R.string.feature_glass_rim_title,
         summary = R.string.feature_glass_rim_summary,
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
@@ -418,45 +420,55 @@ object Features {
 
     /** Order here is the order shown in the settings screen (grouped by category). */
     val all: List<Feature> = listOf(
+        // Lock screen
         LOCKSCREEN_MEDIA_STYLE,
         LOCKSCREEN_SHORTCUT_SPACING,
         LOCKSCREEN_HIDE_NAV_HANDLE,
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
-        LUCENT_LIVE_BLUR,
         UNLOCK_ZOOM_ANIMATION,
         UNLOCK_KEEP_WALLPAPER,
+        // Bouncer
         BOUNCER_MESSAGE_SIZE,
         BOUNCER_PIN_PAD_STYLE,
-        BOUNCER_EMERGENCY_ALIGN,
         BOUNCER_PIN_DOTS_POSITION,
+        BOUNCER_EMERGENCY_ALIGN,
         BOUNCER_SWIPE_FOLLOW,
-        NAV_HANDLE_AOSP_WIDTH,
-        NAV_HANDLE_FOLLOW,
-        IME_HIDE_KEYBOARD_BUTTON,
-        LAUNCHER_ANIM_EXPO,
-        LAUNCHER_FLUID_WINDOW,
-        LAUNCHER_GESTURE_LEAN,
-        BACK_GESTURE_AOSP_STYLE,
+        // Notifications & Quick Settings
+        SHADE_BLUR,
+        NOTIFICATION_CARD_BLUR,
+        HEADS_UP_FLY,
+        NOTIFICATION_POPUP_EXPO,
         AOSP_QUICK_SETTINGS,
         QQS_BRIGHTNESS,
         SHADE_QS_EXPO,
-        SHADE_BLUR,
-        NOTIFICATION_CARD_BLUR,
-        GLASS_RIM,
-        HEADS_UP_FLY,
-        NOTIFICATION_POPUP_EXPO,
+        // Home screen & recents
+        LAUNCHER_FLUID_WINDOW,
+        LAUNCHER_ANIM_EXPO,
+        APP_TRANSITION_BLUR,
+        LAUNCHER_GESTURE_LEAN,
         DRAWER_BLUR,
         DRAWER_BACK,
         THUMB_REACH,
-        APP_TRANSITION_BLUR,
+        // Navigation
+        NAV_HANDLE_AOSP_WIDTH,
+        NAV_HANDLE_FOLLOW,
+        BACK_GESTURE_AOSP_STYLE,
+        IME_HIDE_KEYBOARD_BUTTON,
+        // Theme & wallpaper
+        DUAL_WALLPAPER,
+        LUCENT_LIVE_BLUR,
+        GLASS_RIM,
+        // Display
+        REFRESH_IDLE_TIMEOUT,
+        // Sound & haptics
         VOLUME_DIALOG_BLUR,
         VOLUME_DIALOG_EXPO,
-        DUAL_WALLPAPER,
         AOSP_UI_SOUNDS,
-        REFRESH_IDLE_TIMEOUT,
         HAPTIC_NO_THROTTLE,
+        // Font
         SARASA_FONT,
+        // Debug
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
         DEBUG_SF_FRAME_OVERLAY,

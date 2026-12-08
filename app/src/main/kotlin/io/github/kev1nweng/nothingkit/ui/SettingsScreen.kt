@@ -136,6 +136,7 @@ private fun Category.icon(): Int = when (this) {
     Category.BOUNCER -> R.drawable.ic_category_bouncer
     Category.NAVIGATION -> R.drawable.ic_category_navigation
     Category.SHADE -> R.drawable.ic_category_shade
+    Category.LAUNCHER -> R.drawable.ic_category_launcher
     Category.WALLPAPER -> R.drawable.ic_category_wallpaper
     Category.DISPLAY -> R.drawable.ic_category_display
     Category.SOUND -> R.drawable.ic_category_sound

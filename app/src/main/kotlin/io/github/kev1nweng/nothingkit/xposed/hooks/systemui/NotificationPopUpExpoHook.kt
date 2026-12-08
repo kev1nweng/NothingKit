@@ -245,7 +245,6 @@ object NotificationPopUpExpoHook : Hook {
             runCatching {
                 val bounds = Rect(chain.getArg(0) as Rect)
                 val key = currentKey
-                ctx.log("Pop-up bounds $bounds (target was ${currentTarget?.let { Rect().also(it::round) }})")
                 if (key != null) {
                     synchronized(popUpTargets) { popUpTargets[key] = bounds }
                     save(fContext.get(chain.thisObject) as Context, key, bounds)
@@ -300,7 +299,6 @@ object NotificationPopUpExpoHook : Hook {
                             return@runCatching
                         }
                         place(view, fLayout.get(self) as View, target, leftAnchor, self)
-                        logRow(ctx, picked as View, target)
                         solidColor?.let { view.background?.colorFilter = PorterDuffColorFilter(it, PorterDuff.Mode.SRC_ATOP) }
                         view.alpha = 1f
                         view.visibility = View.VISIBLE
@@ -326,12 +324,6 @@ object NotificationPopUpExpoHook : Hook {
         val anchor = leftAnchor.invoke(helper, rtl, parentWidth, target.width()) as Float
         view.translationX = target.left - loc[0] - anchor
         view.translationY = target.top - loc[1]
-    }
-
-    private fun logRow(ctx: HookContext, row: View, target: RectF) {
-        val loc = IntArray(2).also(row::getLocationOnScreen)
-        val h = runCatching { row.javaClass.getMethod("getActualHeight").invoke(row) as Int }.getOrDefault(row.height)
-        ctx.log("Pop-up release end: row ${row.width}x$h@${loc[0]},${loc[1]} target ${target.width().toInt()}x${target.height().toInt()}@${target.left.toInt()},${target.top.toInt()}")
     }
 
     private fun prefs(context: Context) =

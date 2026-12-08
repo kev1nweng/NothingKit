@@ -18,7 +18,7 @@ import io.github.kev1nweng.nothingkit.xposed.util.ExpoSettle
  *   motion scheme's spring.
  *
  * Makes the content start half a screen below, so it moves 1:1 with the finger, and finishes
- * every released bouncer swipe with [ExpoSettle]'s 500ms easeOutExpo.
+ * every released bouncer swipe with [ExpoSettle]'s spec (the system spring at the release's speed).
  */
 object BouncerSwipeFollowHook : Hook {
     override val feature = Features.BOUNCER_SWIPE_FOLLOW
@@ -39,7 +39,7 @@ object BouncerSwipeFollowHook : Hook {
             .filter { it.name.startsWith("toBouncerTransition") }
             .forEach { ctx.deoptimize(it) }
 
-        // 2. Release: tween(500, easeOutExpo) instead of decay + spring.
+        // 2. Release: ExpoSettle's spec (the system spring at the release's speed) instead of decay + spring.
         val settleSpec = ExpoSettle.spec(ctx)
 
         val swipe = ctx.findClass(SWIPE_ANIMATION)

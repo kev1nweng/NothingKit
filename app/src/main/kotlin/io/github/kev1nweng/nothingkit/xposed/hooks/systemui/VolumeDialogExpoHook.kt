@@ -12,7 +12,7 @@ import java.util.WeakHashMap
 import kotlin.math.pow
 
 /**
- * Volume dialog show / hide with the module's 500ms easeOutExpo (in) and easeInExpo (out).
+ * Volume dialog show / hide: in on the system spring ([SpringCurve.SYSTEM]), out with easeInExpo.
  *
  * `VolumeDialogViewBinder.animateVisibility` slides the dialog in from the screen edge with one
  * `SpringAnimation` (stiffness 700, damping 0.9) over a progress 0 → 1, applied by

@@ -185,7 +185,6 @@ object UnlockZoomHook : Hook {
             }.getOrNull()
             val begin = android.os.SystemClock.uptimeMillis()
             var started = false
-            var frames = 0
             val choreographer = Choreographer.getInstance()
             var elapsed = 0f
             var last = 0L
@@ -215,10 +214,8 @@ object UnlockZoomHook : Hook {
                             t.apply()
                         }
                     }.onFailure { ctx.logError("Unlock zoom: wake frame failed", it) }
-                    frames++
                     if (done || android.os.SystemClock.uptimeMillis() - begin > WAKE_GIVE_UP_MS) {
                         if (!done) runCatching { SurfaceControl.Transaction().also { frame(it, 1f) }.apply() }
-                        ctx.log("Unlock zoom: wake zoom took ${android.os.SystemClock.uptimeMillis() - begin}ms, $frames frames")
                         zoomDone = true
                         maybeFinish()
                     } else {
