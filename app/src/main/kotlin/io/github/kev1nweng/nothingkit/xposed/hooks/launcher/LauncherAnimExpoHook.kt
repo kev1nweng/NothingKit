@@ -359,6 +359,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { LaunchWindowFade.install(ctx) }.onFailure { ctx.logError("Opening window fade unchanged", it) }
         runCatching { WindowModeTip.install(ctx) }.onFailure { ctx.logError("Small-window tip unchanged", it) }
         runCatching { HomePeek.install(ctx) }.onFailure { ctx.logError("Home screen stays hidden under swipes", it) }
+        ClosingIconHide.install(ctx)
         runCatching { LaunchHandoff.install(ctx) }.onFailure { ctx.logError("Interrupted launches keep the linear handoff", it) }
         runCatching { hookAsyncSprings(ctx) }.onFailure { ctx.logError("Async spring hook failed; async window animations unchanged", it) }
         runCatching { hookWorkspaceZoom(ctx) }.onFailure { ctx.logError("Workspace zoom hook failed", it) }
@@ -835,6 +836,8 @@ object LauncherAnimExpoHook : Hook {
                 runCatching {
                     val launcher = container.get(chain.thisObject)
                     HomePeek.begin(launcher, getWorkspace.invoke(launcher) as? View, getHotseat.invoke(launcher) as? View)
+                    // The app is in the air: its own icon isn't on the home screen shown under it.
+                    if (HomePeek.active) ClosingIconHide.begin(chain.thisObject, launcher)
                 }.onFailure { ctx.logError("Home screen not shown under the gesture", it) }
                 chain.proceed()
             }

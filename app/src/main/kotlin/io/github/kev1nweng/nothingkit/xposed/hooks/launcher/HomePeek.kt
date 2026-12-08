@@ -159,6 +159,8 @@ internal object HomePeek {
     fun release(endTarget: String?): Float? {
         LauncherTrace.log { "peek release $endTarget active=$active shown=$shown" }
         if (!active) return null
+        // Back for the release's floating icon to hide again in the same call (no frame drawn).
+        if (endTarget == "HOME") ClosingIconHide.restore()
         val alpha = shown
         if (DirectorDrive.on) {
             // The director's: it keeps the icons until the host shows the same.
@@ -259,6 +261,7 @@ internal object HomePeek {
         if (!active) return
         LauncherTrace.log { "peek stop shown=$shown" }
         active = false
+        ClosingIconHide.restore()
         leaving = false
         decor?.removeCallbacks(applyAway)
         observer?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
