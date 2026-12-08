@@ -19,10 +19,13 @@ case "$1" in
     sleep 2
     "$SELF" status ;;
   pause)
+    # A watchdog that exited (a key press handed the panel back) would leave it lit after the run.
+    "$SELF" start >/dev/null
     adb shell "echo \$(( \$(cut -d. -f1 /proc/uptime) + ${2:?seconds} )) > $D/pause" </dev/null
     for i in 1 2 3 4 5; do sleep 1; [ "$(adb shell cat /sys/class/drm/card0-DSI-1/dpms </dev/null | tr -d '\r')" = On ] && break; done
     "$SELF" status ;;
   resume)
+    "$SELF" start >/dev/null
     adb shell "rm -f $D/pause" </dev/null
     for i in 1 2 3 4 5; do sleep 1; [ "$(adb shell cat /sys/class/drm/card0-DSI-1/dpms </dev/null | tr -d '\r')" = Off ] && break; done
     "$SELF" status ;;

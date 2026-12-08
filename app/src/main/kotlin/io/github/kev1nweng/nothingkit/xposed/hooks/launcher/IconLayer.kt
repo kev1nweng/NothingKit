@@ -29,6 +29,12 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * there is one, so the icon stays sharp over the blurred home screen. It lands with Nothing's
  * `FloatingIconView.finish` (the original icon shown again): hidden with the launcher's next frame
  * ([LaunchIconLift]'s finish hook hands it here). Main thread.
+ *
+ * Loading the full-resolution icon (`getFullDrawable`, `@WorkerThread` in the launcher: an XML
+ * inflate and an image decode from the app's APK) took ≈4 ms, and it ran in the launch's first
+ * frame on the main thread. So an icon's buffer is rendered on a thread of its own from the
+ * touch-down on it ([prefetch], ≈40 ms ahead of that frame), and the last [CACHE_SIZE] buffers
+ * are kept, so the close that follows a launch reuses its buffer.
  */
 internal object IconLayer {
     @Volatile var enabled = false
@@ -36,7 +42,7 @@ internal object IconLayer {
 
     private lateinit var ctx: HookContext
 
-    private class Layer(val sc: SurfaceControl, val bitmap: Bitmap, val boxPx: Float, val heightPx: Float) {
+    private class Layer(val sc: SurfaceControl, val bitmap: Bitmap, val boxPx: Float, val heightPx: Float, val cached: Cached?) {
         var root: View? = null
         var icon: View? = null
         var placedBase: SurfaceControl? = null
@@ -65,7 +71,115 @@ internal object IconLayer {
         this.ctx = ctx
         enabled = true
         IconHandover.install(ctx)
+        runCatching {
+            val bubble = ctx.findClass("com.android.launcher3.BubbleTextView")
+            ctx.hookMethod(bubble, "onTouchEvent", android.view.MotionEvent::class.java) { chain ->
+                val ev = chain.getArg(0) as android.view.MotionEvent
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    runCatching { prefetch(chain.thisObject as View) }
+                        .onFailure { ctx.logError("Icon layer: prefetch failed", it) }
+                }
+                chain.proceed()
+            }
+        }.onFailure { ctx.logError("Icon layer: no prefetch on touch (BubbleTextView.onTouchEvent)", it) }
         LauncherTrace.write("W icon layer on")
+    }
+
+    /** A rendered icon buffer, shared by the layers made from it while it is cached. */
+    private class Cached(val key: Key, val bitmap: Bitmap) {
+        var refs = 0
+        var evicted = false
+    }
+
+    /** The icon's item (by identity), its launcher bitmap (a new one when the icon changes) and the buffer's size. */
+    private class Key(info: Any, val bitmapId: Int, val side: Int, val height: Int, val sourcePx: Int) {
+        val info = java.lang.ref.WeakReference(info)
+        fun matches(o: Key) = info.get() != null && info.get() === o.info.get() &&
+            bitmapId == o.bitmapId && side == o.side && height == o.height && sourcePx == o.sourcePx
+    }
+
+    /** Most recent last. Main thread. */
+    private val cache = ArrayList<Cached>()
+    private val pending = ArrayList<Pair<Key, java.util.concurrent.Future<Bitmap?>>>()
+    private val loader by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                r.run()
+            }, "nk.icon")
+        }
+    }
+    private val itemBitmap by lazy {
+        runCatching { ctx.findClass("com.android.launcher3.model.data.ItemInfoWithIcon").getField("bitmap") }.getOrNull()
+    }
+
+    private fun key(original: View, info: Any): Key? {
+        val iconSize = iconSize(original)
+        if (iconSize <= 0) return null
+        val root = original.rootView
+        val screenW = root.width.coerceAtLeast(1)
+        val screenH = root.height.coerceAtLeast(1)
+        val b = (iconSize * SOURCE_SCALE).coerceAtMost(screenW)
+        val h = (b * screenH.toFloat() / screenW * 1.1f).toInt()
+        val bitmapId = itemBitmap?.takeIf { it.declaringClass.isInstance(info) }?.get(info)?.let(System::identityHashCode) ?: 0
+        return Key(info, bitmapId, b, h, iconSize * SOURCE_SCALE)
+    }
+
+    private fun isFolder(original: View, info: Any) =
+        info.javaClass.name.contains("Folder") || original.javaClass.name.contains("Folder")
+
+    /** Touch-down on [icon]: its buffer is rendered on [loader] unless cached or under way. */
+    private fun prefetch(icon: View) {
+        val info = icon.tag ?: return
+        if (isFolder(icon, info)) return
+        val activity = icon.context as? android.app.Activity ?: return
+        val k = key(icon, info) ?: return
+        if (cache.any { it.key.matches(k) } || pending.any { it.first.matches(k) }) return
+        pending.removeAll { it.second.isDone && it.first.info.get() == null }
+        val f = loader.submit<Bitmap?> {
+            val d = fullDrawable(activity, info, k.sourcePx) ?: return@submit null
+            render(d, k.side, k.height, k.sourcePx, square = true)
+        }
+        pending.add(k to f)
+        while (pending.size > CACHE_SIZE) pending.removeAt(0).second.cancel(false)
+    }
+
+    /** [k]'s buffer: cached, prefetched (waited for at most [PREFETCH_WAIT_MS]) or made now. */
+    private fun cachedBitmap(k: Key, activity: android.app.Activity?, info: Any): Cached? {
+        cache.firstOrNull { it.key.matches(k) }?.let {
+            cache.remove(it)
+            cache.add(it)
+            return it
+        }
+        val p = pending.firstOrNull { it.first.matches(k) }
+        if (p != null) pending.remove(p)
+        val bitmap = p?.second?.let { f ->
+            runCatching { f.get(PREFETCH_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .onFailure { LauncherTrace.write("W icon prefetch not ready: $it") }.getOrNull()
+        } ?: run {
+            val a = activity ?: return null
+            val d = fullDrawable(a, info, k.sourcePx) ?: return null
+            render(d, k.side, k.height, k.sourcePx, square = true)
+        }
+        val c = Cached(k, bitmap)
+        cache.add(c)
+        while (cache.size > CACHE_SIZE) {
+            val old = cache.removeAt(0)
+            old.evicted = true
+            if (old.refs == 0) old.bitmap.recycle()
+        }
+        return c
+    }
+
+    /** A layer's buffer is no longer shown: freed unless the cache still holds it. */
+    private fun freeBitmap(l: Layer) {
+        val c = l.cached
+        if (c == null) {
+            l.bitmap.recycle()
+            return
+        }
+        c.refs--
+        if (c.evicted && c.refs <= 0) c.bitmap.recycle()
     }
 
     /** [fiv] flies with a sink flight: its layer is made now, before the view would draw. */
@@ -149,32 +263,30 @@ internal object IconLayer {
         // doesn't scale with its bounds: asked at 3× it drew a third-size preview without its
         // plate (the landing showed a tiny folder until the real one took over). Asked at 1×, it
         // is drawn scaled up.
-        val folder = info.javaClass.name.contains("Folder") || original.javaClass.name.contains("Folder")
+        val folder = isFolder(original, info)
         val root = fiv.rootView
-        val screenW = root.width.coerceAtLeast(1)
-        val screenH = root.height.coerceAtLeast(1)
-        val b = (iconSize * SOURCE_SCALE).coerceAtMost(screenW)
-        val h = (b * screenH.toFloat() / screenW * 1.1f).toInt()
+        val k = key(original, info) ?: return null
+        val b = k.side
+        val h = k.height
         // A folder is drawn as the home screen draws it (its plate, preview and stroke), so the
         // hand-over to the real one doesn't jump; the launcher's folder drawable is a different
         // shape and layout (a rounded square), and its preview doesn't scale with its bounds.
-        val bitmap = (if (folder) renderFolder(original, b, h) else null) ?: run {
-            val sourcePx = iconSize * SOURCE_SCALE
-            val drawable = fullDrawable(fiv, info, sourcePx) ?: return null
-            render(drawable, b, h, sourcePx, square = true)
-        }
+        val folderBitmap = if (folder) renderFolder(original, b, h) else null
+        val cached = if (folderBitmap == null) cachedBitmap(k, activityOf(fiv), info) ?: return null else null
+        val bitmap = folderBitmap ?: cached!!.bitmap
         val sc = SurfaceControl.Builder().setName("NothingKit icon layer").setHidden(true)
             .setFormat(android.graphics.PixelFormat.RGBA_8888).build()
         SurfaceControl.Transaction().use { t ->
             t.setBuffer(sc, bitmap.hardwareBuffer)
             t.apply()
         }
-        val l = Layer(sc, bitmap, b.toFloat(), h.toFloat())
+        cached?.let { it.refs++ }
+        val l = Layer(sc, bitmap, b.toFloat(), h.toFloat(), cached)
         l.root = root
         l.icon = original
         layers[fiv] = l
         fiv.addOnAttachStateChangeListener(detach)
-        LauncherTrace.write("W icon layer for ${original.javaClass.simpleName} ${b}x$h folder=$folder")
+        LauncherTrace.write("W icon layer for ${original.javaClass.simpleName} ${b}x$h folder=$folder cached=${cached?.refs}")
         l
     }.onFailure { ctx.logError("Icon layer: not created", it) }.getOrNull()
 
@@ -185,8 +297,11 @@ internal object IconLayer {
         r.width()
     }.getOrNull()?.takeIf { it > 0 } ?: original.width
 
-    private fun fullDrawable(fiv: View, info: Any, size: Int): Drawable? {
-        val activity = (fiv.context as? android.app.Activity) ?: (LauncherBlurGate.launcher() as? android.app.Activity) ?: return null
+    private fun activityOf(v: View): android.app.Activity? =
+        (v.context as? android.app.Activity) ?: (LauncherBlurGate.launcher() as? android.app.Activity)
+
+    /** `IconLoader.getFullDrawable` (a worker-thread method in the launcher): any thread. */
+    private fun fullDrawable(activity: android.app.Activity, info: Any, size: Int): Drawable? {
         val component = activity.javaClass.getMethod("getActivityComponent").invoke(activity)
         val loader = component.javaClass.getMethod("getIconLoader").apply { isAccessible = true }.invoke(component)
         val m = loader.javaClass.declaredMethods.first { it.name == "getFullDrawable" && it.parameterCount == 5 }
@@ -311,7 +426,7 @@ internal object IconLayer {
         }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             runCatching { l.sc.release() }
-            l.bitmap.recycle()
+            freeBitmap(l)
         }, ORPHAN_FREE_MS)
     }
 
@@ -322,7 +437,7 @@ internal object IconLayer {
             if (l.sc.isValid) SurfaceControl.Transaction().use { it.reparent(l.sc, null).apply() }
             l.sc.release()
         }
-        l.bitmap.recycle()
+        freeBitmap(l)
     }
 
     private val detach = object : View.OnAttachStateChangeListener {
@@ -339,6 +454,12 @@ internal object IconLayer {
 
     /** The source's resolution over the icon's: sharp up to ≈3× (M0 #4: 4× from 1× went soft). */
     private const val SOURCE_SCALE = 3
+
+    /** Buffers kept for reuse (4.9 MB each here: 708 × 1730, 3× a 236 px icon on a screen-aspect buffer). */
+    private const val CACHE_SIZE = 2
+
+    /** How long the first frame waits for a prefetch under way before rendering the icon itself. */
+    private const val PREFETCH_WAIT_MS = 8L
 
     /** Adaptive layers drawn this far outside the icon box per edge (fraction of its side). */
     private const val LAYER_INSET = -0.075f
