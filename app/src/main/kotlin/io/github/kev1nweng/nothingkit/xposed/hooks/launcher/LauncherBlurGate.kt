@@ -148,6 +148,13 @@ internal object LauncherBlurGate {
      * under the cards), which the window's own background blur then covers too (a uniform layer
      * blurs to itself).
      */
+    /** The launcher window's surface, for the dim at z −1 (below its content). */
+    fun dimBase(): Pair<android.view.SurfaceControl, Int>? = runCatching {
+        val c = lastDepthController?.get() ?: return null
+        val base = baseSurfaceField?.get(c) as? android.view.SurfaceControl
+        if (base != null && base.isValid) base to -1 else null
+    }.getOrNull()
+
     fun dimParent(): Pair<android.view.SurfaceControl, Int>? = runCatching {
         val c = lastDepthController?.get() ?: return null
         val blur = blurSurfaceField?.get(c) as? android.view.SurfaceControl
@@ -155,6 +162,32 @@ internal object LauncherBlurGate {
         val base = baseSurfaceField?.get(c) as? android.view.SurfaceControl
         if (base != null && base.isValid) base to -1 else null
     }.getOrNull()
+
+    /**
+     * `setupBlurSurface` makes a new "Overview Blur" layer without a parent and moves it under the
+     * launcher window in the transaction it returns (applied with the launcher's next frame): the
+     * dim joins it there ([HomeDim.joinNewBlur]). Private, so its callers are deoptimized.
+     */
+    private fun dimFollowsNewBlur(ctx: HookContext, depthController: Class<*>, blurSurface: java.lang.reflect.Field) {
+        val setup = depthController.getDeclaredMethod("setupBlurSurface")
+        val txField = ctx.findClass("com.android.quickstep.util.SurfaceTransaction").getDeclaredField("mTransaction").apply { isAccessible = true }
+        listOf(
+            runCatching { depthController.getDeclaredMethod("setBaseSurface", android.view.SurfaceControl::class.java) }.getOrNull(),
+            runCatching {
+                depthController.getDeclaredMethod("setBaseSurfaceOverride", android.view.SurfaceControl::class.java, Boolean::class.javaPrimitiveType)
+            }.getOrNull(),
+        ).filterNotNull().forEach(ctx::deoptimize)
+        ctx.module.hook(setup).intercept { chain ->
+            val before = blurSurface.get(chain.thisObject)
+            val result = chain.proceed()
+            val after = blurSurface.get(chain.thisObject) as? android.view.SurfaceControl
+            if (result != null && after != null && after !== before) {
+                runCatching { HomeDim.joinNewBlur(txField.get(result) as android.view.SurfaceControl.Transaction, after) }
+                    .onFailure { ctx.logError("Home dim: not moved with a new blur layer", it) }
+            }
+            result
+        }
+    }
 
     /** While on the one layer: the launcher window's surface and the blur's anchor under it, to draw above ([TipLift]). */
     fun liftTarget(): Pair<android.view.SurfaceControl, android.view.SurfaceControl>? = oneLayer?.liftTarget()
@@ -236,6 +269,8 @@ internal object LauncherBlurGate {
         val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
         blurSurfaceField = blurSurface
         baseSurfaceField = baseSurface
+        runCatching { dimFollowsNewBlur(ctx, depthController, blurSurface) }
+            .onFailure { ctx.logError("Home dim: not moved with new blur layers", it) }
         val setBlurRadius = android.view.SurfaceControl.Transaction::class.java
             .getMethod("setBackgroundBlurRadius", android.view.SurfaceControl::class.java, Int::class.javaPrimitiveType)
         fun clearNow(controller: Any) = runCatching {

@@ -15,6 +15,14 @@ import kotlin.math.pow
  * ([LauncherBlurGate.dimParent]), so it dims the icons with the wallpaper while they are blurred
  * with it and only the wallpaper under the cards. None in overview / pass-through (the host's own
  * look), and none without the director. Main thread, from [DirectorDrive]'s frame.
+ *
+ * AOSP makes each new blur layer (`setupBlurSurface`) without a parent and moves it under the
+ * launcher window in a transaction that goes out with the launcher's next frame, which at a
+ * swipe's start waits ≈40 ms behind the transition's sync. Until then it is a root layer of the
+ * display: the dim, moved onto it at once, darkened the whole screen, app included, for a frame
+ * (the blur's one layer goes off and on whenever the host's quick-switch verdict flickers at a
+ * swipe's start). So the dim joins a new blur layer in that same transaction ([joinNewBlur]) and
+ * never on its own before it is committed.
  */
 internal object HomeDim {
     /** Black alpha at full: luma × 0.49 (blending in the encoded space, like iOS). */
@@ -106,7 +114,7 @@ internal object HomeDim {
             LauncherTrace.write("D dim ${"%.2f".format(alpha)} where=${LauncherBlurGate.dimParent()?.second} shown=$shown")
         }
         runCatching {
-            val where = if (alpha > 0.001f) LauncherBlurGate.dimParent() else null
+            val where = if (alpha > 0.001f) LauncherBlurGate.dimParent()?.let(::attachable) else null
             if ((where == null) != lastNull) {
                 lastNull = where == null
                 LauncherTrace.write("D dim parent ${where?.second} alpha=${"%.2f".format(alpha)} layer=${layer?.isValid}")
@@ -136,6 +144,38 @@ internal object HomeDim {
             LauncherTrace.write("D dim failed: $it")
         }
     }
+
+    /** A blur layer made by `setupBlurSurface` whose move under the launcher window isn't committed yet. */
+    private var pendingBlur: SurfaceControl? = null
+
+    /** Not onto a blur layer still at the display's root: under the launcher window instead, until it is placed. */
+    private fun attachable(where: Pair<SurfaceControl, Int>): Pair<SurfaceControl, Int>? {
+        val pending = pendingBlur ?: return where
+        if (where.first !== pending) return where
+        // Already moved there in the blur's own transaction ([joinNewBlur]): stays.
+        if (parent === pending) return where
+        return LauncherBlurGate.dimBase()
+    }
+
+    /**
+     * `setupBlurSurface` made [blur] and moves it under the launcher window in [t]: the dim moves
+     * onto it in the same transaction, so both are placed in one commit.
+     */
+    fun joinNewBlur(t: SurfaceControl.Transaction, blur: SurfaceControl) {
+        pendingBlur = blur
+        t.addTransactionCommittedListener(java.util.concurrent.Executor { r -> mainHandler.post(r) }) {
+            if (pendingBlur === blur) pendingBlur = null
+        }
+        val l = layer?.takeIf { it.isValid } ?: return
+        if (shown <= 0f) return
+        t.reparent(l, blur)
+        t.setLayer(l, 1)
+        parent = blur
+        z = 1
+        LauncherTrace.write("D dim joins a new blur layer in its own transaction")
+    }
+
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
 
     private fun ensure(parent: SurfaceControl, t: SurfaceControl.Transaction): SurfaceControl {
         layer?.let { if (it.isValid) return it }
