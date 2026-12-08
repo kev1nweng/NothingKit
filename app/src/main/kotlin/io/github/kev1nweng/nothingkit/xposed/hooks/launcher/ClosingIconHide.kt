@@ -13,7 +13,8 @@ import java.lang.reflect.Method
  * icon in its slot, while Nothing hides it only at a release home (when the floating icon takes
  * it). Found as the release finds it (`Launcher.getFirstHomeElementForAppClose` with the running
  * task's package, user and launch cookies), hidden with `BubbleTextView.setIconVisible(false)`
- * (the label stays, as Nothing's floating icon leaves it).
+ * (the label stays, as Nothing's floating icon leaves it), and held hidden until the gesture
+ * gives it back (anyone else showing it meanwhile is turned around).
  *
  * Released home it is shown again just before the release builds its animation: the floating
  * icon hides it again in that same call, so no frame draws it, and if no floating icon is made
@@ -56,6 +57,21 @@ internal object ClosingIconHide {
                 .single { it.name == "getOpen" && it.parameterCount == 1 && java.lang.reflect.Modifier.isStatic(it.modifiers) }
             bubble = ctx.findClass("com.android.launcher3.BubbleTextView")
             setIconVisible = bubble.getMethod("setIconVisible", Boolean::class.javaPrimitiveType)
+            // Held hidden while the gesture runs: a launch the swipe cut short finishes its
+            // floating icon a little later (Nothing's finish waits for SurfaceFlinger's commit),
+            // and that finish shows the original icon again, after or before the hide (half the
+            // swipes right after a launch had the icon back under the app).
+            ctx.module.hook(setIconVisible).intercept { chain ->
+                if (chain.thisObject === hidden && chain.getArg(0) == true) {
+                    LauncherTrace.log { "closing icon kept hidden" }
+                    chain.proceed(arrayOf(false))
+                } else {
+                    chain.proceed()
+                }
+            }
+            // Its callers there are small static helpers that inline it.
+            ctx.findClassOrNull("com.android.launcher3.views.FloatingIconView")
+                ?.declaredMethods?.forEach { ctx.deoptimize(it) }
             ready = true
         }.onFailure { ctx.logError("Closing app's icon stays shown under the gesture", it) }
     }
