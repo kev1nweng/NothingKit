@@ -18,6 +18,21 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  *   radius through `ScreenDecorationsUtils.getWindowCornerRadius`: five `obtainTypedArray` reads of
  *   the rounded-corner arrays plus their adjustments. The result only depends on the resources'
  *   configuration and the display, so it is cached by those.
+ *
+ * And work Nothing's AI widget (`LauncherAIWidgetHostView`, a `SurfaceView` of the AI widget
+ * plugin) adds to every frame in which the home screen's alpha changes (each launch and close
+ * fades it; ≈0.7 ms per frame at the median, up to 5 ms):
+ *
+ * - Its wrapper sets the alpha both on the SurfaceControl, in the frame's transaction, and on the
+ *   `SurfaceView`. On the view, AOSP treats any alpha change as needing a redraw (`updateSurface`:
+ *   a `SurfaceSyncGroup` and `surfaceRedrawNeededAsync` to the widget, an accessibility matrix
+ *   sent over binder, an event log write). For the widget's own view only, `onSetAlpha` just
+ *   records the alpha (`mAlpha`): the surface already has it from the wrapper's transaction, the
+ *   view still invalidates (its punched hole reads `getAlpha()`), and any later `updateSurface`
+ *   applies the current `getAlpha()`.
+ * - `updateWidgetsAlpha` builds a debug message from the widgets' `toString`, whose
+ *   `isSurfaceViewShowing` writes a log line of its own, even with debug logging off. Inside it,
+ *   with `NT-` debug logging off, the host view's `toString` is a short one.
  */
 object LauncherGestureLeanHook : Hook {
     override val feature = Features.LAUNCHER_GESTURE_LEAN
@@ -32,7 +47,49 @@ object LauncherGestureLeanHook : Hook {
 
         runCatching { cacheCornerRadius(ctx) }
             .onFailure { ctx.logError("Window corner radius not cached", it) }
+
+        runCatching { aiWidgetSurfaceAlpha(ctx) }
+            .onFailure { ctx.logError("AI widget: surface alpha left as is", it) }
+        runCatching { aiWidgetQuietLog(ctx) }
+            .onFailure { ctx.logError("AI widget: alpha log left as is", it) }
     }
+
+    private fun aiWidgetSurfaceAlpha(ctx: HookContext) {
+        val surfaceView = android.view.SurfaceView::class.java
+        val recorded = surfaceView.getDeclaredField("mAlpha").apply { isAccessible = true }
+        val onSetAlpha = surfaceView.getDeclaredMethod("onSetAlpha", Int::class.javaPrimitiveType)
+        ctx.module.hook(onSetAlpha).intercept { chain ->
+            val view = chain.thisObject as android.view.SurfaceView
+            if (!view.javaClass.name.startsWith(AI_WIDGET_PACKAGE)) return@intercept chain.proceed()
+            recorded.setFloat(view, view.alpha)
+            true
+        }
+    }
+
+    /** Inside `updateWidgetsAlpha` (main thread). */
+    private var inAlphaUpdate = 0
+
+    private fun aiWidgetQuietLog(ctx: HookContext) {
+        val update = ctx.dex(io.github.kev1nweng.nothingkit.xposed.dex.DexQueries.AI_WIDGET_ALPHA).method("update")
+        ctx.module.hook(update).intercept { chain ->
+            inAlphaUpdate++
+            try {
+                chain.proceed()
+            } finally {
+                inAlphaUpdate--
+            }
+        }
+        val host = ctx.findClass("com.nothing.launcher.card.ai.LauncherAIWidgetHostView")
+        ctx.module.hook(host.getDeclaredMethod("toString")).intercept { chain ->
+            if (inAlphaUpdate > 0 && !android.util.Log.isLoggable("NT-", android.util.Log.DEBUG)) {
+                "LauncherAIWidgetHostView@" + Integer.toHexString(System.identityHashCode(chain.thisObject))
+            } else {
+                chain.proceed()
+            }
+        }
+    }
+
+    private const val AI_WIDGET_PACKAGE = "com.nothing.aiwidget."
 
     /** (display id, configuration hash) → radius; main thread mostly, so synchronized but tiny. */
     private val radii = HashMap<Long, Float>()

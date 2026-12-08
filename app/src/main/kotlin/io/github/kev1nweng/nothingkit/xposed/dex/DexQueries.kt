@@ -203,6 +203,20 @@ object DexQueries {
     }
 
     /**
+     * Nothing's AI widget controller (`com.nothing.launcher.card.ai.c`): `updateWidgetsAlpha`
+     * (`F(List, String)`), run on every alpha change of the workspace and its pages. It builds a
+     * debug message from the widgets' `toString` whether or not debug logging is on.
+     */
+    val AI_WIDGET_ALPHA = DexQuery(
+        "launcher.ai_widget_alpha", Packages.NOTHING_LAUNCHER, R.string.query_ai_widget_alpha, listOf("update"),
+    ) {
+        val update = bridge.findMethod {
+            matcher { usingStrings(listOf("updateWidgetsAlpha: caller="), StringMatchType.Contains, false); paramCount(2) }
+        }.singleOrFail("updateWidgetsAlpha")
+        mapOf("update" to update.descriptor)
+    }
+
+    /**
      * Nothing's `LauncherContentAnimManager` (`y8.l`), which zooms and fades the home screen around
      * launches and going home: `reset` ("resetViews", alpha 1 unless BACKGROUND_APP), `hide`
      * (alpha 0 at once, springs cancelled), `fade` (the atomic BACKGROUND_APP → NORMAL it starts).
@@ -356,7 +370,7 @@ object DexQueries {
     }
 
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
-        APP_ANIMATION, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+        APP_ANIMATION, AI_WIDGET_ALPHA, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

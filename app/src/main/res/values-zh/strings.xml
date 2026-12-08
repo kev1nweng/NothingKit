@@ -52,8 +52,8 @@
     <string name="feature_launcher_anim_expo_summary">打开应用、上滑回桌面、多任务（含划掉卡片后的补位）的动画统一改为 500ms easeOutExpo，桌面图标随之缩放（90%）；应用抽屉展开改为跟随松手速度的 easeOutExpo</string>
     <string name="feature_launcher_fluid_window_title">流体应用窗口（iOS 26）</string>
     <string name="feature_launcher_fluid_window_summary">打开和关闭应用时，窗口改由可打断的弹簧驱动，参数取自 iOS 26：上滑回桌面带上手指的速度，飞回途中再点图标会顺势折返而不停顿，靠近图标的一边先到（genie）</string>
-    <string name="feature_launcher_gesture_lean_title">精简手势起手开销</string>
-    <string name="feature_launcher_gesture_lean_summary">去掉桌面在每次导航手势开始时重复做的工作：只为写日志而生成的调用栈，以及每次都从资源重新读取的窗口圆角</string>
+    <string name="feature_launcher_gesture_lean_title">精简桌面主线程开销</string>
+    <string name="feature_launcher_gesture_lean_summary">去掉桌面主线程上反复做的工作：每次导航手势开始时只为写日志而生成的调用栈、每次重新读取的窗口圆角，以及桌面淡入淡出时 AI 小组件每帧的重绘请求和调试日志</string>
     <string name="feature_back_gesture_aosp_style_title">返回手势 AOSP 样式</string>
     <string name="feature_back_gesture_aosp_style_summary">边缘返回时加上原生 Android 随手势伸缩变形的圆角背景（颜色跟随系统主题色），保留 Nothing 的点阵箭头，并按 Pixel 的比例放大背景、缩小箭头</string>
     <string name="feature_aosp_quick_settings_title">使用 AOSP 快捷设置</string>
@@ -122,6 +122,7 @@
     <string name="query_app_animation">启动打断控制器</string>
     <string name="query_content_anim">桌面内容动画</string>
     <string name="query_scrim_spring">系统界面遮罩弹簧</string>
+    <string name="query_ai_widget_alpha">AI 小组件透明度更新</string>
     <string name="query_remote_transition_wrap">桌面远程转场包装</string>
     <string name="query_spring_holder">异步弹簧引擎</string>
     <string name="query_preference">设置项 API</string>
