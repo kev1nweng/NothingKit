@@ -1004,9 +1004,170 @@ object LauncherAnimExpoHook : Hook {
                     duration = DURATION_MS
                     interpolator = SoftExpo // a tap on a card: nothing to carry
                 }
+                recentsLaunch = java.lang.ref.WeakReference(this)
+                // Live tile launch (AnonymousClass9's path): its rest state follows WM's finish.
+                launchRest = if (chain.getArg(5) == true) chain.getArg(6) to chain.getArg(7) else null
+                // The tapped card's app among the recents animation's targets (RemoteAnimationTarget, hidden).
+                val ids = runCatching { chain.getArg(1)!!.javaClass.getMethod("getTaskIds").invoke(chain.getArg(1)) as IntArray }
+                    .getOrNull() ?: IntArray(0)
+                launchedTask = (chain.getArg(2) as Array<*>).firstNotNullOfOrNull { t ->
+                    (t!!.javaClass.getField("taskInfo").get(t) as android.app.TaskInfo?)?.takeIf { it.taskId in ids }
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (recentsLaunch?.get() === animation) recentsLaunch = null
+                    }
+                })
             }
             result
         }
+        runCatching { hookRecentsLaunchCut(ctx) }.onFailure { ctx.logError("Recents launch cut hook failed", it) }
+    }
+
+    /** The running launch from a recents card (its whole flight runs inside the gesture's recents animation). */
+    @Volatile private var recentsLaunch: java.lang.ref.WeakReference<AnimatorSet>? = null
+
+    /** The launch's (state manager, recents view) when its rest state waits for WM's finish. */
+    @Volatile private var launchRest: Pair<Any?, Any?>? = null
+
+    /** A cut launch's late rest state is to be skipped (its uptime deadline). */
+    @Volatile private var skipRestUntil = 0L
+
+    /**
+     * Stock ends a live tile launch with the launcher's rest state (NORMAL, re-applied) once WM has
+     * finished the recents animation, ≈30 ms on: after a cut that lands under the new gesture, which
+     * has already laid RecentsView out for itself, and re-laid it as home (the cut app's card stood
+     * full size beside the shrinking window). So it is done here, at once and unanimated, and the
+     * late one is skipped.
+     */
+    private fun restNow(ctx: HookContext) {
+        val (sm, rv) = launchRest ?: return
+        launchRest = null
+        runCatching {
+            rv!!.javaClass.getMethod("updateTaskLaunchedAnimState", java.lang.Boolean::class.java).invoke(rv, false)
+            sm!!.javaClass.getMethod("moveToRestState", Boolean::class.javaPrimitiveType).invoke(sm, false)
+            sm.javaClass.getMethod("reapplyState").invoke(sm)
+            skipRestUntil = android.os.SystemClock.uptimeMillis() + 2000
+        }.onFailure { ctx.logError("Recents launch cut: rest state left to the launch", it) }
+    }
+
+    /** The task [recentsLaunch] brings up. */
+    @Volatile private var launchedTask: android.app.TaskInfo? = null
+
+    private lateinit var tamController: Field
+    /** Until when (uptime) a new gesture may still meet the recents animation a cut launch is finishing. */
+    @Volatile private var cutUntil = 0L
+    private var trackingStart = false
+    private var startingRecents = false
+
+    /** While the input consumer for a new gesture is chosen after cutting a recents launch short. */
+    private var cuttingLaunch = false
+
+    private lateinit var cachedInfo: Class<*>
+
+    /** Gives [gesture] a running task list with [task] on top (the rest as cached). */
+    private fun runOnTop(gesture: Any, task: android.app.TaskInfo) {
+        val gc = gesture.javaClass
+        val old = gc.getMethod("getRunningTask").invoke(gesture) ?: return
+        fun field(name: String) = cachedInfo.getDeclaredField(name).apply { isAccessible = true }.get(old)
+        @Suppress("UNCHECKED_CAST")
+        val rest = (field("mAllCachedTasks") as List<android.app.TaskInfo>?).orEmpty().filter { it.taskId != task.taskId }
+        val ctor = cachedInfo.getDeclaredConstructor(List::class.java, android.content.Context::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val info = ctor.newInstance(listOf(task) + rest, field("mContext"), field("mDisplayId"), field("mActiveDeskId"))
+        gc.getMethod("updateRunningTask", cachedInfo).invoke(gesture, info)
+    }
+
+    /**
+     * A swipe during a launch from recents takes the app. The launch plays inside the previous
+     * gesture's recents animation, so the new gesture's consumer was the launcher's (live tile, the
+     * previous gesture "still animating to launcher") and the swipe was dropped until the launch
+     * finished (≈500 ms with the spring): swiping up right after tapping a card never reached recents.
+     * Here the launch is ended at the new gesture's down (its end finishes the old recents animation to
+     * the app) and the consumer is chosen as if it were over: `OtherActivityInputConsumer`, whose
+     * `startRecentsAnimation` waits for the old animation's finish before starting its own.
+     */
+    private fun hookRecentsLaunchCut(ctx: HookContext) {
+        val utils = ctx.findClass("com.android.quickstep.InputConsumerUtils")
+        val newConsumer = utils.declaredMethods.single { it.name == "newConsumer" && it.parameterCount == 17 }
+        val liveTile = ctx.findClass("com.android.quickstep.BaseContainerInterface").getDeclaredMethod("isInLiveTileMode")
+        val toLauncher = ctx.findClass("com.android.quickstep.GestureState").getDeclaredMethod("isRunningAnimationToLauncher")
+        val main = android.os.Looper.getMainLooper()
+        ctx.module.hook(newConsumer).intercept { chain ->
+            val set = recentsLaunch?.get()
+            val down = chain.args.firstOrNull { it is android.view.MotionEvent } as android.view.MotionEvent?
+            if (set == null || !set.isRunning || down?.actionMasked != android.view.MotionEvent.ACTION_DOWN ||
+                android.os.Looper.myLooper() != main
+            ) return@intercept chain.proceed()
+            val left = set.totalDuration - set.currentPlayTime
+            recentsLaunch = null
+            set.end()
+            restNow(ctx)
+            cutUntil = android.os.SystemClock.uptimeMillis() + 1000
+            // WM puts the task on top only once the finish commits (≈25 ms on): until then the
+            // gesture's running task is home, read as "launcher resumed through a shell transition".
+            launchedTask?.let { task -> runCatching { runOnTop(chain.args[5]!!, task) }.onFailure { ctx.logError("Recents launch cut: running task kept", it) } }
+            ctx.log("Swipe during a launch from recents: launch ended ${left}ms early, the gesture takes the app")
+            LauncherTrace.log { "recents launch cut left=$left" }
+            cuttingLaunch = true
+            try {
+                chain.proceed()
+            } finally {
+                cuttingLaunch = false
+            }
+        }
+        val resumed = ctx.findClass("com.android.quickstep.BaseActivityInterface").getDeclaredMethod("isResumed")
+        for (m in listOf(liveTile, toLauncher, resumed)) {
+            ctx.module.hook(m).intercept { chain -> if (cuttingLaunch) false else chain.proceed() }
+        }
+        cachedInfo = ctx.findClass("com.android.quickstep.TopTaskTracker\$CachedTaskInfo")
+        // AnonymousClass9's rest state after WM's finish (the posting lambda and the posted one).
+        val lateRest = ctx.findClass("com.android.quickstep.TaskViewUtils\$9").declaredMethods.filter {
+            java.lang.reflect.Modifier.isStatic(it.modifiers) && it.parameterCount == 5 &&
+                it.parameterTypes[0].name == "com.android.quickstep.views.RecentsView" && it.parameterTypes[4].isArray
+        }
+        if (lateRest.isEmpty()) throw NoSuchMethodException("TaskViewUtils\$9 rest state")
+        lateRest.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                if (android.os.SystemClock.uptimeMillis() < skipRestUntil) {
+                    skipRestUntil = 0
+                    ctx.log("Recents launch cut: late rest state skipped")
+                    null
+                } else chain.proceed()
+            }
+        }
+        // The cut launch's recents animation stays set until WM finishes it, and the new gesture
+        // would continue it (lost a few ms later) and take its touch slop as passed (its gesture
+        // never "started": no home peek, no blur): while the consumer is built and starts tracking,
+        // a finishing animation counts as not running, so the gesture starts its own, which
+        // TaskAnimationManager.startRecentsAnimation chains after the old one's finish.
+        val tam = ctx.findClass("com.android.quickstep.TaskAnimationManager")
+        tamController = tam.getDeclaredField("mController").apply { isAccessible = true }
+        val finishRequested = ctx.findClass("com.android.quickstep.RecentsAnimationController")
+            .getDeclaredField("mFinishRequested").apply { isAccessible = true }
+        val consumer = ctx.findClass("com.android.quickstep.inputconsumers.OtherActivityInputConsumer")
+        val tracking = consumer.declaredMethods.single { it.name == "startTouchTrackingForWindowAnimation" }
+        ctx.module.hook(tracking).intercept { chain ->
+            if (android.os.SystemClock.uptimeMillis() > cutUntil) return@intercept chain.proceed()
+            trackingStart = true
+            try { chain.proceed() } finally { trackingStart = false }
+        }
+        ctx.module.hook(tam.getDeclaredMethod("isRecentsAnimationRunning")).intercept { chain ->
+            val controller = if ((trackingStart || cuttingLaunch) && !startingRecents) tamController.get(chain.thisObject) else null
+            if (controller != null && finishRequested.getBoolean(controller)) false else chain.proceed()
+        }
+        val start = tam.declaredMethods.single { it.name == "startRecentsAnimation" && it.parameterCount == 3 }
+        ctx.module.hook(start).intercept { chain ->
+            if (!trackingStart) return@intercept chain.proceed()
+            ctx.log("Recents launch cut: the gesture starts its own recents animation")
+            cutUntil = 0
+            startingRecents = true
+            try { chain.proceed() } finally { startingRecents = false }
+        }
+        // The getters are small enough for dexopt to inline into their callers.
+        utils.declaredMethods.forEach { ctx.deoptimize(it) }
+        consumer.declaredConstructors.forEach { ctx.deoptimize(it) }
+        ctx.deoptimize(tracking)
     }
 
     /**
