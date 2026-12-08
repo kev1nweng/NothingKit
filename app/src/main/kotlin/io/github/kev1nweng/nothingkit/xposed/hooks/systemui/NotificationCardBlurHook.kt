@@ -156,7 +156,10 @@ object NotificationCardBlurHook : Hook {
         val fDrawable = bg.getDeclaredField("mBackgroundBlurDrawable").apply { isAccessible = true }
         val setRadius = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
         val fDrawableAlpha = bg.getDeclaredField("mDrawableAlpha").apply { isAccessible = true }
+        val hold = runCatching { LaunchHold(ctx) }.onFailure { ctx.logError("Card blur: no launch hold", it) }.getOrNull()
         var radius = -1
+        fun alphaOf(view: android.view.View) =
+            if (hold?.holds(view) == true) 0 else (fDrawableAlpha.getInt(view) * effectiveAlpha(view)).toInt().coerceIn(0, 255)
         fun apply(view: android.view.View) {
             val drawable = fDrawable.get(view) ?: return
             if (radius < 0) {
@@ -164,7 +167,36 @@ object NotificationCardBlurHook : Hook {
                 radius = if (id != 0) view.resources.getDimensionPixelSize(id) else return
             }
             setRadius.invoke(drawable, if (bouncerShowing) 0 else radius)
-            (drawable as android.graphics.drawable.Drawable).alpha = (fDrawableAlpha.getInt(view) * effectiveAlpha(view)).toInt().coerceIn(0, 255)
+            (drawable as android.graphics.drawable.Drawable).alpha = alphaOf(view)
+        }
+        // The hold starts and ends without the cards redrawing: before each frame of the shade
+        // window, the regions' alphas are brought up to date.
+        val watchedRoots = java.util.WeakHashMap<android.view.View, Unit>()
+        var holdFailed = false
+        fun watchRoot(view: android.view.View) {
+            // A card drawn while detached (into a snapshot) has no window's observer yet.
+            if (!view.isAttachedToWindow) return
+            val root = view.rootView ?: return
+            if (root in watchedRoots) return
+            watchedRoots[root] = Unit
+            root.viewTreeObserver.addOnPreDrawListener {
+                runCatching {
+                    val views = backgrounds.keys.toList()
+                    hold?.update(views)
+                    for (v in views) {
+                        val d = fDrawable.get(v) as? android.graphics.drawable.Drawable ?: continue
+                        val a = alphaOf(v)
+                        if (d.alpha != a) {
+                            d.alpha = a
+                            v.invalidate()
+                        }
+                    }
+                }.onFailure {
+                    if (!holdFailed) ctx.logError("Card blur: launch hold failed", it)
+                    holdFailed = true
+                }
+                true
+            }
         }
         // AOSP creates the blur drawable only once the view is attached and colors it mNormalColor,
         // dropping a tint set before that (colorized notifications such as screen recording's red
@@ -180,13 +212,14 @@ object NotificationCardBlurHook : Hook {
             if (blurClass.isInstance(drawable)) runCatching {
                 val view = chain.thisObject as android.view.View
                 backgrounds[view] = Unit
+                watchRoot(view)
                 val tint = fTint.getInt(view)
                 if (tint != 0 && colored[drawable] != tint) {
                     colored[drawable] = tint
                     setColor.invoke(drawable, tint)
                 }
                 apply(view)
-            }
+            }.onFailure { if (!holdFailed) ctx.logError("Card blur: draw failed", it); holdFailed = true }
             val result = chain.proceed()
             if (GlassRim.enabled && blurClass.isInstance(drawable)) runCatching {
                 val view = chain.thisObject as android.view.View
@@ -245,6 +278,61 @@ object NotificationCardBlurHook : Hook {
                 }
             }.onFailure { ctx.logError("Card blur bouncer check failed", it) }
             chain.proceed()
+        }
+    }
+
+    /**
+     * After a launch from the shade, the other cards keep no blur until the shade window hides.
+     * The launched row ends its expand animation hidden (INVISIBLE), but the shade stays in its
+     * expanded state for another ≈380ms, until the scene goes to Gone and the window root to GONE,
+     * so the other rows draw again at full alpha meanwhile. The window is not on screen then, but
+     * its last buffer, with those rows' blur regions in it (their content is not), was shown again
+     * for a frame or two as the window went away: card-shaped blur over the opened app. From the
+     * frame the launched row is hidden, every other region in its window is held at 0; a launch
+     * that is cancelled brings the row back, and the hold with it. The launch is told by the row's
+     * own `isExpandAnimationRunning`.
+     */
+    private class LaunchHold(ctx: HookContext) {
+        private val row = ctx.findClass("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
+        private val expandRunning = ctx.findClass("com.android.systemui.statusbar.notification.row.ExpandableView")
+            .getMethod("isExpandAnimationRunning")
+        private var launched: java.lang.ref.WeakReference<android.view.View>? = null
+        private var held = false
+
+        private fun rowOf(view: android.view.View): android.view.View? {
+            var v: android.view.View? = view
+            while (v != null && !row.isInstance(v)) v = v.parent as? android.view.View
+            return v
+        }
+
+        /** Before each frame of the shade window: notes a launching row, ends the hold. */
+        fun update(views: Collection<android.view.View>) {
+            for (v in views) {
+                val r = rowOf(v) ?: continue
+                if (expandRunning.invoke(r) != true || launched?.get() === r) continue
+                launched = java.lang.ref.WeakReference(r)
+            }
+            val r = launched?.get() ?: return
+            val visible = r.visibility == android.view.View.VISIBLE && expandRunning.invoke(r) != true
+            if (!r.isAttachedToWindow || visible || r.rootView.visibility != android.view.View.VISIBLE) {
+                launched = null
+                held = false
+            } else if (r.visibility != android.view.View.VISIBLE) {
+                held = true
+            }
+        }
+
+        /** Whether [view]'s region is held at 0: another card's, in the launched row's window. */
+        fun holds(view: android.view.View): Boolean {
+            if (!held) return false
+            val r = launched?.get() ?: return false
+            if (view.rootView !== r.rootView) return false
+            var v: android.view.View? = view
+            while (v != null) {
+                if (v === r) return false
+                v = v.parent as? android.view.View
+            }
+            return true
         }
     }
 
