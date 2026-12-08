@@ -389,7 +389,7 @@ object Features {
         category = Category.WALLPAPER,
         title = R.string.feature_dual_wallpaper_title,
         summary = R.string.feature_dual_wallpaper_summary,
-        targets = setOf(Packages.SYSTEM_UI),
+        targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
     val DEBUG_PROBE = Feature(

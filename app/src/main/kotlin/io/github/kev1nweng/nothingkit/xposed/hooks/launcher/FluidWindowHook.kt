@@ -64,6 +64,9 @@ object FluidWindowHook : Hook {
         /** The last frame, on the target: drawn plain (the genie and its full-window crop off). */
         var ending = false
 
+        /** Its icon's bleed per side ([iconInset]; 0 for a folder, whose plate fills its rect). */
+        var inset = 9f / 236f
+
         /** Closing: the icon's rect with the home screen at rest, before [WallpaperZoomFollow]'s zoom. */
         var restTarget: RectF? = null
 
@@ -127,12 +130,41 @@ object FluidWindowHook : Hook {
     @Volatile
     var iconInset = 9f / 236f
 
-    private fun visibleIcon(r: RectF): RectF {
+    private fun visibleIcon(r: RectF, inset: Float): RectF {
         // A widget has no adaptive bleed: inset like an icon, the window landed 8% smaller than
         // the widget and snapped to it at the end.
         if (!iconSized(r)) return RectF(r)
-        val d = r.width() * iconInset
+        val d = r.width() * inset
         return RectF(r.left + d, r.top + d, r.right - d, r.bottom - d)
+    }
+
+    /**
+     * Whether the floating icon made last (`FloatingIconView.getFloatingIconView`) stands for a
+     * folder, and when: the next flight takes its inset from it. A folder has no adaptive bleed
+     * (its plate fills its rect): landed on the app inset, the window and the icon layer cut to it
+     * were ≈8% small and the real plate jumped out around the preview at the hand-over.
+     */
+    @Volatile private var pendingFolder = false
+    @Volatile private var pendingNanos = 0L
+
+    private fun takeInset(): Float {
+        val folder = pendingFolder && System.nanoTime() - pendingNanos < 500_000_000L
+        pendingFolder = false
+        return if (folder) 0f else iconInset
+    }
+
+    private fun watchFloatingIcons(ctx: HookContext) {
+        val floating = ctx.findClass("com.android.launcher3.views.FloatingIconView")
+        floating.declaredMethods.filter { it.name == "getFloatingIconView" && java.lang.reflect.Modifier.isStatic(it.modifiers) }.forEach { m ->
+            val viewArg = m.parameterTypes.indexOfFirst { it == android.view.View::class.java }
+            if (viewArg < 0) return@forEach
+            ctx.module.hook(m).intercept { chain ->
+                val v = chain.getArg(viewArg)
+                pendingFolder = v != null && v.javaClass.name.contains("Folder")
+                pendingNanos = System.nanoTime()
+                chain.proceed()
+            }
+        }
     }
 
     /** Whether [r] is an app or folder icon's rect rather than a widget's (two cells or more). */
@@ -391,6 +423,7 @@ object FluidWindowHook : Hook {
             }
         }
         if (sfGenie) runCatching { squareLaunchIcon(ctx) }.onFailure { ctx.logError("Fluid window: icon keeps the rect's shape", it) }
+        if (sfGenie) runCatching { watchFloatingIcons(ctx) }.onFailure { ctx.logError("Fluid window: folder flights keep the icon inset", it) }
         if (sfGenie && genieLocal && LauncherDirector.sink()) {
             runCatching { installSink(ctx) }.onFailure { ctx.logError("Fluid window: sink unavailable", it) }
         }
@@ -498,7 +531,7 @@ object FluidWindowHook : Hook {
                     f.restTarget = RectF(target)
                     f.targetScale = 1f
                 }
-                if (self in running) f.motion.retarget(if (sfGenie && !f.opening) visibleIcon(target) else target, now(), f.params)
+                if (self in running) f.motion.retarget(if (sfGenie && !f.opening) visibleIcon(target, f.inset) else target, now(), f.params)
             }
             result
         }
@@ -727,7 +760,7 @@ object FluidWindowHook : Hook {
             // The icon is opaque under the window for the whole flight, both ways: the app fades
             // over it. At Nothing's alpha (a close fades it in as the app fades out) the two
             // translucent layers showed the home screen through the card.
-            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, iconInset, 1f) else null
+            val placed = if (fiv != null && IconLayer.has(fiv)) IconLayer.place(t, fiv, e, p.flight?.inset ?: iconInset, 1f) else null
             if (placed != null) {
                 // In the icon layer's own px (its matrix is a uniform scale and a translation).
                 val k = placed.scale
@@ -1199,7 +1232,8 @@ object FluidWindowHook : Hook {
         var from = RectF(startRect.get(self) as RectF)
         var to = RectF(targetRect.get(self) as RectF)
         val opening = to.width() * to.height() > from.width() * from.height()
-        if (sfGenie) if (opening) from = visibleIcon(from) else to = visibleIcon(to)
+        val inset = takeInset()
+        if (sfGenie) if (opening) from = visibleIcon(from, inset) else to = visibleIcon(to, inset)
         // iOS measures the icon's row, the genie and the release against the screen, not the
         // window (a released swipe has already shrunk it).
         val window = screen()
@@ -1252,6 +1286,7 @@ object FluidWindowHook : Hook {
         val g = WindowMotion.genie(icon, window)
         motion.start(from, to, vx, vy, vw, t, params, if (opening) -g else g, opening)
         return Flight(motion, params, opening, t).also {
+            it.inset = inset
             it.iconW = icon.width()
             it.readScale = DirectorDrive.homeViewScale() ?: 1f
             // The home screen is someone else's from here: icons still placed go back on their slot.
@@ -1338,7 +1373,7 @@ object FluidWindowHook : Hook {
         val hh = rest.height() * s / 2f
         val sized = RectF(rest.centerX() - hw, rest.centerY() - hh, rest.centerX() + hw, rest.centerY() + hh)
         (targetRect.get(self) as RectF).set(sized)
-        f.motion.retarget(if (sfGenie) visibleIcon(sized) else sized, now, f.params)
+        f.motion.retarget(if (sfGenie) visibleIcon(sized, f.inset) else sized, now, f.params)
     }
 
     /**
@@ -1367,7 +1402,7 @@ object FluidWindowHook : Hook {
             val sized = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
             (targetRect.get(self) as RectF).set(sized)
             f.slotTarget.set(sized)
-            val to = if (sfGenie) visibleIcon(sized) else sized
+            val to = if (sfGenie) visibleIcon(sized, f.inset) else sized
             f.slotIconW = to.width()
             f.motion.retarget(to, now, f.params)
             LauncherTrace.write("W slot at ref $ref (s0 ${f.slotS0}, read at ${f.readScale})")
@@ -1406,7 +1441,7 @@ object FluidWindowHook : Hook {
             c.centerX() + (rest.left - c.centerX()) * s, c.centerY() + (rest.top - c.centerY()) * s,
             c.centerX() + (rest.right - c.centerX()) * s, c.centerY() + (rest.bottom - c.centerY()) * s,
         )
-        val e = if (sfGenie) visibleIcon(drawn) else drawn
+        val e = if (sfGenie) visibleIcon(drawn, f.inset) else drawn
         val w = f.motion.window
         return abs(w.left - e.left) < ON_ICON_PX && abs(w.top - e.top) < ON_ICON_PX &&
             abs(w.right - e.right) < ON_ICON_PX && abs(w.bottom - e.bottom) < ON_ICON_PX
@@ -1420,7 +1455,7 @@ object FluidWindowHook : Hook {
         val e = targetRect.get(self) as RectF
         val near = (e.width() * LEAD_FADE).coerceAtLeast(1f)
         val d = kotlin.math.hypot((w.centerX() - e.centerX()).toDouble(), (w.centerY() - e.centerY()).toDouble()) +
-            abs(w.width() - (if (sfGenie) visibleIcon(e) else e).width())
+            abs(w.width() - (if (sfGenie) visibleIcon(e, f.inset) else e).width())
         val x = (d / near).coerceIn(0.0, 1.0)
         return x * x * (3.0 - 2.0 * x)
     }
@@ -1663,9 +1698,10 @@ object FluidWindowHook : Hook {
             if (!iconUnderGenie(fiv) || r == null || r.width() <= 0f) return@intercept chain.proceed()
             // The icon's visible square spans the rect's width from its top; its bleed hangs
             // outside (the genie's mask cuts it).
-            val side = r.width() / (1f - 2f * iconInset)
+            val inset = dispatching?.let { flights[it]?.inset } ?: iconInset
+            val side = r.width() / (1f - 2f * inset)
             val left = r.centerX() - side / 2f
-            val top = r.top - iconInset * side
+            val top = r.top - inset * side
             val args = chain.args.toTypedArray()
             args[1] = RectF(left, top, left + side, top + side)
             chain.proceed(args)

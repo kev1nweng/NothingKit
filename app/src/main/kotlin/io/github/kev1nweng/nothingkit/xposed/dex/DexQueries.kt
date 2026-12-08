@@ -217,6 +217,33 @@ object DexQueries {
     }
 
     /**
+     * Lucent's wallpaper source (`i7.a`, launcher implementation `com.nothing.launcher.setup.d`):
+     * `FrostedBackdropProvider` (unrenamed) asks it for the wallpaper it box-blurs into the frosted
+     * bitmap. `sources`: every `(Rect) → Drawable` method of a class implementing the interface
+     * that is the type of the provider's source field (the cardhost default and the launcher's).
+     */
+    val FROSTED_SOURCE = DexQuery(
+        "launcher.frosted_source", Packages.NOTHING_LAUNCHER, R.string.query_frosted_source, listOf("sources"),
+    ) {
+        val provider = "com.nothing.cardhost.frosted.FrostedBackdropProvider"
+        val iface = bridge.findClass { matcher { className(provider) } }.singleOrFail("FrostedBackdropProvider")
+            .fields.map { it.typeName }.distinct().mapNotNull { name ->
+                bridge.findClass { matcher { className(name) } }.singleOrNull()
+            }.filter { c ->
+                Modifier.isInterface(c.modifiers) && c.methods.any {
+                    it.returnTypeName == "android.graphics.drawable.Drawable" && it.paramTypeNames == listOf("android.graphics.Rect")
+                }
+            }.singleOrFail("frosted wallpaper source interface")
+        val sources = bridge.findClass { matcher { addInterface(iface.name) } }.flatMap { c ->
+            c.methods.filter {
+                it.returnTypeName == "android.graphics.drawable.Drawable" && it.paramTypeNames == listOf("android.graphics.Rect")
+            }
+        }
+        check(sources.isNotEmpty()) { "no frosted wallpaper source" }
+        mapOf("sources" to sources.map { it.descriptor }.sorted().joinToString(DexEnv.LIST_SEPARATOR))
+    }
+
+    /**
      * Nothing's `LauncherContentAnimManager` (`y8.l`), which zooms and fades the home screen around
      * launches and going home: `reset` ("resetViews", alpha 1 unless BACKGROUND_APP), `hide`
      * (alpha 0 at once, springs cancelled), `fade` (the atomic BACKGROUND_APP → NORMAL it starts).
@@ -370,7 +397,7 @@ object DexQueries {
     }
 
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
-        APP_ANIMATION, AI_WIDGET_ALPHA, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
+        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

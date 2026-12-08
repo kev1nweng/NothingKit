@@ -311,33 +311,82 @@ internal object IconLayer {
 
     /** [folder]'s icon bounds as it draws them, scaled into the top [side]² of a [side] × [height] buffer. */
     private fun renderFolder(folder: View, side: Int, height: Int): Bitmap? = runCatching {
-        val r = android.graphics.Rect()
-        folder.javaClass.getMethod("getIconBounds", android.graphics.Rect::class.java).invoke(folder, r)
-        if (r.width() <= 0) return null
+        val icon = android.graphics.Rect()
+        folder.javaClass.getMethod("getIconBounds", android.graphics.Rect::class.java).invoke(folder, icon)
+        if (icon.width() <= 0) return null
+        val bg = folder.javaClass.getMethod("getBackground").invoke(folder)!!
+        // The square is the plate's own circle (larger than the icon bounds: drawn into those, the
+        // flown plate was too small and the real one jumped out around its preview at the end).
+        val r = plateBounds(bg) ?: icon
+        LauncherTrace.write("W folder plate $r, icon bounds $icon")
         val visible = runCatching { folder.javaClass.getMethod("getBackgroundIsVisible").invoke(folder) as Boolean }.getOrNull()
         val setVisible = folder.javaClass.getMethod("setIconVisible", Boolean::class.javaPrimitiveType)
+        val skipFill = runCatching { bg.javaClass.getDeclaredField("mSkipFillForDragCapture").apply { isAccessible = true } }.getOrNull()
         val picture = Picture()
         val c = picture.beginRecording(side, height)
         c.scale(side.toFloat() / r.width(), side.toFloat() / r.width())
         c.translate(-r.left.toFloat(), -r.top.toFloat())
         // Hidden while it flies (`setIconVisible(false)`): shown for this draw only.
         if (visible == false) setVisible.invoke(folder, true)
+        val skipped = skipFill?.getBoolean(bg)
         try {
-            // The plate is drawn by the cell layout while delegated (`drawingDelegated`): here too.
-            runCatching {
-                val bg = folder.javaClass.getMethod("getBackground").invoke(folder)!!
-                val delegated = bg.javaClass.getDeclaredMethod("drawingDelegated").apply { isAccessible = true }
-                if (delegated.invoke(bg) == true) {
-                    bg.javaClass.getMethod("drawBackground", android.graphics.Canvas::class.java).invoke(bg, c)
-                }
-            }.onFailure { LauncherTrace.write("W folder plate not drawn: $it") }
+            // The plate as a full square of its material ([squarePlate]); the stock circle (drawn by
+            // the cell layout while delegated, else by the folder itself) is left out of the draw.
+            val delegated = runCatching {
+                bg.javaClass.getDeclaredMethod("drawingDelegated").apply { isAccessible = true }.invoke(bg) == true
+            }.getOrDefault(false)
+            val squared = skipFill != null && squarePlate(bg, c, r)
+            if (squared) skipFill!!.setBoolean(bg, true)
+            else if (delegated) bg.javaClass.getMethod("drawBackground", android.graphics.Canvas::class.java).invoke(bg, c)
             folder.draw(c)
         } finally {
+            if (skipped != null) skipFill.setBoolean(bg, skipped)
             if (visible == false) setVisible.invoke(folder, false)
         }
         picture.endRecording()
         Bitmap.createBitmap(picture, side, height, Bitmap.Config.HARDWARE)
     }.onFailure { ctx.logError("Icon layer: folder not drawn", it) }.getOrNull()
+
+    /** The plate's circle bounds in the folder's px (`PreviewBackground`'s offset and scaled radius). */
+    private fun plateBounds(bg: Any): android.graphics.Rect? = runCatching {
+        fun int(n: String) = bg.javaClass.getDeclaredMethod(n).apply { isAccessible = true }.invoke(bg) as Int
+        val x = int("getOffsetX")
+        val y = int("getOffsetY")
+        val d = 2 * int("getScaledRadius")
+        android.graphics.Rect(x, y, x + d, y + d).takeIf { d > 0 }
+    }.onFailure { LauncherTrace.write("W folder plate bounds: $it") }.getOrNull()
+
+    /**
+     * A folder's plate ([bg], `PreviewBackground`) as a full square of its material over the icon
+     * bounds [r], like an app icon's full-bleed square: the genie rounds it to the plate's circle
+     * at the icon, and the rows the shader repeats below the square are the plate's (drawn as its
+     * circle, the square's last row was transparent but for a grey stem down the window). The
+     * material is Nothing's frost (its `FrostedBackdropDrawable`, unclipped, square-cornered) or
+     * the plate's color. false: not drawn (the caller draws the stock circle).
+     */
+    private fun squarePlate(bg: Any, c: android.graphics.Canvas, r: android.graphics.Rect): Boolean = runCatching {
+        val cls = bg.javaClass
+        val frosted = if (cls.getDeclaredMethod("refreshFrostedBackdrop").apply { isAccessible = true }.invoke(bg) == true) {
+            cls.getDeclaredField("mFrostedDrawable").apply { isAccessible = true }.get(bg) as? Drawable
+        } else null
+        if (frosted != null) {
+            val clip = frosted.javaClass.getDeclaredField("clipRadius").apply { isAccessible = true }
+            val bounds = frosted.copyBounds()
+            val radius = clip.getFloat(frosted)
+            try {
+                frosted.bounds = r
+                clip.setFloat(frosted, 0f)
+                frosted.draw(c)
+            } finally {
+                clip.setFloat(frosted, radius)
+                frosted.bounds = bounds
+            }
+        } else {
+            val color = cls.getMethod("getBgColor").invoke(bg) as Int
+            c.drawRect(r, android.graphics.Paint().apply { this.color = color })
+        }
+        true
+    }.onFailure { LauncherTrace.write("W folder plate not squared: $it") }.getOrDefault(false)
 
     /** The icon's unmasked square in the top [side]² of a [side] × [height] buffer. */
     private fun render(d: Drawable, side: Int, height: Int, sourcePx: Int, square: Boolean): Bitmap {

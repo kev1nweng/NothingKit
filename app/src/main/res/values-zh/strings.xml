@@ -123,6 +123,7 @@
     <string name="query_content_anim">桌面内容动画</string>
     <string name="query_scrim_spring">系统界面遮罩弹簧</string>
     <string name="query_ai_widget_alpha">AI 小组件透明度更新</string>
+    <string name="query_frosted_source">Lucent 磨砂材质壁纸来源</string>
     <string name="query_remote_transition_wrap">桌面远程转场包装</string>
     <string name="query_spring_holder">异步弹簧引擎</string>
     <string name="query_preference">设置项 API</string>

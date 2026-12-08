@@ -15,6 +15,7 @@ import android.view.SurfaceHolder
 import io.github.kev1nweng.nothingkit.shared.DualWallpaper
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
+import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import java.lang.reflect.Field
@@ -32,6 +33,7 @@ import kotlin.math.cos
  */
 object DualWallpaperHook : Hook {
     override val feature = Features.DUAL_WALLPAPER
+    override val targets = setOf(Packages.SYSTEM_UI)
 
     private const val ENGINE = "com.android.systemui.wallpapers.ImageWallpaper\$CanvasEngine"
     private const val FADE_MS = 450L
@@ -221,17 +223,6 @@ object DualWallpaperHook : Hook {
         }
     }
 
-    private fun cropFor(bitmap: Bitmap, dest: Rect): Rect {
-        val bw = bitmap.width
-        val bh = bitmap.height
-        if (dest.width() <= 0 || dest.height() <= 0) return Rect(0, 0, bw, bh)
-        val destAspect = dest.width().toFloat() / dest.height()
-        return if (bw.toFloat() / bh > destAspect) {
-            val w = (bh * destAspect).toInt()
-            Rect((bw - w) / 2, 0, (bw - w) / 2 + w, bh)
-        } else {
-            val h = (bw / destAspect).toInt()
-            Rect(0, (bh - h) / 2, bw, (bh - h) / 2 + h)
-        }
-    }
+    private fun cropFor(bitmap: Bitmap, dest: Rect): Rect =
+        DualWallpaper.centerCrop(bitmap.width, bitmap.height, dest.width(), dest.height())
 }

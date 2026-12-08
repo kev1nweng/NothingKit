@@ -44,6 +44,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.GlassRimHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LucentLiveBlurHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DualWallpaperFrostedHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LucentLiveBlurLauncherHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DualWallpaperHook
 
@@ -90,6 +91,7 @@ object HookRegistry {
         ThumbReachHook,
         AppTransitionBlurHook,
         DualWallpaperHook,
+        DualWallpaperFrostedHook,
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         HapticThrottleHook,

@@ -124,6 +124,7 @@
     <string name="query_content_anim">Home content animation</string>
     <string name="query_scrim_spring">System UI scrim spring</string>
     <string name="query_ai_widget_alpha">AI widget alpha update</string>
+    <string name="query_frosted_source">Lucent frosted wallpaper source</string>
     <string name="query_remote_transition_wrap">Launcher remote transition wrapper</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>
