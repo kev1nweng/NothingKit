@@ -365,6 +365,23 @@ class HomeTest {
     }
 
     @Test
+    fun aReleaseToAnotherTaskLetsItsCardInAtOnce() {
+        underApp()
+        // A shallow diagonal flick: not "likely a new task" under the finger, NEW_TASK at the release.
+        send(Ev.APP_SWIPE_START, task = 1)
+        frames(100)
+        assertTrue("icons peek under the swipe", h.alpha.value(t) > 0.1)
+        send(Ev.SWIPE_RELEASE)
+        send(Ev.END_TARGET, arg = EndTarget.NEW_TASK.ordinal)
+        cardsWanted = true
+        assertTrue("the neighbour does not wait for a fade", h.cardsMayEnter)
+        frames(16)
+        assertEquals(0.0, h.alpha.value(t), 0.0)
+        frames(300)
+        assertTrue(h.cardsMayEnter)
+    }
+
+    @Test
     fun theBlurIsOursUnderASwipeAndClearsGoingHome() {
         underApp()
         send(Ev.APP_SWIPE_START, task = 1)

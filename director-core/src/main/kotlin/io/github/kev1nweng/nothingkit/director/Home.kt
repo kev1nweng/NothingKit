@@ -278,8 +278,16 @@ class Home(val director: Director, val journal: Journal? = null) {
         scaleHandbackSince = NEVER
     }
 
-    private fun quickSwitch(d: HomeDemand) =
-        d == HomeDemand.SWITCHER && director.gesture == Gesture.APP_SWIPE && director.verdict == Verdict.QUICK_SWITCH
+    /**
+     * The neighbouring app comes in beside the window: under a sideways swipe, and after any release
+     * to another task. The host only calls a swipe "likely a new task" within 15° of level, so a
+     * shallow diagonal flick is a plain swipe until its release picks NEW_TASK; treated as a held
+     * switcher then, its cards waited ≈250ms for the icons' fade while the window was already
+     * sliding away (an empty stretch beside it, then the neighbour popping in).
+     */
+    private fun quickSwitch(d: HomeDemand) = d == HomeDemand.SWITCHER &&
+        (director.gesture == Gesture.RELEASED_TASK ||
+            director.gesture == Gesture.APP_SWIPE && director.verdict == Verdict.QUICK_SWITCH)
 
     /** Demands whose radius is full and ours (§2.4a). */
     private fun blursFull(d: HomeDemand) =
