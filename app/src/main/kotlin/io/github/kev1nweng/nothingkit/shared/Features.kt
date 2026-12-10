@@ -402,6 +402,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
+    val GLASS_CORNER_RADIUS = Feature(
+        key = "glass_corner_radius",
+        category = Category.DISPLAY,
+        title = R.string.feature_glass_corner_radius_title,
+        summary = R.string.feature_glass_corner_radius_summary,
+        targets = setOf(Packages.SYSTEM, Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
+    )
+
     val DEBUG_PROBE = Feature(
         key = "debug_probe",
         category = Category.DEBUG,
@@ -478,6 +486,7 @@ object Features {
         GLASS_RIM,
         // Display
         REFRESH_IDLE_TIMEOUT,
+        GLASS_CORNER_RADIUS,
         // Sound & haptics
         VOLUME_DIALOG_BLUR,
         VOLUME_DIALOG_EXPO,

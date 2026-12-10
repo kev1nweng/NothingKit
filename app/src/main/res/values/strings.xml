@@ -180,4 +180,6 @@
     <string name="motion_recorder_widget_no_answer">No answer. Turn on Debug → Motion recorder and restart the launcher</string>
     <string name="motion_recorder_widget_saved">Saved %1$s · %2$d lines</string>
     <string name="motion_recorder_widget_failed">Could not save</string>
+    <string name="feature_glass_corner_radius_title">Screen corners at the glass\'s radius</string>
+    <string name="feature_glass_corner_radius_summary">The system\'s configured screen corner radius is smaller than the glass on some phones (Phone (3): 115 px configured, 126 px measured), so windows leaving the screen\'s edges showed uneven gaps in the corners. Uses the measured radius system-wide where one is known. Needs a reboot</string>
 </resources>

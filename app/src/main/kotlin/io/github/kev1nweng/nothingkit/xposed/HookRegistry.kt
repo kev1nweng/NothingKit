@@ -102,6 +102,7 @@ object HookRegistry {
         io.github.kev1nweng.nothingkit.xposed.hooks.systemui.FluidStatusBarTintHook,
         MotionRecorderHook,
         RefreshIdleTimeoutHook,
+        io.github.kev1nweng.nothingkit.xposed.hooks.system.GlassCornerRadiusHook,
         SarasaFontSettingsHook,
         CustomFontClockHook,
         DebugProbeHook,
