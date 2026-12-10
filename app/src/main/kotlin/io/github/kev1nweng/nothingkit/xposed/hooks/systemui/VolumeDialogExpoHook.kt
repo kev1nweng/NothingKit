@@ -12,7 +12,7 @@ import java.util.WeakHashMap
 import kotlin.math.pow
 
 /**
- * Volume dialog show / hide: in on the system spring ([SpringCurve.SYSTEM]), out with easeInExpo.
+ * Volume dialog show / hide: in with easeOutExpo, out with easeInExpo.
  *
  * `VolumeDialogViewBinder.animateVisibility` slides the dialog in from the screen edge with one
  * `SpringAnimation` (stiffness 700, damping 0.9) over a progress 0 → 1, applied by
@@ -31,7 +31,7 @@ object VolumeDialogExpoHook : Hook {
     private const val DURATION_MS = 500L
 
     private val EXPO = 1f - 2f.pow(-10f)
-    private val SHOW = io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve(io.github.kev1nweng.nothingkit.xposed.motion.SpringCurve.SYSTEM)
+    private fun easeOutExpo(t: Float) = if (t >= 1f) 1f else (1f - 2f.pow(-10f * t)) / EXPO
     private fun easeInExpo(t: Float) = if (t <= 0f) 0f else (2f.pow(10f * (t - 1f)) - 2f.pow(-10f)) / EXPO
 
     private class Track(val binder: Any, val view: View) {
@@ -81,13 +81,12 @@ object VolumeDialogExpoHook : Hook {
                 track.driver?.cancel()
                 val from = track.progress
                 val showing = target > from
-                // Showing on the system spring; hiding keeps easeInExpo (it leaves accelerating).
-                val curve = if (showing) SHOW else null
-                val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(curve?.durationMs ?: DURATION_MS)
+                // No finger releases the dialog: nothing to carry, so no spring from rest.
+                val driver = ValueAnimator.ofFloat(0f, 1f).setDuration(DURATION_MS)
                 driver.interpolator = LinearInterpolator()
                 driver.addUpdateListener { a ->
                     val t = a.animatedFraction
-                    val p = from + (target - from) * (curve?.getInterpolation(t) ?: easeInExpo(t))
+                    val p = from + (target - from) * (if (showing) easeOutExpo(t) else easeInExpo(t))
                     track.progress = p
                     runCatching { apply.invoke(track.binder, track.view, p) }
                         .onFailure { ctx.logError("Volume dialog frame failed", it); a.cancel() }
