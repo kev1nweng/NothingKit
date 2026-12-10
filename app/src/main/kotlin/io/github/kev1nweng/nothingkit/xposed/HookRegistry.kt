@@ -41,6 +41,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.VolumeDialogExpoHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.NotificationCardBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.GlassRimHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockSoundOnceHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.UnlockZoomHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LucentLiveBlurHook
@@ -63,6 +64,7 @@ object HookRegistry {
         LucentLiveBlurHook,
         LucentLiveBlurLauncherHook,
         UnlockZoomHook,
+        UnlockSoundOnceHook,
         UnlockKeepWallpaperHook,
         BouncerMessageSizeHook,
         BouncerPinPadStyleHook,

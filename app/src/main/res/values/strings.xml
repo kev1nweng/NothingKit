@@ -23,7 +23,9 @@
     <string name="feature_lucent_live_blur_title">Lucent: live blur</string>
     <string name="feature_lucent_live_blur_summary">In the Lucent theme, lockscreen and home screen widgets, folders and the search box blur what is behind them live (SurfaceFlinger blur) instead of Nothing\'s pre-blurred wallpaper image, which could sit misaligned</string>
     <string name="feature_unlock_zoom_animation_title">Unlock zoom animation</string>
-    <string name="feature_unlock_zoom_animation_summary">On unlock, the app or home screen zooms from 80% at the center to full screen on a spring, replacing the slide-up; also when the fingerprint unlocks straight from a dark screen</string>
+    <string name="feature_unlock_zoom_animation_summary">On unlock, the app or home screen zooms from 80% at the center to full screen, replacing the slide-up; also when the fingerprint unlocks straight from a dark screen</string>
+    <string name="feature_unlock_sound_once_title">Unlock sound plays once</string>
+    <string name="feature_unlock_sound_once_summary">Unlocking with the fingerprint right after locking made the system play the unlock sound twice; it now plays once per unlock</string>
     <string name="feature_unlock_keep_wallpaper_title">No black flash on unlock</string>
     <string name="feature_unlock_keep_wallpaper_summary">Keeps the wallpaper behind the lockscreen while it goes away when the home screen is being relaunched (after a theme or system component update), instead of flashing black. Restart the phone to apply</string>
     <string name="feature_bouncer_message_size_title">Larger bouncer prompt</string>
