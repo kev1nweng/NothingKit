@@ -14,8 +14,8 @@ import kotlin.math.pow
 
 /**
  * Debug builds only: a full-screen band along the screen's edge with adjustable corner radius
- * (bottom left / right halves: −/+ 2 px; above: circle or superellipse), to read the panel's
- * physical corner against.
+ * and curve (two rows of − / +: the corner's extent in px, and a superellipse exponent, 2.0 = a
+ * circle), to read the panel's physical corner against.
  * `adb shell am start -n io.github.kev1nweng.nothingkit/.debug.CornerTestActivity`
  */
 class CornerTestActivity : Activity() {
@@ -33,21 +33,24 @@ class CornerTestActivity : Activity() {
 
     /**
      * One band of even width along the screen's edge, its corners of radius [radius]: when the
-     * radius is the glass's, the band is as wide around the corners as along the sides.
+     * shape is the glass's, the band is as wide around the corners as along the sides.
      */
     private class Chart(context: Context) : View(context) {
-        private var radius = 115f
-        private var smooth = false
+        private var radius = 126f
+
+        /** Superellipse exponent ×10: 20 is a circle, more is squarer with a longer, gentler lead-in. */
+        private var exponent = 20
         private val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE53935.toInt() }
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textAlign = Paint.Align.CENTER }
 
         init {
             setOnTouchListener { _, e ->
                 if (e.action == android.view.MotionEvent.ACTION_UP) {
+                    val left = e.x < width / 2f
                     when {
-                        e.y < height * 0.62f -> smooth = !smooth
-                        e.x < width / 2f -> radius = (radius - 2f).coerceAtLeast(40f)
-                        else -> radius = (radius + 2f).coerceAtMost(260f)
+                        e.y < height * 0.5f -> Unit
+                        e.y < height * 0.72f -> radius = (radius + if (left) -2f else 2f).coerceIn(40f, 300f)
+                        else -> exponent = (exponent + if (left) -1 else 1).coerceIn(20, 50)
                     }
                     invalidate()
                 }
@@ -59,7 +62,7 @@ class CornerTestActivity : Activity() {
         private fun outline(d: Float, r: Float): Path = Path().apply {
             val w = width.toFloat()
             val h = height.toFloat()
-            val n = if (smooth) 2.6 else 2.0
+            val n = exponent / 10.0
             val steps = 64
             // Corner centers, and the quadrant each sweeps (start angle in quarter turns).
             val cx = floatArrayOf(w - d - r, w - d - r, d + r, d + r)
@@ -86,18 +89,20 @@ class CornerTestActivity : Activity() {
             p.addPath(outline(width, (radius - width).coerceAtLeast(1f)))
             canvas.drawPath(p, band)
             val cx = this.width / 2f
-            text.textSize = 150f
-            canvas.drawText("${radius.toInt()}", cx, height * 0.36f, text)
             text.textSize = 44f
-            canvas.drawText(if (smooth) "形状：连续曲率" else "形状：圆弧", cx, height * 0.36f + 80f, text)
-            canvas.drawText("调到红边在四个角和直边一样宽", cx, height * 0.36f + 200f, text)
-            canvas.drawText("点这片区域切换形状", cx, height * 0.36f + 270f, text)
-            text.textSize = 120f
-            canvas.drawText("−", this.width * 0.25f, height * 0.8f, text)
-            canvas.drawText("+", this.width * 0.75f, height * 0.8f, text)
-            text.textSize = 40f
-            canvas.drawText("变小", this.width * 0.25f, height * 0.8f + 70f, text)
-            canvas.drawText("变大", this.width * 0.75f, height * 0.8f + 70f, text)
+            canvas.drawText("调到红边在四个角和直边一样宽", cx, height * 0.3f, text)
+            canvas.drawText("先调大小，再调曲线；2.0 是正圆弧", cx, height * 0.3f + 70f, text)
+            row(canvas, height * 0.61f, "大小", "${radius.toInt()}")
+            row(canvas, height * 0.83f, "曲线", "${exponent / 10}.${exponent % 10}")
+        }
+
+        private fun row(canvas: Canvas, y: Float, name: String, value: String) {
+            text.textSize = 130f
+            canvas.drawText("−", width * 0.2f, y, text)
+            canvas.drawText("+", width * 0.8f, y, text)
+            canvas.drawText(value, width * 0.5f, y, text)
+            text.textSize = 44f
+            canvas.drawText(name, width * 0.5f, y + 70f, text)
         }
     }
 }
