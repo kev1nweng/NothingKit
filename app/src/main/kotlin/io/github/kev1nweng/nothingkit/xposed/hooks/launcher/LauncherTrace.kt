@@ -30,10 +30,28 @@ internal object LauncherTrace {
     }
 
     fun write(msg: String) {
-        if (!verbose) return
+        val r = ring
+        if (r == null && !verbose) return
         val thread = if (Looper.myLooper() == Looper.getMainLooper()) "" else " @${Thread.currentThread().name}"
-        ctx.log("TRACE ${SystemClock.uptimeMillis() % 1000000}$thread $msg")
+        val now = SystemClock.uptimeMillis()
+        if (r != null) synchronized(r) {
+            if (r.size >= RING_LINES) r.removeFirst()
+            r.addLast("$now$thread $msg")
+        }
+        if (verbose) ctx.log("TRACE ${now % 1000000}$thread $msg")
     }
+
+    /** The motion recorder's memory ([MotionRecorderHook]): the last [RING_LINES] lines, about a minute of use. */
+    private const val RING_LINES = 8000
+    @Volatile private var ring: ArrayDeque<String>? = null
+
+    /** Lines are produced and kept in memory from now on, whether or not the property is set. */
+    fun enableRecorder() {
+        if (ring == null) ring = ArrayDeque(RING_LINES)
+        on = true
+    }
+
+    fun snapshot(): List<String> = ring?.let { synchronized(it) { it.toList() } } ?: emptyList()
 
     /** Flag `N`: no launcher feature hook is installed, only this trace (the native launcher, for shadow runs and baselines). */
     fun native(): Boolean = 'N' in flags()

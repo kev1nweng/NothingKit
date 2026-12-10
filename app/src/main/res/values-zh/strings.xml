@@ -171,4 +171,12 @@
     <string name="health_ok">级别 L%1$d · 无违规</string>
     <string name="health_degraded">级别 L%1$d · 已降级 · 点按查看详情</string>
     <string name="health_last_violation">最近一次违规：%1$s</string>
+    <string name="feature_debug_motion_recorder_title">动画记录器</string>
+    <string name="feature_debug_motion_recorder_summary">桌面在内存里保留最近约一分钟的动画轨迹。把“动画记录器”小组件放到桌面，动画出错后点一下，就把这一分钟存成文件。需要重启桌面</string>
+    <string name="motion_recorder_widget_title">动画记录器</string>
+    <string name="motion_recorder_widget_description">动画出错后点一下，保存桌面最近一分钟的动画轨迹</string>
+    <string name="motion_recorder_widget_idle">出错后点一下</string>
+    <string name="motion_recorder_widget_no_answer">没有回应。请打开 调试 → 动画记录器 并重启桌面</string>
+    <string name="motion_recorder_widget_saved">已保存 %1$s · %2$d 行</string>
+    <string name="motion_recorder_widget_failed">保存失败</string>
 </resources>

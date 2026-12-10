@@ -10,6 +10,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LauncherGestureLeanH
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LockscreenNavHandleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.ime.ImeHideKeyboardButtonHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleFollowHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.MotionRecorderHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.NavHandleWidthHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.AospUiSoundsSettingsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.settings.SarasaFontSettingsHook
@@ -98,6 +99,7 @@ object HookRegistry {
         AospUiSoundsHook,
         HapticThrottleHook,
         SfFrameOverlayHook,
+        MotionRecorderHook,
         RefreshIdleTimeoutHook,
         SarasaFontSettingsHook,
         CustomFontClockHook,

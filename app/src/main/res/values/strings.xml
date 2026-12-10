@@ -172,4 +172,12 @@
     <string name="health_ok">Level L%1$d · No violations</string>
     <string name="health_degraded">Level L%1$d · Degraded · Tap for details</string>
     <string name="health_last_violation">Last violation: %1$s</string>
+    <string name="feature_debug_motion_recorder_title">Motion recorder</string>
+    <string name="feature_debug_motion_recorder_summary">The launcher keeps the last minute of its animation trace in memory. Add the “Motion recorder” widget to the home screen and tap it right after a glitch to save that minute to a file. Restart the launcher to apply</string>
+    <string name="motion_recorder_widget_title">Motion recorder</string>
+    <string name="motion_recorder_widget_description">Tap right after an animation glitch to save the launcher\'s last minute of motion trace</string>
+    <string name="motion_recorder_widget_idle">Tap after a glitch</string>
+    <string name="motion_recorder_widget_no_answer">No answer. Turn on Debug → Motion recorder and restart the launcher</string>
+    <string name="motion_recorder_widget_saved">Saved %1$s · %2$d lines</string>
+    <string name="motion_recorder_widget_failed">Could not save</string>
 </resources>

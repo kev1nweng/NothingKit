@@ -30,5 +30,19 @@
         <activity
             android:name=".ui.CategoryActivity"
             android:exported="false" />
+
+        <!-- The motion recorder's home-screen widget; the launcher's answer comes back here. -->
+        <receiver
+            android:name=".ui.MotionRecorderWidget"
+            android:exported="true"
+            android:label="@string/motion_recorder_widget_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="io.github.kev1nweng.nothingkit.action.MOTION_SAVED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/motion_recorder_widget" />
+        </receiver>
     </application>
 </manifest>

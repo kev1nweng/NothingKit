@@ -418,6 +418,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val DEBUG_MOTION_RECORDER = Feature(
+        key = "debug_motion_recorder",
+        category = Category.DEBUG,
+        title = R.string.feature_debug_motion_recorder_title,
+        summary = R.string.feature_debug_motion_recorder_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val DEBUG_SF_FRAME_OVERLAY = Feature(
         key = "debug_sf_frame_overlay",
         category = Category.DEBUG,
@@ -481,5 +489,6 @@ object Features {
         DEBUG_PROBE,
         DEBUG_ALLOW_SECURE_CAPTURE,
         DEBUG_SF_FRAME_OVERLAY,
+        DEBUG_MOTION_RECORDER,
     )
 }
