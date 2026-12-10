@@ -25,8 +25,8 @@ import kotlin.math.pow
  * the hotseat gather toward the bottom-right corner, within the thumb's reach; slide onto one and
  * lift to open it (a folder opens), lift anywhere else to put them back.
  *
- * Taken in `Launcher.dispatchTouchEvent`, ahead of every touch controller: a down right of the last
- * icon column's center (at least the right edge strip) is held back until the finger shows where it goes. Upward → the gesture is ours (the rest of
+ * Taken in `Launcher.dispatchTouchEvent`, ahead of every touch controller: a down in the right edge
+ * strip (24dp, clear of the last icon column) is held back until the finger shows where it goes. Upward → the gesture is ours (the rest of
  * the stream never reaches the launcher, so swipe-up-for-drawer doesn't start); sideways, down, a
  * lift or a pause → the held down is replayed and the stream goes on as usual. A down in that strip
  * also starts the system's back gesture, which only triggers on a horizontal drag.
@@ -169,9 +169,9 @@ object ThumbReachHook : Hook {
                 val width = activity.window.decorView.width
                 val height = activity.window.decorView.height
                 if (ev.rawY > height - BOTTOM_EXCLUDE_DP * density || ev.rawY < height * 0.2f) return null
-                // The strip reaches in to the last icon column's center.
-                val edge = width - EDGE_DP * density
-                if (ev.rawX < edge && ev.rawX < (lastColumnX(activity) ?: edge)) return null
+                // Only the strip right of the last icon column (reaching in to that column's center
+                // it took swipes meant for the icons there).
+                if (ev.rawX < width - EDGE_DP * density) return null
                 if (!canStart(activity)) return null
                 mode = Mode.PENDING
                 held = MotionEvent.obtain(ev)
@@ -252,23 +252,6 @@ object ThumbReachHook : Hook {
         val workspace = getWorkspace.invoke(activity) ?: return false
         if (isPageInTransition?.invoke(workspace) == true) return false
         return gatherAnim?.isRunning != true
-    }
-
-    /** The rightmost icon center on screen, as laid out (no gather transform). */
-    private fun lastColumnX(activity: Activity): Float? {
-        if (items.isNotEmpty()) return null
-        val loc = IntArray(2)
-        var x: Float? = null
-        for (container in runCatching { containers(activity) }.getOrNull().orEmpty()) {
-            for (i in 0 until container.childCount) {
-                val v = container.getChildAt(i)
-                if (v.visibility != View.VISIBLE || !(bubbleText.isInstance(v) || folderIcon?.isInstance(v) == true)) continue
-                v.getLocationOnScreen(loc)
-                val cx = loc[0] - v.translationX + v.width / 2f
-                if (x == null || cx > x) x = cx
-            }
-        }
-        return x
     }
 
     private fun containers(activity: Activity): List<ViewGroup> {
