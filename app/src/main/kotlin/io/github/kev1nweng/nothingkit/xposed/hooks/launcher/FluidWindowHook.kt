@@ -558,8 +558,8 @@ object FluidWindowHook : Hook {
 
         // The status bar's icons take the app's colors `duration − 216` ms into a launch (AOSP's
         // 500ms launch: 284ms, as its window nears the bar; SystemUI then tints over 120ms). The
-        // fluid window is under the bar by ≈180–200ms, so the bar kept the home screen's colors
-        // over the app until the flight was over.
+        // fluid window is under the bar by ≈240ms, so the bar kept the home screen's colors
+        // over the app until the flight was over. [FluidStatusBarTintHook] lengthens the tint.
         runCatching {
             val adapter = Class.forName("android.view.RemoteAnimationAdapter").declaredConstructors
                 .single { c -> c.parameterTypes.let { it.size == 3 && it[1] == Long::class.javaPrimitiveType && it[2] == Long::class.javaPrimitiveType } }
@@ -1784,7 +1784,7 @@ object FluidWindowHook : Hook {
 
     /** Longest a flight runs before it is snapped to its end (a stuck spring never holds the shell). */
     private const val MAX_FLIGHT_NANOS = 1_200_000_000L
-    private const val STATUS_BAR_DELAY_MS = 130L
+    private const val STATUS_BAR_DELAY_MS = 100L
 
     private fun finish(self: Any) {
         running.remove(self)

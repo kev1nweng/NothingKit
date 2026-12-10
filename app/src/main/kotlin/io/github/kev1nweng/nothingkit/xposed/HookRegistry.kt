@@ -99,6 +99,7 @@ object HookRegistry {
         AospUiSoundsHook,
         HapticThrottleHook,
         SfFrameOverlayHook,
+        io.github.kev1nweng.nothingkit.xposed.hooks.systemui.FluidStatusBarTintHook,
         MotionRecorderHook,
         RefreshIdleTimeoutHook,
         SarasaFontSettingsHook,

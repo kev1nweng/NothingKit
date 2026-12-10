@@ -262,7 +262,7 @@ object Features {
         category = Category.LAUNCHER,
         title = R.string.feature_launcher_fluid_window_title,
         summary = R.string.feature_launcher_fluid_window_summary,
-        targets = setOf(Packages.NOTHING_LAUNCHER),
+        targets = setOf(Packages.NOTHING_LAUNCHER, Packages.SYSTEM_UI),
     )
 
     val LAUNCHER_GESTURE_LEAN = Feature(
