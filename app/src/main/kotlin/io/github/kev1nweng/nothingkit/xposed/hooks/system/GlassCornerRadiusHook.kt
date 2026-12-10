@@ -12,7 +12,7 @@ import kotlin.math.abs
  * apps get from the display (system_server builds them into the display's info) and the radius
  * window animations start from (`ScreenDecorationsUtils.getWindowCornerRadius`, in the launcher
  * and SystemUI / WM Shell). On some panels the configured value is not the glass's (Phone (3):
- * 115 px configured, 126 px measured with the debug build's `CornerTestActivity`, a circle), so a
+ * 115 px configured, 127 px measured with the debug build's `CornerTestActivity`, a circle), so a
  * window just leaving the screen's edges showed a gap of uneven width in the corners.
  * [GLASS_RADIUS] replaces the configured value by the measured one per device; system_server
  * needs a reboot.
@@ -21,7 +21,7 @@ object GlassCornerRadiusHook : Hook {
     override val feature = Features.GLASS_CORNER_RADIUS
 
     /** `Build.DEVICE` → the configured corner radius (px) and the glass's as measured. */
-    private val GLASS_RADIUS = mapOf("Metroid" to (115 to 126))
+    private val GLASS_RADIUS = mapOf("Metroid" to (115 to 127))
 
     override fun install(ctx: HookContext) {
         val (config, glass) = GLASS_RADIUS[Build.DEVICE] ?: run {

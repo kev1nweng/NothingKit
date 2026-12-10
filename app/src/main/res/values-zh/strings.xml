@@ -180,5 +180,5 @@
     <string name="motion_recorder_widget_saved">已保存 %1$s · %2$d 行</string>
     <string name="motion_recorder_widget_failed">保存失败</string>
     <string name="feature_glass_corner_radius_title">屏幕圆角对齐玻璃</string>
-    <string name="feature_glass_corner_radius_summary">部分机型系统配置的屏幕圆角比玻璃实际的小（Phone (3)：配置 115 像素，实测 126 像素），窗口离开屏幕边缘时拐角处缝隙不均匀。在已有实测数据的机型上全局改用实测值。需要重启手机</string>
+    <string name="feature_glass_corner_radius_summary">部分机型系统配置的屏幕圆角比玻璃实际的小（Phone (3)：配置 115 像素，实测 127 像素），窗口离开屏幕边缘时拐角处缝隙不均匀。在已有实测数据的机型上全局改用实测值。需要重启手机</string>
 </resources>

@@ -36,7 +36,7 @@ class CornerTestActivity : Activity() {
      * shape is the glass's, the band is as wide around the corners as along the sides.
      */
     private class Chart(context: Context) : View(context) {
-        private var radius = 126f
+        private var radius = 127f
 
         /** Superellipse exponent ×10: 20 is a circle, more is squarer with a longer, gentler lead-in. */
         private var exponent = 20
@@ -49,7 +49,7 @@ class CornerTestActivity : Activity() {
                     val left = e.x < width / 2f
                     when {
                         e.y < height * 0.5f -> Unit
-                        e.y < height * 0.72f -> radius = (radius + if (left) -2f else 2f).coerceIn(40f, 300f)
+                        e.y < height * 0.72f -> radius = (radius + if (left) -1f else 1f).coerceIn(40f, 300f)
                         else -> exponent = (exponent + if (left) -1 else 1).coerceIn(20, 50)
                     }
                     invalidate()
