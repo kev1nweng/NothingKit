@@ -14,5 +14,11 @@
                 <action android:name="io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION" />
             </intent-filter>
         </receiver>
+        <!-- Debug builds only: corner outline chart (CornerTestActivity.kt). -->
+        <activity
+            android:name=".debug.CornerTestActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     </application>
 </manifest>

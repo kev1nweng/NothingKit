@@ -556,6 +556,22 @@ object FluidWindowHook : Hook {
                 }
             } ?: ctx.log("Fluid window: no launch placeholder to lengthen")
 
+        // The window's corners at full size are the display's (`rounded_corner_radius`), which
+        // on some panels is not the glass's: a window just leaving the edges showed a gap of
+        // uneven width in the corners. Measured against the glass with the debug build's
+        // `CornerTestActivity`.
+        GLASS_RADIUS[android.os.Build.DEVICE]?.let { (config, glass) ->
+            runCatching {
+                val m = Class.forName("com.android.internal.policy.ScreenDecorationsUtils")
+                    .getMethod("getWindowCornerRadius", android.content.Context::class.java)
+                ctx.module.hook(m).intercept { chain ->
+                    val r = chain.proceed()
+                    if (r is Float && abs(r - config) < 0.5f) glass else r
+                }
+                ctx.log("Fluid window: window corners ${glass.toInt()} px (display says ${config.toInt()})")
+            }.onFailure { ctx.logError("Fluid window: window corners stay the display's", it) }
+        }
+
         // The status bar's icons take the app's colors `duration − 216` ms into a launch (AOSP's
         // 500ms launch: 284ms, as its window nears the bar; SystemUI then tints over 120ms). The
         // fluid window is under the bar by ≈240ms, so the bar kept the home screen's colors
@@ -1784,6 +1800,9 @@ object FluidWindowHook : Hook {
 
     /** Longest a flight runs before it is snapped to its end (a stuck spring never holds the shell). */
     private const val MAX_FLIGHT_NANOS = 1_200_000_000L
+
+    /** `Build.DEVICE` → the display's configured corner radius (px) and the glass's as measured. */
+    private val GLASS_RADIUS = mapOf("Metroid" to (115f to 126f))
     private const val STATUS_BAR_DELAY_MS = 100L
 
     private fun finish(self: Any) {
