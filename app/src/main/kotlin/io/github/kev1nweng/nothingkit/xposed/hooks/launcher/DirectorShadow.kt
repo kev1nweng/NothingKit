@@ -436,6 +436,13 @@ internal object DirectorShadow {
     }
 
     private fun step(type: Ev, task: Int, arg: Int, flag: Boolean, time: Long, note: String) {
+        // The screen-on is only seen at the launcher's onStart. Unlocked straight into an app the
+        // launcher stays stopped, and the first swipe home started with the screen still counted
+        // off (demand HOLD: no peek, icons at alpha 0 and scale 1, fading in under the flight); a
+        // finger's gesture says it is on.
+        if (director.screenOff && (type == Ev.APP_SWIPE_START || type == Ev.HOME_SWIPE_START || type == Ev.BACK_DRAG_START || type == Ev.LAUNCH_REQUESTED)) {
+            step(Ev.SCREEN_ON, Event.NO_TASK, 0, false, time, " (from $type)")
+        }
         counts[type.ordinal]++
         LauncherTrace.write("S E $type $task $arg ${if (flag) 1 else 0} $time$note")
         runCatching { home.step(event.set(type, time, task, arg, flag)) }
