@@ -69,6 +69,12 @@ class LucentBlur(
         var radius = -1
         var shown = false
         var fadeStart = -1L
+        /** The fade-in's factor as last applied: the rim drawn over the tint fades with the region. */
+        var fade = 1f
+        /** Uptime ms a rim-only fade-in began ([appear]); -1: none. */
+        var rimStart = -1L
+        /** The rim's strength as the owner's display list last drew it. */
+        var drawnRim = 1f
         var corner = Float.NaN
     }
 
@@ -194,6 +200,7 @@ class LucentBlur(
                 }
                 if (wm?.isCrossWindowBlurEnabled == false) return@runCatching false
                 val corner = access.clip.getFloat(self)
+                var rim = 1f
                 if (hardware) {
                     val viewRoot = getViewRoot.invoke(view) ?: return@runCatching false
                     var blur = blurs[self]
@@ -214,10 +221,14 @@ class LucentBlur(
                     }
                     apply(self, blur, view, null)
                     blur.drawable.draw(canvas)
+                    // The view's own alpha reaches the rim through the canvas; the region's
+                    // fade-in does not (the rim stood at full strength on a still clear card).
+                    rim = rimOf(blur)
+                    blur.drawnRim = rim
                 }
                 rect.set(self.bounds)
                 canvas.drawRoundRect(rect, corner, corner, access.tint.get(self) as Paint)
-                GlassRim.draw(canvas, view.context, rect.left, rect.top, rect.right, rect.bottom, corner)
+                GlassRim.draw(canvas, view.context, rect.left, rect.top, rect.right, rect.bottom, corner, rim)
                 true
             }.onFailure { ctx.logError("Lucent live blur draw failed", it) }.getOrDefault(false)
             if (handled) null else chain.proceed()
@@ -237,6 +248,28 @@ class LucentBlur(
     private val chain = ArrayList<View>()
     private val chainAlpha = FloatArray(64)
 
+    /**
+     * [view]'s cards come back on screen now (a flown icon layer, which has no rim, hands over to
+     * the real icon): the rim fades in. The region stays full: the layer's plate was opaque, and
+     * a region fading in from clear showed the sharp wallpaper through the plate for a few frames.
+     */
+    fun appear(view: View) {
+        if (fadeInMs <= 0) return
+        val now = android.os.SystemClock.uptimeMillis()
+        for ((_, blur) in blurs) {
+            if (blur.owner.get() !== view) continue
+            blur.rimStart = now
+            view.invalidate()
+        }
+    }
+
+    private fun rimOf(blur: Blur): Float {
+        if (blur.rimStart < 0) return blur.fade
+        val t = ((android.os.SystemClock.uptimeMillis() - blur.rimStart).toFloat() / fadeInMs).coerceIn(0f, 1f)
+        if (t >= 1f) blur.rimStart = -1
+        return blur.fade * t * t * (3f - 2f * t)
+    }
+
     /** Before each frame: regions follow every alpha above them. */
     private fun sync() {
         if (blurs.isEmpty()) return
@@ -255,6 +288,10 @@ class LucentBlur(
                 }
                 if (!view.isAttachedToWindow) continue
                 if (apply(frosted, blur, view, passAlpha)) frosted.invalidateSelf()
+                // The region's alpha needs no redraw, the rim does; and the launcher's cards have
+                // no View callback, so invalidateSelf reaches nobody (the rim stayed as last drawn:
+                // full, from the first frame of a fade-in).
+                if (rimOf(blur) != blur.drawnRim) view.invalidate()
             }
         } finally {
             passAlpha.clear()
@@ -284,6 +321,7 @@ class LucentBlur(
             }
         }
         val alpha = (target * fade).toInt()
+        blur.fade = fade
         val r = if (suppressed) 0 else radius
         if (alpha == blur.alpha && r == blur.radius) return false
         blur.alpha = alpha

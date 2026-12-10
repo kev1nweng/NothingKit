@@ -428,7 +428,10 @@ internal object IconLayer {
         if (l.landing) return true
         l.landing = true
         // The icon is shown in the launcher's next frame: placed where the layer is from it on.
-        l.icon?.let { runCatching { IconHandover.begin(fiv, it) } }
+        l.icon?.let {
+            runCatching { IconHandover.begin(fiv, it) }
+            runCatching { LucentLiveBlurLauncherHook.appear(it) }
+        }
         val root = l.root?.takeIf { it.isAttachedToWindow }
         val attached = root?.rootSurfaceControl
         var ran = false
