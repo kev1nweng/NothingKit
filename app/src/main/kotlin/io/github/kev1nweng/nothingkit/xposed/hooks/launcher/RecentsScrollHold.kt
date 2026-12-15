@@ -14,10 +14,16 @@ import java.lang.reflect.Method
  * Page scrolls are only recomputed in `onLayout`: called after the task views were re-added (a
  * gesture's start, a reload) and before the next layout, it returned whatever the old pages gave
  * (−7484, −599, −534 px seen, with `isLayoutRequested`), and a quick switch started over a launch
- * showed the window that far off, the home screen beside it, for one frame. While a layout is
- * pending the last value read from a laid-out view for the same index and running task (at most
- * [HOLD_MS] old, moved by the scroll since) is returned; with none, a running task's offset
- * over a quarter of the view's width is 0 (the window where it is).
+ * showed the window that far off, the home screen beside it, for one frame. So from a change of the
+ * page list until the pages are laid out again, the last value read from a laid-out view for the
+ * same index and running task (at most [HOLD_MS] old, moved by the scroll since) is returned; with
+ * none, a running task's offset over a quarter of the view's width is 0 (the window where it is).
+ *
+ * A pending layout alone (`isLayoutRequested`) says nothing: it is also set inside every layout
+ * pass, where the host places the live tile, and after a dismissed card, whose pages the host
+ * brings up to date itself (`updateScrollSynchronously`). Taken as stale there, the app's window
+ * scrolled far to the right (recents scrolled to its left end) was put back at offset 0: over the
+ * cards in the middle of the screen, its own card left empty.
  * Trace flag `O` turns it off.
  */
 internal object RecentsScrollHold {
@@ -30,12 +36,27 @@ internal object RecentsScrollHold {
     private var lastValue = 0
     private var lastScrollX = 0
     private var lastAt = 0L
+    /** The page list changed since `PagedView.onLayout` last computed the page scrolls. */
+    private var stale = true
 
     fun install(ctx: HookContext) {
         if (LauncherTrace.has('O')) return
         val rv = ctx.findClass("com.android.quickstep.views.RecentsView")
         runningIndex = rv.getMethod("getRunningTaskIndex")
         runningId = rv.getMethod("getRunningTaskViewId")
+        for (name in arrayOf("onViewAdded", "onViewRemoved")) {
+            ctx.hookMethod(rv, name, View::class.java) { chain ->
+                stale = true
+                chain.proceed()
+            }
+        }
+        // RecentsView skips its own onLayout outside overview; only PagedView's computes the scrolls.
+        val int = Int::class.javaPrimitiveType!!
+        ctx.hookMethod(ctx.findClass("com.android.launcher3.PagedView"), "onLayout", Boolean::class.javaPrimitiveType!!, int, int, int, int) { chain ->
+            val result = chain.proceed()
+            if (rv.isInstance(chain.thisObject)) stale = false
+            result
+        }
         ctx.hookMethod(rv, "getScrollOffset", Int::class.javaPrimitiveType!!) { chain ->
             val value = chain.proceed() as Int
             val view = chain.thisObject as View
@@ -49,7 +70,7 @@ internal object RecentsScrollHold {
     private fun decide(view: View, index: Int, value: Int): Int {
         val id = runningId?.invoke(view) as? Int ?: return value
         val now = SystemClock.uptimeMillis()
-        if (!view.isLayoutRequested) {
+        if (!stale || !view.isLayoutRequested) {
             lastIndex = index
             lastId = id
             lastValue = value
@@ -65,7 +86,7 @@ internal object RecentsScrollHold {
             index == runningIndex?.invoke(view) as? Int && kotlin.math.abs(value) > view.width / 4 -> 0
             else -> return value
         }
-        if (held != value) LauncherTrace.log { "M scroll offset $value held at $held (layout pending)" }
+        if (held != value) LauncherTrace.log { "M scroll offset $value held at $held (pages not laid out)" }
         return held
     }
 }

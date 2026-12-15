@@ -371,6 +371,7 @@ object LauncherAnimExpoHook : Hook {
         runCatching { LaunchHandoff.install(ctx) }.onFailure { ctx.logError("Interrupted launches keep the linear handoff", it) }
         runCatching { hookHomeToOverview(ctx) }.onFailure { ctx.logError("Home to overview hook failed", it) }
         runCatching { hookRecentsReflow(ctx) }.onFailure { ctx.logError("Recents reflow hook failed", it) }
+        runCatching { hookDismissEndsAtTouch(ctx) }.onFailure { ctx.logError("Recents: a dismissal ends on its own springs", it) }
         runCatching { hookChangedLaunchTarget(ctx) }.onFailure { ctx.logError("Launch target hook failed", it) }
         runCatching { hookLaunchAfterHomeFinish(ctx) }.onFailure { ctx.logError("Launch deferral hook failed", it) }
         runCatching { hookDrawer(ctx, open = true) }.onFailure { ctx.logError("App drawer open hook failed", it) }
@@ -1270,6 +1271,31 @@ object LauncherAnimExpoHook : Hook {
             val args = chain.args.toTypedArray()
             args[0] = once
             chain.proceed(args)
+        }
+    }
+
+    /**
+     * A touch that comes while a dismissed card's springs still run ends them at once. Stock only
+     * stiffens them, so the card's removal and the new layout came a few frames into the new touch:
+     * the swipe that meant to dismiss the next card lost it and its release counted as a click,
+     * launching an app (stock for a second swipe 220–300 ms after the first; with the softer reflow
+     * springs 300–400 ms, the pace cards are cleared at). Ended here, the list is laid out before
+     * the touch looks for its card. Only a dismissal: a card settling back must land on its spring.
+     */
+    private fun hookDismissEndsAtTouch(ctx: HookContext) {
+        val controller = ctx.findClass("com.android.launcher3.uioverrides.touchcontrollers.TaskViewDismissTouchController")
+        val springs = controller.getDeclaredField("springAnimation").apply { isAccessible = true }
+        val dismissing = controller.getDeclaredField("isDismissing").apply { isAccessible = true }
+        val end = springs.type.getMethod("end")
+        ctx.module.hook(controller.getMethod("onControllerInterceptTouchEvent", android.view.MotionEvent::class.java)).intercept { chain ->
+            val event = chain.getArg(0) as android.view.MotionEvent
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                runCatching {
+                    val set = springs.get(chain.thisObject)
+                    if (set != null && dismissing.getBoolean(chain.thisObject)) end.invoke(set)
+                }.onFailure { ctx.logError("Recents: dismissal not ended at the touch", it) }
+            }
+            chain.proceed()
         }
     }
 
