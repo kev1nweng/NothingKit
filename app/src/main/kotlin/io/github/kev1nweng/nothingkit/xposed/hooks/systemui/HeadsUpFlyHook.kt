@@ -168,6 +168,40 @@ object HeadsUpFlyHook : Hook {
         for (m in ex.declaredMethods) runCatching { ctx.deoptimize(m) }
     }
 
+    /** True while the stack decides on the animation of a banner over the closed shade; main thread. */
+    private var ignoreSeen = false
+
+    /**
+     * Stock skips a banner's appear and disappear animation over the closed shade once its
+     * notification is marked seen (`Flags.notificationAvalancheThrottleHun`: the shade was opened
+     * while it was a banner, or it became one while rows could not be reordered), and the mark stays
+     * until the notification is gone. Alerting again (a chat's next message), its row got no start
+     * position; if the new content also changed its height, the resize animation, which moves Y too,
+     * slid it to the top from its old place in the list, mid-screen. A pinned banner gets its appear
+     * / disappear whatever was seen before.
+     */
+    private fun hookSeenBanners(ctx: HookContext) {
+        val stack = ctx.findClass("$PKG.stack.NotificationStackScrollLayout")
+        val row = ctx.findClass("$PKG.row.ExpandableNotificationRow")
+        val isPinned = row.getMethod("isPinned")
+        val generate = stack.declaredMethods.single {
+            it.name == "generateHeadsUpAnimation" && it.parameterTypes.firstOrNull() == row
+        }
+        val isSeen = ctx.findClass("$PKG.collection.NotificationEntryAdapter").getDeclaredMethod("isSeenInShade")
+        ctx.module.hook(isSeen).intercept { chain -> if (ignoreSeen) false else chain.proceed() }
+        ctx.module.hook(generate).intercept { chain ->
+            // Leaving rows were pinned until now; an appearing one that is not pinned is in the shade.
+            ignoreSeen = runCatching { chain.getArg(1) == false || isPinned.invoke(chain.getArg(0)) == true }
+                .getOrDefault(false)
+            try {
+                chain.proceed()
+            } finally {
+                ignoreSeen = false
+            }
+        }
+        ctx.deoptimize(generate)
+    }
+
     /** Rows in a fly-in / fly-out; main thread. */
     private val flights = WeakHashMap<View, Flight>()
 
@@ -351,6 +385,7 @@ object HeadsUpFlyHook : Hook {
         }
         for (m in companion.declaredMethods) if (m.name.startsWith("setProperty")) runCatching { ctx.deoptimize(m) }
         runCatching { hookPopBar(ctx) }.onFailure { ctx.logError("Heads-up fly: pop bar stays delayed", it) }
+        runCatching { hookSeenBanners(ctx) }.onFailure { ctx.logError("Heads-up fly: seen banners stay unanimated", it) }
         ctx.log("Heads-up fly hooks installed")
     }
 }
