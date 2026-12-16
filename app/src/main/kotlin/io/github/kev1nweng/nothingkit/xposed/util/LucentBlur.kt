@@ -105,14 +105,6 @@ class LucentBlur(
     private var wm: WindowManager? = null
     private val rect = RectF()
 
-    /** While true (SystemUI: bouncer showing) regions keep their tint but blur nothing. */
-    var suppressed = false
-        set(value) {
-            if (field == value) return
-            field = value
-            for (d in blurs.keys.toCollection(ArrayList())) d.invalidateSelf()
-        }
-
     private fun field(c: Class<*>, name: String) = c.getDeclaredField(name).apply { isAccessible = true }
 
     private val blurClass = ctx.findClass("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
@@ -370,7 +362,7 @@ class LucentBlur(
             // The rim (drawn with the card, in whichever tree draws it) follows the fade: left at
             // a hidden card's 0 it was missing on the layer and popped in at the hand-back.
             blur.fade = 1f
-            val r = if (suppressed) 0 else radius
+            val r = radius
             if (blur.alpha == 0 && blur.radius == r) return false
             blur.alpha = 0
             blur.radius = r
@@ -399,7 +391,7 @@ class LucentBlur(
         }
         val alpha = (target * fade).toInt()
         blur.fade = fade
-        val r = if (suppressed) 0 else radius
+        val r = radius
         if (alpha == blur.alpha && r == blur.radius) return false
         blur.alpha = alpha
         blur.radius = r

@@ -13,8 +13,9 @@ import io.github.kev1nweng.nothingkit.xposed.util.LucentBlur
  *
  * Only the lockscreen's live widgets: the wallpaper picker preview (`NTKeyguardFrostedBackdrop`
  * with a preview root or an override bitmap) keeps the bitmap. Frosted containers sit only in the
- * normal style; the AOD simple style has none, so the regions go with the normal view. While the
- * bouncer shows the regions blur nothing (the lockscreen fading under it does not reach them).
+ * normal style; the AOD simple style has none, so the regions go with the normal view. Under the
+ * bouncer they fade with the widgets (the engine reads their Compose layers' alpha): switched off
+ * by `bouncerShowing`, true from the swipe's first move, they vanished behind widgets still in full.
  * Snapshots ([WidgetAodCrossfadeHook], [LockscreenWakeAnimationHook]'s sleep fade) get the tint
  * only and lay [overlayBlurs] under themselves.
  */
@@ -37,14 +38,6 @@ object LucentLiveBlurHook : Hook {
         engine.watchBackgrounds()
         blur = engine
 
-        val state = ctx.findClass("com.android.systemui.shade.NotificationShadeWindowState")
-        val fBouncer = field(state, "bouncerShowing")
-        val apply = ctx.findClass("com.android.systemui.shade.NotificationShadeWindowControllerImpl")
-            .getDeclaredMethod("apply", state)
-        ctx.module.hook(apply).intercept { chain ->
-            runCatching { engine.suppressed = fBouncer.getBoolean(chain.getArg(0)) }
-            chain.proceed()
-        }
         ctx.log("Lucent live blur on")
     }
 

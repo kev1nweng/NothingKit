@@ -38,12 +38,11 @@ object NotificationCardBlurHook : Hook {
         }
         ctx.log("Notification card blur on; deoptimized $count methods")
         runCatching { hookHeadsUpTransparency(ctx) }.onFailure { ctx.logError("Card blur: heads-up rows stay opaque", it) }
-        runCatching { hookBouncerGate(ctx) }.onFailure { ctx.logError("Card blur: bouncer gate failed", it) }
+        runCatching { hookRegions(ctx) }.onFailure { ctx.logError("Card blur: regions failed", it) }
     }
 
     /** Rows whose blur drawable was drawn; main thread. */
     private val backgrounds = java.util.WeakHashMap<android.view.View, Unit>()
-    @Volatile private var bouncerShowing = false
 
     /** The view's alpha times its ancestors' within the window: what the card actually shows at. */
     private fun effectiveAlpha(view: android.view.View): Float {
@@ -140,17 +139,15 @@ object NotificationCardBlurHook : Hook {
 
     /**
      * Each card's blur is a SurfaceFlinger blur region of the whole shade window, applied under it
-     * at the drawable's own alpha: the lockscreen content fading or sliding away under the bouncer
-     * does not reach it, so blurred rectangles showed through the bouncer. While the bouncer shows
-     * (`NotificationShadeWindowState.bouncerShowing`), the cards keep their tint but blur nothing.
-     * View alpha does not reach it either: the notification shelf, transparent while the shade
-     * opens, blurred a card-sized strip sliding down with the finger. The drawable's alpha (the
+     * at the drawable's own alpha. View alpha does not reach it: the notification shelf,
+     * transparent while the shade opens, blurred a card-sized strip sliding down with the finger,
+     * and the list fading under the bouncer left blurred rectangles. The drawable's alpha (the
      * region's blend in SurfaceFlinger) is the row's `mDrawableAlpha` times the card's alpha and
      * its ancestors'. Scaling the radius instead left fading cards sharper than the shade's own
      * window blur behind them. Alpha changes don't redraw, so it is re-applied from the card's and
      * the list's `setAlpha` (the list fades in on wake: cards kept the 0 they got asleep).
      */
-    private fun hookBouncerGate(ctx: HookContext) {
+    private fun hookRegions(ctx: HookContext) {
         val bg = ctx.findClass("com.android.systemui.statusbar.notification.row.NotificationBackgroundView")
         val blurClass = ctx.findClass("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
         val fDrawable = bg.getDeclaredField("mBackgroundBlurDrawable").apply { isAccessible = true }
@@ -166,7 +163,7 @@ object NotificationCardBlurHook : Hook {
                 val id = view.resources.getIdentifier("notification_background_blur_radius", "dimen", view.context.packageName)
                 radius = if (id != 0) view.resources.getDimensionPixelSize(id) else return
             }
-            setRadius.invoke(drawable, if (bouncerShowing) 0 else radius)
+            setRadius.invoke(drawable, radius)
             (drawable as android.graphics.drawable.Drawable).alpha = alphaOf(view)
         }
         // The hold starts and ends without the cards redrawing: before each frame of the shade
@@ -260,24 +257,6 @@ object NotificationCardBlurHook : Hook {
                 }
             }
             result
-        }
-        val state = ctx.findClass("com.android.systemui.shade.NotificationShadeWindowState")
-        val fBouncer = state.getDeclaredField("bouncerShowing").apply { isAccessible = true }
-        val apply = ctx.findClass("com.android.systemui.shade.NotificationShadeWindowControllerImpl")
-            .getDeclaredMethod("apply", state)
-        ctx.module.hook(apply).intercept { chain ->
-            runCatching {
-                val showing = fBouncer.getBoolean(chain.getArg(0))
-                if (showing != bouncerShowing) {
-                    bouncerShowing = showing
-                    ctx.log("Card blur ${if (showing) "off" else "on"}: bouncer ${if (showing) "showing" else "hidden"}")
-                    for (view in backgrounds.keys.toList()) {
-                        apply(view)
-                        view.invalidate()
-                    }
-                }
-            }.onFailure { ctx.logError("Card blur bouncer check failed", it) }
-            chain.proceed()
         }
     }
 
