@@ -89,6 +89,7 @@ object HookRegistry {
         QqsBrightnessHook,
         ShadeQsExpoHook,
         NotificationPopUpExpoHook,
+        io.github.kev1nweng.nothingkit.xposed.hooks.systemui.EmptyShadeFadeHook,
         NotificationCardBlurHook,
         GlassRimHook,
         HeadsUpFlyHook,

@@ -80,6 +80,8 @@
     <string name="feature_glass_rim_summary">A sharpened edge like iOS 27\'s glass, a dark outer hairline and a light inner one lit at the corners, around blurred cards: notification cards and the shade\'s notification panel, AOSP QS tiles and the brightness slider, volume dialog panels, app drawer cards and Essential Search panels, and Lucent widgets, folders and search box. Each needs its own feature on</string>
     <string name="feature_heads_up_fly_title">Heads-up fly-in</string>
     <string name="feature_heads_up_fly_summary">Heads-up banners fly in from above the screen and land on a spring, then fly back up when they leave (easeInExpo), without the clip-reveal effect</string>
+    <string name="feature_empty_shade_fade_title">Fade in the empty shade hint</string>
+    <string name="feature_empty_shade_fade_summary">The \"no notifications\" hint only fades in after the last notification is dismissed, instead of also dropping into place</string>
     <string name="feature_volume_dialog_blur_title">Blurred volume dialog</string>
     <string name="feature_volume_dialog_blur_summary">The volume dialog\'s panels become translucent over a blur of what is behind them</string>
     <string name="feature_volume_dialog_expo_title">Volume dialog motion</string>

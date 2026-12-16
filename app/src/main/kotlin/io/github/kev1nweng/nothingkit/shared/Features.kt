@@ -362,6 +362,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val EMPTY_SHADE_FADE = Feature(
+        key = "empty_shade_fade",
+        category = Category.SHADE,
+        title = R.string.feature_empty_shade_fade_title,
+        summary = R.string.feature_empty_shade_fade_summary,
+        targets = setOf(Packages.SYSTEM_UI),
+    )
+
     val NOTIFICATION_POPUP_EXPO = Feature(
         key = "notification_popup_expo",
         category = Category.SHADE,
@@ -488,6 +496,7 @@ object Features {
         SHADE_BLUR,
         NOTIFICATION_CARD_BLUR,
         HEADS_UP_FLY,
+        EMPTY_SHADE_FADE,
         NOTIFICATION_POPUP_EXPO,
         AOSP_QUICK_SETTINGS,
         QQS_BRIGHTNESS,
