@@ -78,6 +78,25 @@ internal object CardsContinuity {
             Choreographer::class.java.getDeclaredField("mLastFrameTimeNanos").apply { isAccessible = true }
         }.getOrNull()
         bypass = LauncherTrace.has('P')
+        runCatching {
+            val tvs = ctx.findClass("com.android.quickstep.util.TaskViewSimulator")
+            val own = tvs.getDeclaredField("mMatrix").apply { isAccessible = true }
+            val taskRect = tvs.getDeclaredField("mTaskRect").apply { isAccessible = true }
+            val inverse = tvs.getDeclaredField("mInversePositionMatrix").apply { isAccessible = true }
+            val crop = RectF()
+            ctx.hookMethod(tvs, "applyWindowToHomeRotation", Matrix::class.java) { chain ->
+                val r = chain.proceed()
+                val m = chain.getArg(0) as Matrix
+                // Only its own matrix, in `apply` (the swipe's landing and PiP pass theirs).
+                if (CardsPose.launchHeld() && m === own.get(chain.thisObject)) runCatching {
+                    val tr = taskRect.get(chain.thisObject) as android.graphics.Rect
+                    crop.set(0f, 0f, tr.width().toFloat(), tr.height().toFloat())
+                    (inverse.get(chain.thisObject) as Matrix).mapRect(crop)
+                    correctWindow(m, crop)
+                }.onFailure { LauncherHealth.violation("cards continuity window", it) }
+                r
+            }
+        }.onFailure { ctx.logError("Recents launch: the window keeps the host's place (a card carrying an offset parts from it)", it) }
         ctx.hookMethod(rv, "onAttachedToWindow") { chain ->
             val r = chain.proceed()
             val view = chain.thisObject as View
@@ -102,6 +121,56 @@ internal object CardsContinuity {
 
     private fun frameTime(): Long = runCatching { lastFrameTime?.getLong(Choreographer.getInstance()) }.getOrNull()
         ?.takeIf { it > 0 } ?: System.nanoTime()
+
+    /**
+     * A launch from recents ([CardsPose.launchHeld]) of the card [view] is in: its window grows out
+     * of the card's rect as the host places it (`TaskViewSimulator`), so a card still carrying an
+     * absorbed offset (the release of a swipe into recents moved it 380 px at once) and its window
+     * would part: a doubled card, and cleared at the launch, a card jumping onto its window. The
+     * offset instead runs out on the card as before (the host's launch steps pass as they are) and
+     * the same correction goes on the window ([correctWindow]).
+     */
+    fun launchStarts(view: View?) {
+        var v: View? = view
+        while (v != null && taskViewClass?.isInstance(v) != true) v = v.parent as? View
+        launchTask = (v?.let { taskIds?.invoke(it) as? IntArray })?.firstOrNull() ?: -1
+        launchFirstFrame = true
+    }
+
+    /**
+     * The frame the launch was composed in: [CardsPose] has just shown the host's pose, and that
+     * step is absorbed like any other; from the next frame the launch's own steps pass.
+     */
+    private var launchFirstFrame = false
+
+    private var launchTask = -1
+    private val winRect = RectF()
+    private val winShown = RectF()
+    private val winFix = Matrix()
+
+    /**
+     * Puts the launching card's offset, as of this frame, on its window's matrix [m] (layer →
+     * window px), whose task-sized crop [crop] (layer px) is drawn at the host's card rect: the
+     * window is moved and sized from there exactly as the card is.
+     */
+    private fun correctWindow(m: Matrix, crop: RectF) {
+        if (!CardsPose.launchHeld()) return
+        val f = cards[launchTask] ?: return
+        val t = frameTime()
+        val dx = f.cx.shown(t) - f.cx.host
+        val dy = f.cy.shown(t) - f.cy.host
+        val dw = f.w.shown(t) - f.w.host
+        val dh = f.h.shown(t) - f.h.host
+        if (listOf(dx, dy, dw, dh).any { it.isNaN() } || listOf(dx, dy, dw, dh).all { kotlin.math.abs(it) < 0.25 }) return
+        m.mapRect(winRect, crop)
+        val cx = winRect.centerX() + dx
+        val cy = winRect.centerY() + dy
+        val w = (winRect.width() + dw).coerceAtLeast(1.0)
+        val h = (winRect.height() + dh).coerceAtLeast(1.0)
+        winShown.set((cx - w / 2).toFloat(), (cy - h / 2).toFloat(), (cx + w / 2).toFloat(), (cy + h / 2).toFloat())
+        winFix.setRectToRect(winRect, winShown, Matrix.ScaleToFit.FILL)
+        m.postConcat(winFix)
+    }
 
     private fun engaged(rv: View): Boolean = !bypass && !released && DirectorDrive.isOn() && rv.isAttachedToWindow &&
         rv.isShown && rv.alpha > 0f && (runCatching { contentAlpha?.get(rv) as Float }.getOrNull() ?: 1f) > 0f
@@ -159,6 +228,8 @@ internal object CardsContinuity {
         val jump = JUMP_DP * density
         // The scroll's share of a step, in window px (RecentsView's own scale applied).
         toWindow(rv, w)
+        val launching = CardsPose.launchHeld() && !launchFirstFrame
+        launchFirstFrame = false
         val touching = runCatching { handlingTouch?.invoke(rv) as Boolean }.getOrDefault(false)
         val pts = floatArrayOf(0f, 0f, 1f, 0f)
         w.mapPoints(pts)
@@ -199,9 +270,9 @@ internal object CardsContinuity {
             if (wasOff && (host.right <= 0f || host.left >= screen)) f.all.forEach { it.reset(Double.NaN, t) }
             val hx = host.centerX().toDouble()
             // A step the finger's scroll explains passes as an animator's frame.
-            val xWriter = if (live || touching && !f.cx.host.isNaN() && kotlin.math.abs(hx - f.cx.host - scrollShift) <= jump)
+            val xWriter = if (live || launching || touching && !f.cx.host.isNaN() && kotlin.math.abs(hx - f.cx.host - scrollShift) <= jump)
                 HostFollow.Writer.ANIMATOR else HostFollow.Writer.OTHER
-            val other = if (live) HostFollow.Writer.ANIMATOR else HostFollow.Writer.OTHER
+            val other = if (live || launching) HostFollow.Writer.ANIMATOR else HostFollow.Writer.OTHER
             val before = f.all.sumOf { it.absorbed }
             val sx = f.cx.write(hx, t, xWriter)
             val sy = f.cy.write(host.centerY().toDouble(), t, other)

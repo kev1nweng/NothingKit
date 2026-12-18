@@ -1,5 +1,6 @@
 package io.github.kev1nweng.nothingkit.xposed.hooks.launcher
 
+import android.os.SystemClock
 import android.util.FloatProperty
 import android.view.Choreographer
 import android.view.View
@@ -75,6 +76,7 @@ internal object CardsPose {
         props[FULLSCREEN] = Prop("fullscreen", prop("FULLSCREEN_PROGRESS")) { 0.02 }
         props[ADJACENT] = Prop("adjacent", prop("ADJACENT_PAGE_HORIZONTAL_OFFSET")) { 0.02 }
         for (i in props.indices) guard(ctx, i)
+        hookLaunch(ctx)
         contentAlpha = prop("CONTENT_ALPHA")
         bypass = LauncherTrace.has('C')
         redraw = rv.getMethod("redrawLiveTile")
@@ -111,6 +113,37 @@ internal object CardsPose {
         }
     }
 
+    /**
+     * A launch from recents places the app's window by the host's pose (its `TaskViewSimulator`s
+     * read RecentsView's getters, the ledger), so from its composition until it ends the cards
+     * show the host's values: smoothed there, a launch tapped while the entry still moved (the
+     * adjacent offset eased from 0.09 to the host's 0) drew the card off the window that grew out
+     * of it, a doubled card that then jumped onto the window.
+     */
+    private var launchUntil = 0L
+
+    fun launchHeld(): Boolean = SystemClock.uptimeMillis() < launchUntil
+
+    private fun hookLaunch(ctx: HookContext) {
+        val utils = ctx.findClassOrNull("com.android.quickstep.TaskViewUtils") ?: return
+        utils.declaredMethods.filter { it.name == "composeRecentsLaunchAnimator" }.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                runCatching {
+                    launchUntil = SystemClock.uptimeMillis() + LAUNCH_HOLD_MS
+                    recents?.let { rv ->
+                        if (props.any { it != null && !it.applied.isNaN() }) LauncherTrace.write("M cards host pose for the launch")
+                        settleAll(rv)
+                    }
+                    CardsContinuity.launchStarts(chain.getArg(1) as? View)
+                }.onFailure { LauncherHealth.violation("cards pose launch", it) }
+                chain.proceed()
+            }
+        }
+    }
+
+    /** The launch's animation is 336 ms; a little more for its end callbacks. */
+    private const val LAUNCH_HOLD_MS = 600L
+
     private fun frameTime(): Long = runCatching { lastFrameTime?.getLong(Choreographer.getInstance()) }.getOrNull()
         ?.takeIf { it > 0 } ?: System.nanoTime()
 
@@ -124,7 +157,7 @@ internal object CardsPose {
      * content (`CONTENT_ALPHA`) not faded out. Before the cards appear (a swipe's start, where
      * the host places RecentsView for the entry) its writes are the cards' starting pose.
      */
-    private fun engaged(rv: View): Boolean = !bypass && DirectorDrive.isOn() && rv.isAttachedToWindow && rv.isShown &&
+    private fun engaged(rv: View): Boolean = !bypass && !launchHeld() && DirectorDrive.isOn() && rv.isAttachedToWindow && rv.isShown &&
         (runCatching { contentAlpha?.get(rv) as Float }.getOrNull() ?: 1f) > 0f
 
     /** The value to apply for the host's write of [host]. */
