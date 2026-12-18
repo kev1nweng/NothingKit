@@ -73,8 +73,11 @@ object FluidWindowHook : Hook {
          */
         var superseded = false
 
-        /** Its icon's bleed per side ([iconInset]; 0 for a folder, whose plate fills its rect). */
+        /** Its icon's bleed per side ([iconInset]; 0 for a folder, whose plate fills its rect, and a widget). */
         var inset = 9f / 236f
+
+        /** It flies to / from a widget (`FloatingWidgetView`), not an app icon or folder (`FloatingIconView`). */
+        var widget = false
 
         /** Closing: the icon's rect with the home screen at rest, before [WallpaperZoomFollow]'s zoom. */
         var restTarget: RectF? = null
@@ -146,9 +149,6 @@ object FluidWindowHook : Hook {
     var iconInset = 9f / 236f
 
     private fun visibleIcon(r: RectF, inset: Float): RectF {
-        // A widget has no adaptive bleed: inset like an icon, the window landed 8% smaller than
-        // the widget and snapped to it at the end.
-        if (!iconSized(r)) return RectF(r)
         val d = r.width() * inset
         return RectF(r.left + d, r.top + d, r.right - d, r.bottom - d)
     }
@@ -160,16 +160,29 @@ object FluidWindowHook : Hook {
      * were ≈8% small and the real plate jumped out around the preview at the hand-over.
      */
     @Volatile private var pendingFolder = false
+    @Volatile private var pendingIcon = false
     @Volatile private var pendingNanos = 0L
+    @Volatile private var iconsWatched = false
 
     /** A release's rect rate (1/s) from the finger's can't exceed this (its travel is a few px when it is released at once). */
     private const val UNDRAWN_MAX_RATE = 60.0
     private const val UNDRAWN_X_SHARE = 0.6
 
-    private fun takeInset(): Float {
-        val folder = pendingFolder && System.nanoTime() - pendingNanos < 500_000_000L
-        pendingFolder = false
-        return if (folder) 0f else iconInset
+    /**
+     * The next flight's bleed and whether it is a widget's. A widget has no adaptive bleed: inset
+     * like an icon, the window landed 8% smaller than the widget and snapped to it at the end.
+     * Told by the floating view made for it, not by its size: Nothing's 2 × 2 large app icons are
+     * as wide as a widget, and taken for one they landed with no inset (the window and its genie
+     * extension past the icon's square, a tall oval that snapped to the smaller circle).
+     */
+    private fun takeKind(from: RectF, to: RectF): Pair<Float, Boolean> {
+        val fresh = System.nanoTime() - pendingNanos < 500_000_000L
+        val folder = pendingFolder && fresh
+        // Not consumed: an open starts two spring animations in a row (the second took the
+        // widget's kind and jumped from the icon's full rect).
+        val icon = pendingIcon && fresh
+        val widget = if (iconsWatched) !icon else !iconSized(if (from.width() < to.width()) from else to)
+        return (if (folder || widget) 0f else iconInset) to widget
     }
 
     private fun watchFloatingIcons(ctx: HookContext) {
@@ -183,13 +196,25 @@ object FluidWindowHook : Hook {
             ctx.module.hook(m).intercept { chain ->
                 val v = chain.getArg(viewArg)
                 pendingFolder = v != null && v.javaClass.name.contains("Folder")
+                pendingIcon = v != null
                 pendingNanos = System.nanoTime()
                 chain.proceed()
             }
         }
+        // A widget's flight right after an icon's (within the freshness window) is still a widget's.
+        ctx.findClassOrNull("com.android.quickstep.views.FloatingWidgetView")?.declaredMethods
+            ?.filter { it.name == "getFloatingWidgetView" && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            ?.forEach { m ->
+                ctx.module.hook(m).intercept { chain ->
+                    pendingFolder = false
+                    pendingIcon = false
+                    pendingNanos = System.nanoTime()
+                    chain.proceed()
+                }
+            }
     }
 
-    /** Whether [r] is an app or folder icon's rect rather than a widget's (two cells or more). */
+    /** Whether [r] is an app or folder icon's rect rather than a widget's (two cells or more); only without [watchFloatingIcons]. */
     private fun iconSized(r: RectF): Boolean = r.width() < Resources.getSystem().displayMetrics.widthPixels * ICON_SIZED
 
     private const val ICON_SIZED = 0.26f
@@ -452,7 +477,7 @@ object FluidWindowHook : Hook {
         runCatching { DragCatchup.install(ctx) }.onFailure { ctx.logError("Fluid window: a swipe's first frame jumps to the finger", it) }
         runCatching { LauncherKeepSurface.install(ctx) }.onFailure { ctx.logError("Fluid window: the home screen is redrawn after apps", it) }
         runCatching { WindowChannel.install(ctx) }.onFailure { ctx.logError("Fluid window: no window channel (our writes are applied directly)", it) }
-        if (sfGenie) runCatching { watchFloatingIcons(ctx) }.onFailure { ctx.logError("Fluid window: folder flights keep the icon inset", it) }
+        if (sfGenie) runCatching { watchFloatingIcons(ctx); iconsWatched = true }.onFailure { ctx.logError("Fluid window: folder flights keep the icon inset", it) }
         if (sfGenie && genieLocal && LauncherDirector.sink()) {
             runCatching { installSink(ctx) }.onFailure { ctx.logError("Fluid window: sink unavailable", it) }
         }
@@ -1304,7 +1329,7 @@ object FluidWindowHook : Hook {
         var from = RectF(startRect.get(self) as RectF)
         var to = RectF(targetRect.get(self) as RectF)
         val opening = to.width() * to.height() > from.width() * from.height()
-        val inset = takeInset()
+        val (inset, widget) = takeKind(from, to)
         if (sfGenie) if (opening) from = visibleIcon(from, inset) else to = visibleIcon(to, inset)
         // iOS measures the icon's row, the genie and the release against the screen, not the
         // window (a released swipe has already shrunk it).
@@ -1386,6 +1411,8 @@ object FluidWindowHook : Hook {
                 LauncherTrace.log { "W flight waits for the gesture's first frame" }
             }
             it.inset = inset
+            it.widget = widget
+            LauncherTrace.log { "W kind ${if (opening) "open" else "close"} widget $widget inset ${"%.4f".format(inset)} icon ${icon.toShortString()}" }
             it.iconW = icon.width()
             // A close's landing rect is read with the views' transforms ignored
             // (`FloatingIconView.getLocationBoundsForView`, ignoreTransform = !isOpening): the
@@ -1612,7 +1639,7 @@ object FluidWindowHook : Hook {
         // Onto a widget the center counts again: a swipe's window is about a widget's size at the
         // release, so by size alone it was gone at once, far from the widget, and the widget's
         // floating copy flew the rest alone.
-        if (!f.opening && iconSized(e)) return pw.coerceIn(0f, 1f)
+        if (!f.opening && !f.widget) return pw.coerceIn(0f, 1f)
         val dx = e.centerX() - s.centerX()
         val dy = e.centerY() - s.centerY()
         val d2 = dx * dx + dy * dy
