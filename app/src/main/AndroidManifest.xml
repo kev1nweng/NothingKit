@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The module's own updates (update/Updater): check, download, hand to the system installer. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeps the daily check scheduled across reboots. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Start-up DexKit analysis reads the hooked apps' APKs. -->
     <queries>
         <package android:name="com.nothing.launcher" />
@@ -29,6 +37,14 @@
 
         <activity
             android:name=".ui.CategoryActivity"
+            android:exported="false" />
+
+        <service
+            android:name=".update.UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name=".update.InstallResultReceiver"
             android:exported="false" />
 
         <!-- The motion recorder's home-screen widget; the launcher's answer comes back here. -->

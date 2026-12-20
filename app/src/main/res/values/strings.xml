@@ -194,4 +194,21 @@
     <string name="motion_recorder_widget_failed">Could not save</string>
     <string name="feature_glass_corner_radius_title">Screen corners at the glass\'s radius</string>
     <string name="feature_glass_corner_radius_summary">The system\'s configured screen corner radius is smaller than the glass on some phones (Phone (3): 115 px configured, 127 px measured), so windows leaving the screen\'s edges showed uneven gaps in the corners. Uses the measured radius system-wide where one is known. Needs a reboot</string>
+    <string name="update_title">Automatic updates</string>
+    <string name="update_never">Tap to check for updates</string>
+    <string name="update_current">Up to date · checked %1$s</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_available">%1$s is available</string>
+    <string name="update_downloading">Downloading %1$s · %2$d%%</string>
+    <string name="update_ready">%1$s is ready. After installing, use Restart scope, then reboot for system features</string>
+    <string name="update_check_failed">Could not check for updates. Tap to try again</string>
+    <string name="update_download_failed">Could not download %1$s</string>
+    <string name="update_notes">Release notes</string>
+    <string name="update_download">Download</string>
+    <string name="update_install">Install</string>
+    <string name="update_install_failed">The update could not be installed</string>
+    <string name="update_channel">Module updates</string>
+    <string name="update_notification_title">NothingKit %1$s</string>
+    <string name="update_notification_ready">Downloaded, tap to install</string>
+    <string name="update_notification_available">A new version is available</string>
 </resources>

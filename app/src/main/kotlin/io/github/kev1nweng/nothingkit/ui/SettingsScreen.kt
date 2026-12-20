@@ -162,6 +162,8 @@ private fun HomePage(
             item { AnalysisRow(analysis, onAnalyze) }
             item { Box(Modifier.height(8.dp)) }
         }
+        item { UpdateRow() }
+        item { Box(Modifier.height(8.dp)) }
         item { LauncherHealthRow() }
         item { Box(Modifier.height(8.dp)) }
         segmented(categories) { category, shape ->
