@@ -117,6 +117,20 @@ object DexQueries {
         mapOf("callers" to callersOf(methods.map { it.descriptor }))
     }
 
+    /** The callers of the separate Quick Settings panel's full-screen backdrop and of its color getter (`ShadeBlurHook`). */
+    val QS_BACKDROP = DexQuery("systemui.qs_backdrop", Packages.SYSTEM_UI, R.string.query_qs_backdrop, listOf("callers")) {
+        val color = bridge.findMethod {
+            matcher {
+                declaredClass("com.android.systemui.shade.ui.composable.OverlayShade\$Colors")
+                name("panelBackgroundOpaque", StringMatchType.StartsWith)
+            }
+        }.singleOrFail("OverlayShade.Colors.panelBackgroundOpaque")
+        val backdrop = bridge.findMethod {
+            matcher { declaredClass("com.android.systemui.shade.ui.composable.OverlayShadeKt"); name("OverlayShadeBackdrop") }
+        }.singleOrFail("OverlayShadeBackdrop")
+        mapOf("callers" to callersOf(listOf(color.descriptor, backdrop.descriptor)))
+    }
+
     /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
     val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, R.string.query_search_mask, listOf("mask")) {
         val mask = bridge.findMethod {
@@ -444,7 +458,7 @@ object DexQueries {
     }
 
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
-        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, CLOCK_FONT, RECENTS_START,
+        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, QS_BACKDROP, CLOCK_FONT, RECENTS_START,
         APP_NAME_SCORE)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }

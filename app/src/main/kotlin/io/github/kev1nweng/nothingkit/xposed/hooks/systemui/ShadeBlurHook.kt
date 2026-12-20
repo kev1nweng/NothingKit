@@ -5,6 +5,7 @@ import android.graphics.Color
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 
 /**
  * Turns on AOSP's translucent, blurred notification shade / QS (`com.android.systemui
@@ -88,6 +89,7 @@ object ShadeBlurHook : Hook {
         runCatching { hookShadeColors(ctx) }.onFailure { ctx.logError("Shade blur: ShadeColors not restored", it) }
         runCatching { hookNotificationRows(ctx) }.onFailure { ctx.logError("Shade blur: notification rows stay opaque", it) }
         runCatching { hookBrightnessCapsule(ctx) }.onFailure { ctx.logError("Shade blur: brightness slider stays opaque", it) }
+        runCatching { hookSeparateQsBackdrop(ctx) }.onFailure { ctx.logError("Shade blur: separate Quick Settings stays opaque once open", it) }
 
         var count = 0
         fun deoptimizeAll(cls: Class<*>) {
@@ -208,6 +210,37 @@ object ShadeBlurHook : Hook {
         }
         // colorResource is small enough to be inlined into the capsule.
         for (m in capsule.declaredMethods) runCatching { ctx.deoptimize(m) }
+    }
+
+    /**
+     * With separate notifications and Quick Settings panels (`dual_shade`), Nothing puts a
+     * full-screen backdrop under the Quick Settings one, in the panel color forced opaque
+     * (`panelBackgroundOpaque`) and at half alpha until the panel has settled: the blur behind
+     * showed while it opened and was covered once open. AOSP has no backdrop, nor does the
+     * notifications panel; with blur it is drawn clear (in the translucent panel color it doubled
+     * the panel's own and left the blur faint).
+     */
+    private fun hookSeparateQsBackdrop(ctx: HookContext) {
+        ctx.deoptimizeCallers(ctx.dex(DexQueries.QS_BACKDROP))
+        // Only there: the brightness slider also takes the opaque color, for its mirror.
+        val backdrop = ctx.findClass("com.android.systemui.shade.ui.composable.OverlayShadeKt")
+            .declaredMethods.single { it.name == "OverlayShadeBackdrop" }
+        var inBackdrop = false
+        ctx.module.hook(backdrop).intercept { chain ->
+            inBackdrop = true
+            try {
+                chain.proceed()
+            } finally {
+                inBackdrop = false
+            }
+        }
+        // (blur, composer, changed) → Compose Color; 0 is Color.Transparent.
+        val opaque = ctx.findClass("com.android.systemui.shade.ui.composable.OverlayShade\$Colors")
+            .declaredMethods.single { it.name.startsWith("panelBackgroundOpaque-") }
+        ctx.module.hook(opaque).intercept { chain ->
+            val color = chain.proceed()
+            if (inBackdrop && chain.getArg(0) as Boolean) 0L else color
+        }
     }
 
     /** `ColorUtils.compositeColors(foreground, background)`. */
