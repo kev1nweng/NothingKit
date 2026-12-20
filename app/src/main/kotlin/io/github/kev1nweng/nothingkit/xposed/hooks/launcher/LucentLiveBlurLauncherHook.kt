@@ -43,7 +43,7 @@ object LucentLiveBlurLauncherHook : Hook {
     override fun install(ctx: HookContext) {
         val engine = LucentBlur(ctx, softwareTintOnly = false, fadeInMs = FADE_IN_MS, accept = { _, _, view ->
             LucentBlur.activityOf(view.context) != null
-        }, drawnElsewhere = HomeLayer::drawnByLayer, alphaRoot = HomeLayer::frostAlphaRoot)
+        }, drawnElsewhere = HomeLayer::drawnByLayer, alphaRoot = HomeLayer::frostAlphaRoot, stillDrawn = LucentIconsHook::shows)
         this.engine = engine
         engine.hookClass()
         engine.watchBackgrounds()

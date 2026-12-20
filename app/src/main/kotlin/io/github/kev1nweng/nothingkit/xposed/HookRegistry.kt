@@ -50,6 +50,8 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.WidgetAodCrossfadeHo
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.AodWakeLeanHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LucentLiveBlurHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.DualWallpaperFrostedHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.IconGlyphSizeHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LucentIconsHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.launcher.LucentLiveBlurLauncherHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DualWallpaperHook
 
@@ -68,6 +70,8 @@ object HookRegistry {
         AodWakeLeanHook,
         LucentLiveBlurHook,
         LucentLiveBlurLauncherHook,
+        LucentIconsHook,
+        IconGlyphSizeHook,
         UnlockZoomHook,
         UnlockSoundOnceHook,
         UnlockKeepWallpaperHook,

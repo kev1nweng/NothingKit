@@ -22,6 +22,10 @@
     <string name="feature_lockscreen_widget_aod_crossfade_summary">Widgets crossfade between their normal and AOD styles over 500ms easeOutExpo when entering or leaving the always-on display, instead of switching instantly</string>
     <string name="feature_lucent_live_blur_title">Lucent: live blur</string>
     <string name="feature_lucent_live_blur_summary">In the Lucent theme, lockscreen and home screen widgets, folders and the search box blur what is behind them live (SurfaceFlinger blur) instead of Nothing\'s pre-blurred wallpaper image, which could sit misaligned</string>
+    <string name="feature_lucent_icons_title">Lucent: frosted icons</string>
+    <string name="feature_lucent_icons_summary">With the Nothing icon theme, app icons on the home screen sit on the same frosted, translucent plates as folders and widgets instead of opaque circles. Icons in folders and the app drawer turn translucent too. Turn on Lucent: live blur for a live blur behind them</string>
+    <string name="feature_icon_glyph_size_title">Full-size themed icon glyphs</string>
+    <string name="feature_icon_glyph_size_summary">With the Nothing icon theme, the symbol inside each icon is as large as in the app\'s normal icon. Nothing draws all of them at one smaller size. Icons are made again once after the launcher restarts</string>
     <string name="feature_unlock_zoom_animation_title">Unlock zoom animation</string>
     <string name="feature_unlock_zoom_animation_summary">On unlock, the app or home screen zooms from 80% at the center to full screen, replacing the slide-up; also when the fingerprint unlocks straight from a dark screen</string>
     <string name="feature_unlock_sound_once_title">Unlock sound plays once</string>
@@ -140,6 +144,8 @@
     <string name="query_ai_widget_alpha">AI widget alpha update</string>
     <string name="query_app_name_score">App search name score</string>
     <string name="query_frosted_source">Lucent frosted wallpaper source</string>
+    <string name="query_themed_clock_plate">Plate of the themed clock icon</string>
+    <string name="query_icon_glyph">Themed icon glyph size</string>
     <string name="query_remote_transition_wrap">Launcher remote transition wrapper</string>
     <string name="query_spring_holder">Async spring engine</string>
     <string name="query_preference">Preference API</string>

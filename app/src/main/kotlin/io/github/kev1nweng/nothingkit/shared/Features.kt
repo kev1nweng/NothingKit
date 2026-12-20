@@ -137,6 +137,22 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
     )
 
+    val LUCENT_ICONS = Feature(
+        key = "lucent_icons",
+        category = Category.WALLPAPER,
+        title = R.string.feature_lucent_icons_title,
+        summary = R.string.feature_lucent_icons_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
+    val ICON_GLYPH_SIZE = Feature(
+        key = "icon_glyph_size",
+        category = Category.WALLPAPER,
+        title = R.string.feature_icon_glyph_size_title,
+        summary = R.string.feature_icon_glyph_size_summary,
+        targets = setOf(Packages.NOTHING_LAUNCHER),
+    )
+
     val UNLOCK_ZOOM_ANIMATION = Feature(
         key = "unlock_zoom_animation",
         category = Category.LOCKSCREEN,
@@ -518,6 +534,8 @@ object Features {
         // Theme & wallpaper
         DUAL_WALLPAPER,
         LUCENT_LIVE_BLUR,
+        LUCENT_ICONS,
+        ICON_GLYPH_SIZE,
         PINYIN_APP_SEARCH,
         GLASS_RIM,
         // Display

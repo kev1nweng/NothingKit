@@ -272,6 +272,54 @@ object DexQueries {
         mapOf("sources" to sources.map { it.descriptor }.sorted().joinToString(DexEnv.LIST_SEPARATOR))
     }
 
+    /** The themed live clock icon's plate (Nothing's override in `ja.i` of the delegate's `drawShadowLayer`). */
+    val THEMED_CLOCK_PLATE = DexQuery(
+        "launcher.themed_clock_plate", Packages.NOTHING_LAUNCHER, R.string.query_themed_clock_plate, listOf("draw"),
+    ) {
+        val draw = bridge.findClass {
+            matcher { superClass("com.android.launcher3.icons.ClockDrawableWrapper\$ClockDrawableDelegate") }
+        }.flatMap { c -> c.methods.filter { it.name == "drawShadowLayer" } }.singleOrFail("themed clock plate")
+        mapOf("draw" to draw.descriptor)
+    }
+
+    /**
+     * Where Nothing scales monochrome glyphs to 0.3888889 of the icon (`IconGlyphSizeHook`):
+     * `vector` renders an app's monochrome vector with `draw`;
+     * `bitmap` and `generated` scale a cropped glyph and one made from the colored icon. `renders`
+     * (a list): the methods all of them run under, each given the icon's info (its `(Context,
+     * Drawable icon, Bitmap)` class) first.
+     */
+    val ICON_GLYPH = DexQuery(
+        "launcher.icon_glyph", Packages.NOTHING_LAUNCHER, R.string.query_icon_glyph,
+        listOf("vector", "draw", "bitmap", "generated", "renders"),
+    ) {
+        val drawable = "android.graphics.drawable.Drawable"
+        val bitmap = "android.graphics.Bitmap"
+        val config = "android.graphics.Bitmap\$Config"
+        val users = bridge.findMethod { matcher { usingNumbers(0.3888889f) } }
+        val callees = users.flatMap { it.invokes }.distinctBy { it.descriptor }
+        fun callee(what: String, returns: String, vararg params: String) =
+            callees.filter { it.returnTypeName == returns && it.paramTypeNames == params.toList() }.singleOrFail(what)
+        val draw = callee("glyph drawable renderer", drawable, drawable, "int", "float", "float", config)
+        val vector = users.filter { m ->
+            m.returnTypeName == drawable && m.paramTypeNames.firstOrNull() == drawable && m.invokes.any { it.descriptor == draw.descriptor }
+        }.singleOrFail("monochrome vector renderer")
+        val info = vector.callers.map { it.className }.distinct()
+            .flatMap { name -> bridge.findMethod { matcher { declaredClass(name); name("<init>") } } }
+            .filter { it.paramTypeNames.size == 3 && it.paramTypeNames[0] == "android.content.Context" }
+            .map { it.paramTypeNames[1] }.distinct().singleOrFail("icon info class")
+        val renders = (bridge.findMethod { matcher { paramTypes(info) } } + bridge.findMethod { matcher { paramTypes(info, "java.lang.String") } })
+            .filter { it.isMethod && !Modifier.isStatic(it.modifiers) && it.className != info && !Modifier.isAbstract(it.modifiers) }
+        check(renders.isNotEmpty()) { "no glyph render entry" }
+        mapOf(
+            "renders" to renders.map { it.descriptor }.distinct().sorted().joinToString(DexEnv.LIST_SEPARATOR),
+            "vector" to vector.descriptor,
+            "draw" to draw.descriptor,
+            "bitmap" to callee("cropped glyph scaler", bitmap, bitmap, "int", "float", "float", config).descriptor,
+            "generated" to callee("generated glyph scaler", bitmap, bitmap, "android.graphics.Rect", "int", "float", config).descriptor,
+        )
+    }
+
     /**
      * Nothing's `LauncherContentAnimManager` (`y8.l`), which zooms and fades the home screen around
      * launches and going home: `reset` ("resetViews", alpha 1 unless BACKGROUND_APP), `hide`
@@ -458,7 +506,7 @@ object DexQueries {
     }
 
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
-        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, QS_BACKDROP, CLOCK_FONT, RECENTS_START,
+        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, THEMED_CLOCK_PLATE, ICON_GLYPH, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, QS_BACKDROP, CLOCK_FONT, RECENTS_START,
         APP_NAME_SCORE)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }

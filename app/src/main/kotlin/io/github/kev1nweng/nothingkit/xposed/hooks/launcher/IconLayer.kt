@@ -101,10 +101,11 @@ internal object IconLayer {
     }
 
     /** The icon's item (by identity), its launcher bitmap (a new one when the icon changes) and the buffer's size. */
-    private class Key(info: Any, val bitmapId: Int, val side: Int, val height: Int, val sourcePx: Int) {
+    private class Key(info: Any, val bitmapId: Int, val side: Int, val height: Int, val sourcePx: Int, val themed: Boolean, val plate: LucentIconsHook.Plate?) {
         val info = java.lang.ref.WeakReference(info)
         fun matches(o: Key) = info.get() != null && info.get() === o.info.get() &&
-            bitmapId == o.bitmapId && side == o.side && height == o.height && sourcePx == o.sourcePx
+            bitmapId == o.bitmapId && side == o.side && height == o.height && sourcePx == o.sourcePx &&
+            themed == o.themed && plate?.key == o.plate?.key
     }
 
     /** Most recent last. Main thread. */
@@ -131,8 +132,15 @@ internal object IconLayer {
         val b = (iconSize * SOURCE_SCALE).coerceAtMost(screenW)
         val h = (b * screenH.toFloat() / screenW * 1.1f).toInt()
         val bitmapId = itemBitmap?.takeIf { it.declaringClass.isInstance(info) }?.get(info)?.let(System::identityHashCode) ?: 0
-        return Key(info, bitmapId, b, h, iconSize * SOURCE_SCALE)
+        val plate = if (isFolder(original, info)) null else LucentIconsHook.plateOf(original)
+        return Key(info, bitmapId, b, h, iconSize * SOURCE_SCALE, themed(original), plate)
     }
+
+    /** Whether [icon] shows the icon theme's monochrome glyph: its flown icon does too, as stock's. */
+    private fun themed(icon: View): Boolean = runCatching {
+        val drawable = icon.javaClass.getMethod("getIcon").invoke(icon) ?: return false
+        drawable.javaClass.getMethod("isThemed").invoke(drawable) == true
+    }.getOrDefault(false)
 
     private fun isFolder(original: View, info: Any) =
         info.javaClass.name.contains("Folder") || original.javaClass.name.contains("Folder")
@@ -146,8 +154,8 @@ internal object IconLayer {
         if (cache.any { it.key.matches(k) } || pending.any { it.first.matches(k) }) return
         pending.removeAll { it.second.isDone && it.first.info.get() == null }
         val f = loader.submit<Bitmap?> {
-            val d = fullDrawable(activity, info, k.sourcePx) ?: return@submit null
-            render(d, k.side, k.height, k.sourcePx, square = true)
+            val d = fullDrawable(activity, info, k.sourcePx, k.themed) ?: return@submit null
+            render(d, k.side, k.height, k.sourcePx, square = true, themed = k.themed, plate = k.plate)
         }
         pending.add(k to f)
         while (pending.size > CACHE_SIZE) pending.removeAt(0).second.cancel(false)
@@ -167,8 +175,8 @@ internal object IconLayer {
                 .onFailure { LauncherTrace.write("W icon prefetch not ready: $it") }.getOrNull()
         } ?: run {
             val a = activity ?: return null
-            val d = fullDrawable(a, info, k.sourcePx) ?: return null
-            render(d, k.side, k.height, k.sourcePx, square = true)
+            val d = fullDrawable(a, info, k.sourcePx, k.themed) ?: return null
+            render(d, k.side, k.height, k.sourcePx, square = true, themed = k.themed, plate = k.plate)
         }
         val c = Cached(k, bitmap)
         cache.add(c)
@@ -324,11 +332,11 @@ internal object IconLayer {
         (v.context as? android.app.Activity) ?: (LauncherBlurGate.launcher() as? android.app.Activity)
 
     /** `IconLoader.getFullDrawable` (a worker-thread method in the launcher): any thread. */
-    private fun fullDrawable(activity: android.app.Activity, info: Any, size: Int): Drawable? {
+    private fun fullDrawable(activity: android.app.Activity, info: Any, size: Int, themed: Boolean): Drawable? {
         val component = activity.javaClass.getMethod("getActivityComponent").invoke(activity)
         val loader = component.javaClass.getMethod("getIconLoader").apply { isAccessible = true }.invoke(component)
         val m = loader.javaClass.declaredMethods.first { it.name == "getFullDrawable" && it.parameterCount == 5 }
-        val result = m.invoke(loader, info, size, size, false, null) ?: return null
+        val result = m.invoke(loader, info, size, size, themed, null) ?: return null
         return result.javaClass.getField("icon").get(result) as? Drawable
     }
 
@@ -411,8 +419,11 @@ internal object IconLayer {
         true
     }.onFailure { LauncherTrace.write("W folder plate not squared: $it") }.getOrDefault(false)
 
-    /** The icon's unmasked square in the top [side]² of a [side] × [height] buffer. */
-    private fun render(d: Drawable, side: Int, height: Int, sourcePx: Int, square: Boolean): Bitmap {
+    /**
+     * The icon's unmasked square in the top [side]² of a [side] × [height] buffer, on [plate]
+     * instead of its own background if it has one (a themed icon on a frosted plate).
+     */
+    private fun render(d: Drawable, side: Int, height: Int, sourcePx: Int, square: Boolean, themed: Boolean = false, plate: LucentIconsHook.Plate? = null): Bitmap {
         val picture = Picture()
         val c = picture.beginRecording(side, height)
         // Drawn at the size it was asked at, scaled up to the buffer's square.
@@ -421,9 +432,10 @@ internal object IconLayer {
         // Not an app's icon (a folder): drawn whole, in its own shape (plan §5.2: no square).
         val adaptive = (d as? AdaptiveIconDrawable)?.takeIf { square }
         if (adaptive != null) {
-            val i = (px * LAYER_INSET).toInt()
-            for (layer in listOfNotNull(adaptive.background, adaptive.foreground)) {
+            plate?.draw(c, px)
+            for (layer in listOfNotNull(adaptive.background.takeIf { plate == null }, adaptive.foreground)) {
                 val old = android.graphics.Rect(layer.bounds)
+                val i = (px * if (themed && layer === adaptive.foreground) GLYPH_INSET else LAYER_INSET).toInt()
                 layer.setBounds(i, i, px - i, px - i)
                 layer.draw(c)
                 layer.bounds = old
@@ -457,6 +469,7 @@ internal object IconLayer {
         l.icon?.let {
             runCatching { IconHandover.begin(fiv, it) }
             runCatching { LucentLiveBlurLauncherHook.appear(it) }
+            l.cached?.key?.plate?.let { plate -> runCatching { LucentIconsHook.landed(it, plate) } }
         }
         val root = l.root?.takeIf { it.isAttachedToWindow }
         val attached = root?.rootSurfaceControl
@@ -624,6 +637,9 @@ internal object IconLayer {
 
     /** Adaptive layers drawn this far outside the icon box per edge (fraction of its side). */
     private const val LAYER_INSET = -0.075f
+
+    /** A themed icon's glyph, inset in its own layer for the theme (at [LAYER_INSET] it flew a fifth too small). */
+    private const val GLYPH_INSET = -0.2f
 
     private const val LAND_TIMEOUT_MS = 100L
 

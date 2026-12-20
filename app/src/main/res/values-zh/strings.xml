@@ -21,6 +21,10 @@
     <string name="feature_lockscreen_widget_aod_crossfade_summary">进入或退出息屏显示时，小组件在正常样式和 AOD 样式之间以 500ms easeOutExpo 交叉渐变，而不是瞬间切换</string>
     <string name="feature_lucent_live_blur_title">Lucent 实时模糊</string>
     <string name="feature_lucent_live_blur_summary">Lucent 主题下，锁屏和主屏幕的小组件、文件夹、搜索框实时模糊其后方内容（SurfaceFlinger 模糊），而不是用 Nothing 预先模糊的壁纸图片（可能错位）</string>
+    <string name="feature_lucent_icons_title">Lucent 磨砂图标</string>
+    <string name="feature_lucent_icons_summary">使用 Nothing 图标主题时，主屏幕图标的不透明圆底换成与文件夹、小组件相同的半透明磨砂底板，文件夹和应用抽屉里的图标也变为半透明。开启「Lucent 实时模糊」后，底板会实时模糊其后方内容</string>
+    <string name="feature_icon_glyph_size_title">主题图标图形恢复正常大小</string>
+    <string name="feature_icon_glyph_size_summary">使用 Nothing 图标主题时，图标里的图形与该应用普通图标中的图形一样大，而 Nothing 把它们统一画得较小。重启桌面后会重新生成一次图标</string>
     <string name="feature_unlock_zoom_animation_title">解锁放大动画</string>
     <string name="feature_unlock_zoom_animation_summary">解锁时应用或桌面从屏幕中心 80% 大小放大到全屏，取代原来的上浮效果；熄屏下直接指纹解锁时同样生效</string>
     <string name="feature_unlock_sound_once_title">解锁音效只响一次</string>
@@ -139,6 +143,8 @@
     <string name="query_ai_widget_alpha">AI 小组件透明度更新</string>
     <string name="query_app_name_score">应用搜索名称评分</string>
     <string name="query_frosted_source">Lucent 磨砂材质壁纸来源</string>
+    <string name="query_themed_clock_plate">主题时钟图标的底板</string>
+    <string name="query_icon_glyph">主题图标的图形大小</string>
     <string name="query_remote_transition_wrap">桌面远程转场包装</string>
     <string name="query_spring_holder">异步弹簧引擎</string>
     <string name="query_preference">设置项 API</string>

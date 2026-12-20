@@ -73,6 +73,11 @@ class LucentBlur(
     private val drawnElsewhere: ((View) -> Boolean)? = null,
     /** Views whose own alpha and ancestors' don't reach the region (the home layer draws from them down). */
     private val alphaRoot: ((View) -> Boolean)? = null,
+    /**
+     * Whether [view] still draws [frosted]: an icon's plate goes with its icon (hidden while it
+     * flies, replaced on a theme change), which its view shows by not drawing it any more. null: always.
+     */
+    private val stillDrawn: ((frosted: Drawable, view: View) -> Boolean)? = null,
 ) {
     private class Access(val backdrop: Field, val clip: Field, val tint: Field, val paint: Field)
     private class Blur(val viewRoot: Any, val drawable: Drawable, val access: Access, var owner: WeakReference<View>) {
@@ -86,6 +91,8 @@ class LucentBlur(
         var elsewhere = false
         /** Uptime ms a rim-only fade-in began ([appear]); -1: none. */
         var rimStart = -1L
+        /** Uptime ms of the last [appear]; -1: none. */
+        var appearedAt = -1L
         /** The rim's strength as the owner's display list last drew it. */
         var drawnRim = 1f
         var corner = Float.NaN
@@ -114,9 +121,6 @@ class LucentBlur(
     private val setXfermode = blurClass.getMethod("setXfermode", android.graphics.Xfermode::class.java)
     private val liveRect = runCatching { field(blurClass, "mRect") }.getOrNull()
     private val getViewRoot = View::class.java.getMethod("getViewRootImpl")
-    private val canvasNode = runCatching { field(ctx.findClass("android.graphics.RecordingCanvas"), "mNode") }.getOrNull()
-    private val nodeHost = runCatching { field(ctx.findClass("android.graphics.RenderNode"), "mAnimationHost") }.getOrNull()
-    private val hostView = runCatching { field(ctx.findClass("android.view.ViewAnimationHostBridge"), "mView") }.getOrNull()
     private val composeAlpha: ((View) -> Float)? = runCatching { composeAlphaReader() }
         .onFailure { ctx.log("Lucent live blur: no Compose layer alpha (${it.javaClass.simpleName})") }.getOrNull()
 
@@ -185,16 +189,7 @@ class LucentBlur(
         }
     }
 
-    private fun owner(canvas: Canvas, drawable: Drawable): View? {
-        val fromNode = try {
-            canvasNode?.get(canvas)?.let { node -> nodeHost?.get(node) }?.let { host -> hostView?.get(host) } as? View
-        } catch (_: ReflectiveOperationException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        }
-        return fromNode ?: drawable.callback as? View
-    }
+    private fun owner(canvas: Canvas, drawable: Drawable): View? = recordingView(canvas) ?: drawable.callback as? View
 
     private fun hookDrawable(frosted: Class<*>) {
         val access = Access(field(frosted, "backdrop"), field(frosted, "clipRadius"), field(frosted, "tintPaint"), field(frosted, "paint"))
@@ -207,9 +202,7 @@ class LucentBlur(
                 val view = (if (hardware) owner(canvas, self) else self.callback as? View) ?: return@runCatching false
                 if (!accept(self, access.backdrop.get(self), view)) return@runCatching false
                 if (radius < 0) {
-                    val res = view.rootView.resources
-                    val id = res.getIdentifier("notification_background_blur_radius", "dimen", "com.android.systemui")
-                    radius = if (id != 0) res.getDimensionPixelSize(id) else (25 * res.displayMetrics.density).toInt()
+                    radius = radiusOf(view)
                     wm = view.context.getSystemService(WindowManager::class.java)
                     ctx.log("Lucent live blur: radius $radius")
                 }
@@ -241,7 +234,7 @@ class LucentBlur(
                     if (drawnElsewhere?.invoke(view) != true) blur.drawable.draw(canvas)
                     // The view's own alpha reaches the rim through the canvas; the region's
                     // fade-in does not (the rim stood at full strength on a still clear card).
-                    rim = rimOf(blur)
+                    rim = rimOf(blur) * (access.paint.get(self) as Paint).alpha / 255f
                     blur.drawnRim = rim
                 }
                 rect.set(self.bounds)
@@ -261,6 +254,7 @@ class LucentBlur(
         for ((frosted, blur) in blurs) {
             val view = blur.owner.get() ?: continue
             if (!view.isAttachedToWindow || blur.radius < 0 || blur.corner.isNaN()) continue
+            if (stillDrawn?.invoke(frosted, view) == false) continue
             val paintAlpha = (blur.access.paint.get(frosted) as Paint).alpha
             action(view, blur.local, blur.bounds, blur.corner, paintAlpha, blur.radius)
         }
@@ -290,6 +284,7 @@ class LucentBlur(
         for ((_, blur) in blurs) {
             if (blur.owner.get() !== view) continue
             blur.rimStart = now
+            blur.appearedAt = now
             view.invalidate()
         }
     }
@@ -330,7 +325,7 @@ class LucentBlur(
                 // full, from the first frame of a fade-in). Nor does a clear region: the blur
                 // drawable skips drawing at alpha 0, so recorded then it has no region until the
                 // card is recorded again (through its ghost, for a widget flying home).
-                if (rimOf(blur) != blur.drawnRim || (wasClear && blur.alpha > 0)) invalidateDrawn(view)
+                if (rimOf(blur) * (blur.access.paint.get(frosted) as Paint).alpha / 255f != blur.drawnRim || (wasClear && blur.alpha > 0)) invalidateDrawn(view)
             }
         } finally {
             passAlpha.clear()
@@ -371,7 +366,8 @@ class LucentBlur(
             return true
         }
         val paintAlpha = (blur.access.paint.get(frosted) as Paint).alpha
-        val target = (paintAlpha * effectiveAlpha(view, memo)).toInt().coerceIn(0, 255)
+        val target = if (stillDrawn?.invoke(frosted, view) == false) 0
+        else (paintAlpha * effectiveAlpha(view, memo)).toInt().coerceIn(0, 255)
         var fade = 1f
         if (fadeInMs > 0) {
             val now = if (passNow >= 0) passNow else android.os.SystemClock.uptimeMillis()
@@ -380,7 +376,8 @@ class LucentBlur(
                 blur.fadeStart = -1
             } else if (!blur.shown) {
                 blur.shown = true
-                blur.fadeStart = now
+                // Taking over from its flown layer ([appear]): in full, that layer's plate was opaque.
+                blur.fadeStart = if (blur.appearedAt >= 0 && now - blur.appearedAt < APPEAR_MS) -1 else now
             }
             if (blur.fadeStart >= 0) {
                 val t = ((now - blur.fadeStart).toFloat() / fadeInMs).coerceIn(0f, 1f)
@@ -557,8 +554,33 @@ class LucentBlur(
     companion object {
         const val DRAWABLE = "com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable"
 
+        /** How long after [appear] a card coming back on screen is the flown icon's. */
+        private const val APPEAR_MS = 200L
+
         /** [composeAlphaReader]'s answer for a view that isn't an `AndroidViewHolder` (factor 1). */
         private const val NOT_COMPOSE = -1f
+
+        private val canvasNode = runCatching { hidden("android.graphics.RecordingCanvas", "mNode") }.getOrNull()
+        private val nodeHost = runCatching { hidden("android.graphics.RenderNode", "mAnimationHost") }.getOrNull()
+        private val hostView = runCatching { hidden("android.view.ViewAnimationHostBridge", "mView") }.getOrNull()
+
+        private fun hidden(cls: String, name: String) = Class.forName(cls).getDeclaredField(name).apply { isAccessible = true }
+
+        /** The view whose display list [canvas] records; null for any other canvas. */
+        fun recordingView(canvas: Canvas): View? = try {
+            canvasNode?.get(canvas)?.let { node -> nodeHost?.get(node) }?.let { host -> hostView?.get(host) } as? View
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+        /** The blur radius of every card, as the notification rows' (px). */
+        fun radiusOf(view: View): Int {
+            val res = view.rootView.resources
+            val id = res.getIdentifier("notification_background_blur_radius", "dimen", "com.android.systemui")
+            return if (id != 0) res.getDimensionPixelSize(id) else (25 * res.displayMetrics.density).toInt()
+        }
 
         /** The activity [context] belongs to, if any. */
         fun activityOf(context: Context): Activity? {
