@@ -123,6 +123,8 @@ recents cards rise when you open recents from the recents key or the home screen
 | --- | --- | --- |
 | Light / dark wallpapers | Pick a picture for light mode and one for dark mode on the module's Wallpaper page. SystemUI's wallpaper renderer keeps both decoded on the GPU and redraws when the theme changes, without setting the wallpaper through the system (dynamic colors keep following the system wallpaper). A mode with no picture shows the system wallpaper; Lucent's frosted cards follow the picture shown | Nothing Launcher |
 | Lucent: live blur | In the Lucent theme, lock screen and home screen widgets, folders and the search box blur what is behind them live, instead of Nothing's pre-blurred (and sometimes misaligned) wallpaper image | Nothing Launcher |
+| Lucent: frosted icons | With the Nothing icon theme, home screen icons sit on the same frosted, translucent plates as folders and widgets instead of opaque circles; icons in folders and the app drawer turn translucent too | Nothing icon theme; live blur needs Lucent: live blur |
+| Full-size themed icon glyphs | With the Nothing icon theme, the symbol inside each icon is as large as in the app's normal icon, instead of Nothing's one smaller size | Nothing icon theme |
 | Glass rim | A sharpened edge in the style of iOS 27 glass (dark outer hairline, light inner hairline lit at the corners) on blurred cards: notification cards and panel, QS tiles and brightness slider, volume panels, app drawer cards and Essential Search panels, Lucent widgets / folders / search box | The element's own blur feature |
 
 ### Display
