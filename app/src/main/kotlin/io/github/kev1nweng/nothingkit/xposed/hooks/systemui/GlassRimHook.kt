@@ -150,6 +150,12 @@ object GlassRimHook : Hook {
         val drawWithContent = drawWithContent(ctx)
         val rim = OutlineRim(ctx)
 
+        val companion = ctx.findClass("androidx.compose.ui.Modifier").getField("Companion").get(null)
+        // Nothing's slider tiles in AOSP's grid are drawn (and shaped) by AospQuickSettingsHook.
+        AospQuickSettingsHook.shapeRim = { shape ->
+            drawWithContent.invoke(null, companion, rimLambda(ctx, "QsSliderRim") { scope -> rim.draw(scope, shape) })!!
+        }
+
         // (expandable, color, shape, squishiness, haptics, modifier, content, composer, changed, default)
         ctx.module.hook(expandable).intercept { chain ->
             val shape = chain.getArg(2) ?: return@intercept chain.proceed()

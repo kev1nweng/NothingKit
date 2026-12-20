@@ -2,11 +2,14 @@ package io.github.kev1nweng.nothingkit.xposed.hooks.systemui
 
 import android.content.res.Configuration
 import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.HostText
 import io.github.kev1nweng.nothingkit.shared.Packages
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import io.github.kev1nweng.nothingkit.xposed.util.ExpoSettle
+import io.github.kev1nweng.nothingkit.xposed.util.DualShade
 import io.github.kev1nweng.nothingkit.xposed.util.HostResources
+import io.github.kev1nweng.nothingkit.xposed.util.TilePacking
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
@@ -50,6 +53,18 @@ object AospQuickSettingsHook : Hook {
     private const val SPLIT_GRID_TOP_PADDING_DP = 16f
     /** Extra start inset of the split shade's QS column, matching the notifications' end inset. */
     private const val SPLIT_START_INSET_DP = 30f
+    private const val INFINITE_GRID_LAYOUT = "com.android.systemui.qs.panels.ui.compose.infinitegrid.InfiniteGridLayout"
+    private const val SLIDER_GROUP_KEY = 0x4e4b534c // "NKSL"
+
+    /** Nothing's slider tiles (`slider_brightness`, `slider_volume`): one column, two rows. */
+    private const val SLIDER_PREFIX = "slider_"
+
+    /** Specs of the empty cells that keep room for a slider's second row. */
+    private const val GAP_PREFIX = "nothingkit_gap_"
+
+
+    /** Set by [GlassRimHook]: a modifier drawing the glass rim along a Compose `Shape`. */
+    @Volatile var shapeRim: ((shape: Any) -> Any)? = null
     private const val BRIGHTNESS_VERTICAL_PADDING_DP = 4f
     // AOSP: 72dp tile, 56dp toggle target inset 8dp, 6dp icon-label gap. Only the gap is widened.
     private const val NT_GRID_COLUMNS = 4
@@ -104,11 +119,17 @@ object AospQuickSettingsHook : Hook {
             }
         }
 
+        runCatching { installSeparateLargeTiles(ctx) }
+            .onFailure { ctx.logError("Separate panels share their large tiles with the combined one", it) }
         installLargeTiles(ctx)
         runCatching { installTileOrderPersistence(ctx) }
             .onFailure { ctx.logError("Tile order persistence not installed", it) }
         installEditTiles(ctx)
         installTileLayout(ctx)
+        runCatching { installSliderTiles(ctx) }
+            .onFailure { ctx.logError("Nothing's slider tiles show as plain tiles", it) }
+        runCatching { installSliderEditing(ctx) }
+            .onFailure { ctx.logError("Nothing's slider tiles are missing in the editor", it) }
         val paging = installPaging(ctx)
 
         val float = Float::class.javaPrimitiveType
@@ -473,11 +494,24 @@ object AospQuickSettingsHook : Hook {
         if (paging != null) {
             val getGridLayout = gridViewModel.getMethod("getGridLayout")
             val getTiles = gridViewModel.getMethod("getTileViewModels")
+            val dualEdit = runCatching { DualEditor(ctx) }
+                .onFailure { ctx.logError("Separate Quick Settings panel's editor appears over the tiles", it) }.getOrNull()
+            val dualMedia = runCatching { dualMedia(ctx) }
+                .onFailure { ctx.logError("Separate Quick Settings panel has no media card", it) }.getOrNull()
             ctx.module.hook(tileGrid).intercept { chain ->
                 val vm = chain.getArg(1) ?: return@intercept chain.proceed()
                 val listening = chain.getArg(3) ?: return@intercept chain.proceed()
                 val paged = runCatching { paging.layoutFor(getGridLayout.invoke(vm)) }.getOrNull()
                     ?: return@intercept chain.proceed()
+                if (DualShade.on) {
+                    // The separate Quick Settings panel: inset by its container, dots in the footer.
+                    // Nothing hands the media card to its own grid to draw: here it goes above the tiles.
+                    dualMedia?.invoke(chain.getArg(5)!!)
+                    val tiles = getTiles.invoke(vm) as List<*>
+                    val modifier = (chain.getArg(2) ?: modifierCompanion).let { dualEdit?.gridModifier(it, tiles.size, chain.getArg(5)!!) ?: it }
+                    paging.tileGrid.invoke(paged, chain.getArg(0), tiles, modifier, listening, false, chain.getArg(5), 0)
+                    return@intercept null
+                }
                 val modifier = padding4.invoke(
                     null, chain.getArg(2) ?: modifierCompanion, SPLIT_START_INSET_DP, SPLIT_GRID_TOP_PADDING_DP, 0f, 0f,
                 )
@@ -526,7 +560,7 @@ object AospQuickSettingsHook : Hook {
         } else {
             val brightnessModifier = padding.invoke(null, splitSideModifier, 0f, BRIGHTNESS_VERTICAL_PADDING_DP)
             ctx.module.hook(brightnessContainer).intercept { chain ->
-                if (chain.getArg(1) == null || !splitShade()) return@intercept chain.proceed()
+                if (chain.getArg(1) == null || !splitShade() || DualShade.on) return@intercept chain.proceed()
                 val args = chain.args.toTypedArray()
                 args[1] = brightnessModifier
                 chain.proceed(args)
@@ -648,7 +682,7 @@ object AospQuickSettingsHook : Hook {
      * list by those cells; loading sorts by them again. AOSP's editor only changes the list order
      * and creates added tiles without a cell, so after a restart reordered tiles went back to
      * their old cells and added tiles were dropped. Save in list order instead and give each tile
-     * the next cell of a 4 x 4 paged grid (large tiles two cells wide), so the order survives and
+     * the next cell of a 4 x 4 paged grid (large tiles two cells wide, sliders two tall), so the order survives and
      * Nothing's own layout stays valid if the feature is turned off.
      */
     private fun installTileOrderPersistence(ctx: HookContext) {
@@ -659,26 +693,16 @@ object AospQuickSettingsHook : Hook {
         ctx.module.hook(sorted).intercept { chain -> ArrayList(chain.getArg(0) as List<*>) }
         ctx.module.hook(toJson).intercept { chain ->
             val tiles = chain.getArg(0) as List<*>
-            val large = runCatching {
-                HostResources.application()
-                    ?.getSharedPreferences("quick_settings_prefs", 0)
-                    ?.getStringSet("large_tiles_specs", null)
-            }.getOrNull().orEmpty()
+            val large = LargeTiles.current()
+            val specs = tiles.mapNotNull { tile -> tile?.let { getSpec.invoke(it) as? String }?.takeIf { it.isNotEmpty() } }
+            val sizes = specs.map { TilePacking.Size(if (it in large) 2 else 1, if (it.startsWith(SLIDER_PREFIX)) 2 else 1) }
+            val cells = TilePacking.pack(sizes, NT_GRID_COLUMNS, NT_GRID_ROWS)
             val json = org.json.JSONObject()
-            var screen = 1
-            var row = 0
-            var col = 0
-            for (tile in tiles) {
-                val spec = tile?.let { getSpec.invoke(it) as? String } ?: continue
-                if (spec.isEmpty()) continue
-                val span = if (spec in large) 2 else 1
-                if (col + span > NT_GRID_COLUMNS) { row++; col = 0 }
-                if (row >= NT_GRID_ROWS) { screen++; row = 0 }
+            for ((i, spec) in specs.withIndex()) {
                 json.put(spec, org.json.JSONObject()
-                    .put("cellX", col).put("cellY", row)
-                    .put("spanX", span).put("spanY", 1)
-                    .put("screenId", screen))
-                col += span
+                    .put("cellX", cells[i].column).put("cellY", cells[i].row)
+                    .put("spanX", sizes[i].width).put("spanY", sizes[i].height)
+                    .put("screenId", cells[i].page + 1))
             }
             json.toString()
         }
@@ -776,7 +800,8 @@ object AospQuickSettingsHook : Hook {
             val self = chain.thisObject
             val spec = chain.getArg(0) ?: return@intercept null
             val toIcon = chain.getArg(1) as Boolean
-            val key = getSpec.invoke(spec)
+            val key = getSpec.invoke(spec) as String
+            if (key.startsWith(SLIDER_PREFIX)) return@intercept null
             val current = currentSpecs.invoke(currentTiles.get(self)) as List<*>
             if (current.none { it != null && getSpec.invoke(it) == key }) return@intercept null
             val flow = largeSpecs.invoke(self)
@@ -1044,7 +1069,8 @@ object AospQuickSettingsHook : Hook {
             }
             if (pager != null && pager === paging.splitPager) return@intercept null
             paging.qsPager = pager
-            drawDots(pager!!, fadingDotsModifier, chain.getArg(5)!!)
+            // The fading is Shade ↔ QS's; the separate panel has no such transition.
+            drawDots(pager!!, if (DualShade.on) dotsModifier!! else fadingDotsModifier, chain.getArg(5)!!)
             null
         }
 
@@ -1052,6 +1078,449 @@ object AospQuickSettingsHook : Hook {
         paging = Paging(tileGrid, ::build)
         paging.drawDots = ::drawDots
         return paging
+    }
+
+    /**
+     * Nothing keeps one tile list for the combined shade and one for separate panels
+     * (`nt_sysui_qs_tiles`, `nt_sysui_qs_tiles_separated`), but AOSP's set of large tiles is one
+     * for both: resizing a tile in one changed the other, and switching between them, which
+     * replaces the list at once, counted every tile missing from the new list as removed and made
+     * it small. [LargeTiles] keeps a set for each and puts the one in use into AOSP's file.
+     */
+    private fun installSeparateLargeTiles(ctx: HookContext) {
+        val repository = ctx.findClass("com.android.systemui.qs.panels.data.repository.QSPreferencesRepository")
+        repository.declaredConstructors.filter { !it.isSynthetic }.forEach { c ->
+            ctx.module.hook(c).intercept { chain ->
+                chain.proceed().also {
+                    runCatching { LargeTiles.start() }
+                        .onFailure { ctx.logError("Separate panels share their large tiles with the combined one", it) }
+                }
+            }
+        }
+        val remove = repository.declaredMethods.single { it.name == "removeLargeTileSpecs" && it.parameterCount == 1 }
+        ctx.findClassOrNull("com.android.systemui.qs.panels.domain.interactor.QSPreferencesInteractor")
+            ?.declaredMethods?.filter { it.name == "removeLargeTilesSpecs" }?.forEach { ctx.deoptimize(it) }
+        ctx.module.hook(remove).intercept { chain ->
+            if (LargeTiles.switching()) null else chain.proceed()
+        }
+    }
+
+    /** The large tiles of the combined shade and of separate panels; AOSP's file holds the set in use. */
+    private object LargeTiles {
+        private const val KEY = "large_tiles_specs"
+        private const val MODE = "separated"
+
+        /** After a switch, how long tiles leaving the list are the switch's, not the user's. */
+        private const val SWITCH_MS = 5_000L
+        private var switchedAt = Long.MIN_VALUE / 2
+        private var started = false
+
+        private fun inUse() = HostResources.application()!!.getSharedPreferences("quick_settings_prefs", 0)
+        private fun setKey(separated: Boolean) = if (separated) "separated_tiles" else "combined_tiles"
+
+        @Synchronized
+        fun start() {
+            sync()
+            if (started) return
+            started = true
+            val uri = android.provider.Settings.Secure.getUriFor(DualShade.SETTING)
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            HostResources.contentResolver()!!.registerContentObserver(uri, false, object : android.database.ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    runCatching { sync() }
+                }
+            })
+        }
+
+        /** Swaps the sets if the shade was switched since the last call. */
+        @Synchronized
+        private fun sync() {
+            val prefs = inUse()
+            val ours = HostResources.application()!!.getSharedPreferences("nothingkit_large_tiles", 0)
+            val separated = DualShade.on
+            val before = ours.getBoolean(MODE, false)
+            if (before == separated) return
+            switchedAt = android.os.SystemClock.uptimeMillis()
+            val old = prefs.getStringSet(KEY, null)
+            val edit = ours.edit().putBoolean(MODE, separated)
+            if (old != null) edit.putStringSet(setKey(before), HashSet(old))
+            edit.apply()
+            // The first time, the other shade starts with the same large tiles.
+            ours.getStringSet(setKey(separated), null)?.let { prefs.edit().putStringSet(KEY, HashSet(it)).apply() }
+        }
+
+        @Synchronized
+        fun switching(): Boolean {
+            runCatching { sync() }
+            return android.os.SystemClock.uptimeMillis() - switchedAt < SWITCH_MS
+        }
+
+        @Synchronized
+        fun current(): Set<String> = runCatching {
+            sync()
+            inUse().getStringSet(KEY, null)
+        }.getOrNull().orEmpty()
+    }
+
+    /** Draws the separate panel's media card, which Nothing provides as a composition local. */
+    private fun dualMedia(ctx: HookContext): (composer: Any) -> Unit {
+        val locals = ctx.findClass("com.nothing.systemui.qs.panels.ui.compose.NTQSCompositionLocalsKt")
+        val content = locals.getMethod("getLocalNTDs1MediaSlotContent").invoke(null)
+        val visible = locals.getMethod("getLocalNTDs1MediaSlotVisible").invoke(null)
+        val composerClass = ctx.findClass("androidx.compose.runtime.Composer")
+        val int = Int::class.javaPrimitiveType
+        val consume = composerClass.getMethod("consume", ctx.findClass("androidx.compose.runtime.CompositionLocal"))
+        val startGroup = composerClass.getMethod("startReplaceGroup", int)
+        val endGroup = composerClass.getMethod("endReplaceGroup")
+        val any = Any::class.java
+        // (Dp?, Composer, Int); the height is not read.
+        val invoke = ctx.findClass("kotlin.jvm.functions.Function3").getMethod("invoke", any, any, any)
+
+        // Media(factory, style, behavior, onDismiss, modifier, …): as wide as Nothing's grid; make
+        // it as wide as the tiles, with the tiles' row gap below.
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val float = Float::class.javaPrimitiveType
+        val fillWidth = ctx.findClass("androidx.compose.foundation.layout.SizeKt").getMethod("fillMaxWidth", modifierClass, float)
+            .invoke(null, modifierClass.getField("Companion").get(null), 1f)
+        val padding = ctx.findClass("androidx.compose.foundation.layout.PaddingKt")
+            .getMethod("padding-qDBjuR0", modifierClass, float, float, float, float)
+        val modifier by lazy {
+            padding.invoke(null, fillWidth, 0f, 0f, 0f, HostResources.dimenDp("qs_tile_margin_vertical", Packages.SYSTEM_UI) ?: 0f)
+        }
+        val style = ctx.findClass("com.android.systemui.media.remedia.ui.compose.MediaPresentationStyle")
+        val media = ctx.findClass("com.android.systemui.media.remedia.ui.compose.MediaKt").declaredMethods
+            .single { it.name.startsWith("Media-") && it.parameterTypes.getOrNull(1) == style && it.parameterTypes.getOrNull(4) == modifierClass }
+        ctx.module.hook(media).intercept { chain ->
+            if (!DualShade.on || chain.getArg(1).toString() != "Compact") return@intercept chain.proceed()
+            val args = chain.args.toTypedArray()
+            args[4] = modifier
+            chain.proceed(args)
+        }
+        return { composer ->
+            startGroup.invoke(composer, 0x4e4b444d) // "NKDM"
+            try {
+                val slot = consume.invoke(composer, content)
+                if (consume.invoke(composer, visible) == true && slot != null) invoke.invoke(slot, null, composer, 0)
+            } finally {
+                endGroup.invoke(composer)
+            }
+        }
+    }
+
+    /**
+     * Nothing's brightness and volume slider tiles (`slider_*`, in its separate Quick Settings
+     * panel), one column wide and two rows tall. AOSP's tile only knows icons and labels and
+     * showed them as "!", and its grid has no row spans. Pages with a slider are laid out here
+     * ([TilePacking]): every cell not holding a tile's start gets an empty one, so AOSP's grid
+     * puts each tile where it was packed, and the slider is drawn by Nothing's own cell over its
+     * own place and the empty one below.
+     */
+    private fun installSliderTiles(ctx: HookContext) {
+        val slider = "com.nothing.systemui.qs.tiles.slider"
+        val stateClass = ctx.findClass("$slider.SliderTileState")
+        // SliderTileCell(tile, state, modifier, z, composer, changed, default)
+        val cell = ctx.findClass("$slider.SliderTileCellKt").declaredMethods
+            .single { it.name == "SliderTileCell" && it.parameterCount == 7 }
+        val tileViewModel = ctx.findClass("com.android.systemui.qs.panels.ui.viewmodel.TileViewModel")
+        val tileField = tileViewModel.getDeclaredField("tile").apply { isAccessible = true }
+        val getState = tileViewModel.getMethod("getState")
+        val getCurrentState = tileViewModel.getMethod("getCurrentState")
+        val getSpec = tileViewModel.getMethod("getSpec")
+        val getExpandable = tileViewModel.getMethod("getExpandable")
+        val newTile = tileViewModel.declaredConstructors.single { it.parameterCount == 3 }
+        val specClass = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec")
+        val specString = specClass.getMethod("getSpec")
+        val createSpec = specClass.getMethod("create", String::class.java)
+        fun nameOf(tile: Any?) = specString.invoke(getSpec.invoke(tile)) as String
+
+        val gridViewModel = ctx.findClass("com.android.systemui.qs.panels.ui.viewmodel.InfiniteGridViewModel")
+        val split = gridViewModel.declaredMethods.single { it.name == "splitIntoPages" && it.parameterCount == 2 && !it.isBridge }
+        val widthOf = gridViewModel.getDeclaredMethod("widthOf", specClass).apply { isAccessible = true }
+        val columnsField = gridViewModel.getDeclaredField("columnsWithMediaViewModel").apply { isAccessible = true }
+        val getColumns = columnsField.type.getMethod("getColumns")
+        ctx.findClassOrNull("com.android.systemui.qs.panels.ui.compose.PaginatedGridLayout")
+            ?.declaredMethods?.filter { it.name == "TileGrid" }?.forEach { ctx.deoptimize(it) }
+        ctx.module.hook(split).intercept { chain ->
+            val tiles = chain.getArg(0) as List<*>
+            val rows = chain.getArg(1) as Int
+            if (rows < 2 || tiles.none { nameOf(it).startsWith(SLIDER_PREFIX) }) return@intercept chain.proceed()
+            val self = chain.thisObject
+            val columns = getColumns.invoke(columnsField.get(self)) as Int
+            val sizes = tiles.map {
+                if (nameOf(it).startsWith(SLIDER_PREFIX)) TilePacking.Size(1, 2)
+                else TilePacking.Size(minOf(widthOf.invoke(self, getSpec.invoke(it)) as Int, columns), 1)
+            }
+            val cells = TilePacking.pack(sizes, columns, rows)
+            var gaps = 0
+            cells.indices.groupBy { cells[it].page }.toSortedMap().values.map { page ->
+                val starts = page.associateBy { cells[it].row * columns + cells[it].column }
+                val end = page.maxOf { cells[it].row + sizes[it].height } * columns
+                val out = ArrayList<Any?>()
+                var at = 0
+                while (at < end) {
+                    val i = starts[at]
+                    if (i != null) {
+                        out.add(tiles[i])
+                        at += sizes[i].width
+                    } else {
+                        // Any tile will do behind the empty cell; only its name is used.
+                        val any = tiles.first()
+                        out.add(newTile.newInstance(tileField.get(any), createSpec.invoke(null, GAP_PREFIX + gaps++), getExpandable.invoke(any)))
+                        at++
+                    }
+                }
+                out
+            }
+        }
+
+        val composerClass = ctx.findClass("androidx.compose.runtime.Composer")
+        val int = Int::class.javaPrimitiveType
+        val float = Float::class.javaPrimitiveType
+        val startGroup = composerClass.getMethod("startReplaceGroup", int)
+        val endGroup = composerClass.getMethod("endReplaceGroup")
+        val collectAsState = ctx.findClass("androidx.compose.runtime.SnapshotStateKt").getMethod(
+            "collectAsState", ctx.findClass("kotlinx.coroutines.flow.Flow"), Any::class.java,
+            ctx.findClass("kotlin.coroutines.CoroutineContext"), composerClass, int, int,
+        )
+        val getValue = ctx.findClass("androidx.compose.runtime.State").getMethod("getValue")
+
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val companion = modifierClass.getField("Companion").get(null)
+        val then = modifierClass.getMethod("then", modifierClass)
+        val sizeKt = ctx.findClass("androidx.compose.foundation.layout.SizeKt")
+        val fillWidth = sizeKt.getMethod("fillMaxWidth", modifierClass, float).invoke(null, companion, 1f)
+        val height = sizeKt.getMethod("height-3ABfNKs", modifierClass, float)
+        val box = ctx.findClass("androidx.compose.foundation.layout.BoxKt").getMethod("Box", modifierClass, composerClass, int)
+        val defaults = ctx.findClass(TILE_DEFAULTS)
+        val defaultsInstance = defaults.getField("INSTANCE").get(null)
+        val tileHeight = defaults.declaredMethods.single { it.name.startsWith("getTileHeight") && it.parameterCount == 2 }
+        val dimension = ctx.findClass("androidx.compose.ui.res.PrimitiveResources_androidKt").getMethod("dimensionResource", int, composerClass, int)
+        @Suppress("DiscouragedApi")
+        fun dimenId(name: String) = HostResources.resources()?.getIdentifier(name, "dimen", Packages.SYSTEM_UI) ?: 0
+        val rowGapId by lazy { dimenId("qs_tile_margin_vertical") }
+        val cornerId by lazy { dimenId("qs_corner_radius") }
+        val roundedShape = ctx.findClass("androidx.compose.foundation.shape.RoundedCornerShapeKt").getMethod("RoundedCornerShape-0680j_4", float)
+        // Nothing's cell insets its pill by this much on every side.
+        val shellPadding = ctx.findClass("com.nothing.systemui.qs.workspace.workspace.QSTileOuterShellKt")
+            .declaredMethods.single { it.name.startsWith("getTILE_PADDING") && it.parameterCount == 0 }.invoke(null) as Float
+        val place = overflowLayout(ctx)
+
+        // The same dimensions give the same modifier, so Compose can skip the cell.
+        var built: Pair<List<Float>, Any>? = null
+        fun sliderModifier(tile: Float, gap: Float, corner: Float): Any {
+            val key = listOf(tile, gap, corner, if (shapeRim != null) 1f else 0f)
+            built?.let { if (it.first == key) return it.second }
+            // One cell in the grid, two drawn, the rim along the pill, the pill's inset outside it.
+            var m = then.invoke(height.invoke(null, fillWidth, tile), place(2 * tile + gap, 0f))!!
+            shapeRim?.let { m = then.invoke(m, it(roundedShape.invoke(null, corner)!!))!! }
+            m = then.invoke(m, place(null, shellPadding))!!
+            built = key to m
+            return m
+        }
+
+        // Tile(contentScope, viewModel, …, composer, changed, changed1, default)
+        val tile = ctx.findClass("$INFINITE_GRID.TileKt").declaredMethods.single { it.name == "Tile" && it.parameterCount == 16 }
+        ctx.module.hook(tile).intercept { chain ->
+            val viewModel = chain.getArg(1)
+            val name = runCatching { nameOf(viewModel) }.getOrNull().orEmpty()
+            val gap = name.startsWith(GAP_PREFIX)
+            if (!gap && !name.startsWith(SLIDER_PREFIX)) return@intercept chain.proceed()
+            val composer = chain.getArg(12)
+            startGroup.invoke(composer, if (gap) SLIDER_GROUP_KEY + 1 else SLIDER_GROUP_KEY)
+            try {
+                val h = tileHeight.invoke(defaultsInstance, composer, 6) as Float
+                if (gap) {
+                    box.invoke(null, height.invoke(null, companion, h), composer, 0)
+                } else {
+                    val state = getValue.invoke(
+                        collectAsState.invoke(null, getState.invoke(viewModel), getCurrentState.invoke(viewModel), null, composer, 0, 2),
+                    )
+                    val modifier = sliderModifier(
+                        h, dimension.invoke(null, rowGapId, composer, 0) as Float, dimension.invoke(null, cornerId, composer, 0) as Float,
+                    )
+                    if (stateClass.isInstance(state)) cell.invoke(null, tileField.get(viewModel), state, modifier, false, composer, 0, 0)
+                }
+            } finally {
+                endGroup.invoke(composer)
+            }
+            null
+        }
+    }
+
+    /**
+     * The separate panel switches to the editor and back in stages (Nothing's
+     * `Ds1StagedTransitionController`): the next body is laid out unseen, and once it reports that
+     * it is there the old one fades out and it fades in. Nothing's grids report and fade
+     * themselves; AOSP's did neither, so the editor lay over the tiles until a timeout.
+     */
+    private class DualEditor(ctx: HookContext) {
+        private val locals = ctx.findClass("com.nothing.systemui.qs.workspace.LocalDS1EditOverlayExitHandlerKt")
+        private val editPlaced = locals.getMethod("getLocalDS1EditChromePlacedSink").invoke(null)
+        private val tilesComposed = locals.getMethod("getLocalDS1QsTilesComposedSink").invoke(null)
+        private val composerClass = ctx.findClass("androidx.compose.runtime.Composer")
+        private val consume = composerClass.getMethod("consume", ctx.findClass("androidx.compose.runtime.CompositionLocal"))
+        private val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        private val companion = modifierClass.getField("Companion").get(null)
+        private val then = modifierClass.getMethod("then", modifierClass)
+        private val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        private val invoke0 = ctx.findClass("kotlin.jvm.functions.Function0").getMethod("invoke")
+        private val invoke2 = ctx.findClass("kotlin.jvm.functions.Function2").getMethod("invoke", Any::class.java, Any::class.java)
+        private val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        private val onPlaced = ctx.findClass("androidx.compose.ui.layout.OnPlacedModifierKt").getMethod("onPlaced", modifierClass, function1)
+        private val graphicsLayer = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerModifierKt").getMethod("graphicsLayer", modifierClass, function1)
+        private val setAlpha = ctx.findClass("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setAlpha", Float::class.javaPrimitiveType)
+        private val loader = ctx.classLoader
+
+        /** The transition's state, remembered by the panel. */
+        @Volatile private var controller: java.lang.ref.WeakReference<Any>? = null
+
+        /** Modifiers by the panel's callback, so a recomposition passes the same one. */
+        private val edit = WeakHashMap<Any, Any>()
+        private val grid = WeakHashMap<Any, Pair<Int, Any>>()
+
+        init {
+            val controllerClass = ctx.findClass("com.nothing.systemui.qs.workspace.Ds1StagedTransitionController")
+            val getEditAlpha = controllerClass.getMethod("getEditAlpha")
+            val getValue = ctx.findClass("androidx.compose.animation.core.Animatable").getMethod("getValue")
+            controllerClass.declaredConstructors.filter { !it.isSynthetic }.forEach { c ->
+                ctx.module.hook(c).intercept { chain ->
+                    chain.proceed().also { controller = java.lang.ref.WeakReference(chain.thisObject!!) }
+                }
+            }
+            // EditTileGrid(tiles, modifier, onAdd, onRemove, onSetTiles, onStopEditing, composer, changed)
+            val editGrid = ctx.findClass(INFINITE_GRID_LAYOUT).declaredMethods
+                .single { it.name == "EditTileGrid" && it.parameterCount == 8 && !it.isBridge }
+            ctx.module.hook(editGrid).intercept { chain ->
+                if (!DualShade.on) return@intercept chain.proceed()
+                val sink = consume.invoke(chain.getArg(6), editPlaced) ?: return@intercept chain.proceed()
+                val ours = synchronized(edit) {
+                    edit.getOrPut(sink) {
+                        val placed = onPlaced.invoke(null, companion, lambda("QsEditorPlaced") { invoke0.invoke(sink) })
+                        graphicsLayer.invoke(null, placed, lambda("QsEditorAlpha") { scope ->
+                            val alpha = controller?.get()?.let { getValue.invoke(getEditAlpha.invoke(it)) as Float } ?: 1f
+                            setAlpha.invoke(scope, alpha)
+                        })
+                    }
+                }
+                val given = chain.getArg(1)
+                if (io.github.kev1nweng.nothingkit.xposed.util.ModifierChain.contains(given, ours)) return@intercept chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[1] = then.invoke(ours, given)
+                chain.proceed(args)
+            }
+        }
+
+        /** [modifier] reporting the tiles' placement, for the way back from the editor. */
+        fun gridModifier(modifier: Any, tiles: Int, composer: Any): Any {
+            val sink = consume.invoke(composer, tilesComposed) ?: return modifier
+            val (_, ours) = synchronized(grid) {
+                grid[sink]?.takeIf { it.first == tiles } ?: (tiles to onPlaced.invoke(
+                    null, companion, lambda("QsTilesPlaced") { invoke2.invoke(sink, tiles, tiles) },
+                )!!).also { grid[sink] = it }
+            }
+            return then.invoke(modifier, ours)!!
+        }
+
+        private fun lambda(name: String, body: (Any) -> Unit): Any =
+            Proxy.newProxyInstance(loader, arrayOf(function1)) { p, m, args ->
+                when (m.name) {
+                    "equals" -> p === args?.get(0)
+                    "hashCode" -> System.identityHashCode(p)
+                    "toString" -> "NothingKit.$name"
+                    else -> body(args!![0]!!).let { unit }
+                }
+            }
+    }
+
+    /**
+     * AOSP's editor only knows the stock tiles: the slider tiles were missing there, and saving a
+     * new order dropped them from the panel. They join its list with separate panels.
+     */
+    private fun installSliderEditing(ctx: HookContext) {
+        val specClass = ctx.findClass("com.android.systemui.qs.pipeline.shared.TileSpec")
+        val getSpec = specClass.getMethod("getSpec")
+        val createSpec = specClass.getMethod("create", String::class.java)
+        val names = listOf("${SLIDER_PREFIX}brightness", "${SLIDER_PREFIX}volume")
+        val stock = ctx.findClass("com.android.systemui.qs.panels.data.repository.StockTilesRepository").getDeclaredMethod("getStockTiles")
+        val interactor = ctx.findClass("com.android.systemui.qs.panels.domain.interactor.EditTilesListInteractor")
+        val getTiles = interactor.declaredMethods.single { it.name == "getTilesToEdit" && it.parameterCount == 1 }
+        val editData = interactor.getDeclaredMethod("ntLegacyTileEditData", specClass)
+        val model = "com.android.systemui.common.shared.model"
+        val text = ctx.findClass("$model.Text\$Loaded").getConstructor(String::class.java)
+        val description = ctx.findClass("$model.ContentDescription\$Loaded").getConstructor(String::class.java)
+        val icon = ctx.findClass("$model.Icon\$Resource").declaredConstructors.single { it.parameterCount == 2 }
+        val data = editData.returnType.declaredConstructors.single { it.parameterCount == 6 && !it.isSynthetic }
+        val unknown = data.parameterTypes[5].getField("UNKNOWN").get(null)
+        // Both are small enough to be inlined there.
+        ctx.deoptimize(getTiles)
+        ctx.module.hook(stock).intercept { chain ->
+            val tiles = chain.proceed() as List<*>
+            if (!DualShade.on) return@intercept tiles
+            val known = tiles.mapTo(HashSet()) { getSpec.invoke(it) }
+            tiles + names.filter { it !in known }.map { createSpec.invoke(null, it) }
+        }
+        ctx.module.hook(editData).intercept { chain ->
+            val name = getSpec.invoke(chain.getArg(0)) as String
+            if (name !in names) return@intercept chain.proceed()
+            val brightness = name.endsWith("brightness")
+            val label = if (brightness) HostText.pick("Brightness", "亮度") else HostText.pick("Volume", "音量")
+            @Suppress("DiscouragedApi")
+            val drawable = HostResources.resources()!!
+                .getIdentifier(if (brightness) "ic_brightness_full" else "ic_volume_media", "drawable", Packages.SYSTEM_UI)
+            data.newInstance(chain.getArg(0), icon.newInstance(drawable, description.newInstance(label)), text.newInstance(label), null, null, unknown)
+        }
+    }
+
+    /**
+     * Modifiers that lay the content out larger than the place it takes: [height] dp tall (null:
+     * as tall as the place) and `outset` dp beyond every side.
+     */
+    private fun overflowLayout(ctx: HookContext): (height: Float?, outset: Float) -> Any {
+        val modifierClass = ctx.findClass("androidx.compose.ui.Modifier")
+        val companion = modifierClass.getField("Companion").get(null)
+        val function3 = ctx.findClass("kotlin.jvm.functions.Function3")
+        val function1 = ctx.findClass("kotlin.jvm.functions.Function1")
+        val unit = ctx.findClass("kotlin.Unit").getField("INSTANCE").get(null)
+        val int = Int::class.javaPrimitiveType
+        val long = Long::class.javaPrimitiveType
+        val layout = ctx.findClass("androidx.compose.ui.layout.LayoutModifierKt").getMethod("layout", modifierClass, function3)
+        val constraints = ctx.findClass("androidx.compose.ui.unit.Constraints")
+        val unbox = constraints.getMethod("unbox-impl")
+        val maxWidth = constraints.getMethod("getMaxWidth-impl", long)
+        val maxHeight = constraints.getMethod("getMaxHeight-impl", long)
+        val newConstraints = ctx.findClass("androidx.compose.ui.unit.ConstraintsKt").getMethod("Constraints", int, int, int, int)
+        val measure = ctx.findClass("androidx.compose.ui.layout.Measurable").getMethod("measure-BRTryo0", long)
+        val measureScope = ctx.findClass("androidx.compose.ui.layout.MeasureScope")
+        val measured = measureScope.getMethod("layout", int, int, Map::class.java, function1)
+        val density = ctx.findClass("androidx.compose.ui.unit.Density").getMethod("getDensity")
+        val placeable = ctx.findClass("androidx.compose.ui.layout.Placeable")
+        val place = ctx.findClass("androidx.compose.ui.layout.Placeable\$PlacementScope")
+            .getMethod("place", placeable, int, int, Float::class.javaPrimitiveType)
+        fun lambda(iface: Class<*>, name: String, body: (Array<Any?>) -> Any?): Any =
+            Proxy.newProxyInstance(ctx.classLoader, arrayOf(iface)) { p, m, args ->
+                when (m.name) {
+                    "equals" -> p === args?.get(0)
+                    "hashCode" -> System.identityHashCode(p)
+                    "toString" -> "NothingKit.$name"
+                    else -> body(args!!)
+                }
+            }
+        return { height, outset ->
+            layout.invoke(null, companion, lambda(function3, "QsSliderLayout") { a ->
+                val d = density.invoke(a[0]) as Float
+                val c = unbox.invoke(a[2]) as Long
+                val w = maxWidth.invoke(null, c) as Int
+                val h = maxHeight.invoke(null, c) as Int
+                val out = Math.round(outset * d)
+                val cw = w + 2 * out
+                val ch = (if (height != null) Math.round(height * d) else h) + 2 * out
+                val child = measure.invoke(a[1], newConstraints.invoke(null, cw, cw, ch, ch))
+                measured.invoke(a[0], w, h, emptyMap<Any, Any>(), lambda(function1, "QsSliderPlace") { b ->
+                    place.invoke(b[0], child, -out, -out, 0f)
+                    unit
+                })
+            })!!
+        }
     }
 
     /**
