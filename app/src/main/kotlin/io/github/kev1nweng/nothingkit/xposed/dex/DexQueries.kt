@@ -102,6 +102,21 @@ object DexQueries {
         mapOf("callers" to callersOf(getters.map { it.descriptor }))
     }
 
+    /**
+     * The callers of the small methods `WidgetAodCrossfadeHook` hooks: a speed-profile compile
+     * inlines `CardWidgetHostView.switchStyle` into `NTWidgetHostController.switchHostViewsStyle`,
+     * and the style switch then never reaches the hook.
+     */
+    val WIDGET_STYLE = DexQuery("systemui.widget_style", Packages.SYSTEM_UI, R.string.query_widget_style, listOf("callers")) {
+        val methods = listOf(
+            "com.nothing.cardhost.CardWidgetHostView" to "switchStyle",
+            "com.android.systemui.keyguard.WakefulnessLifecycle" to "dispatchStartedWakingUp",
+            "com.android.systemui.keyguard.ui.composable.elements.NTWidgetElementProvider" to "NTWidget\$lambda\$12\$lambda\$11",
+        ).flatMap { (cls, name) -> bridge.findMethod { matcher { declaredClass(cls); name(name) } } }
+        check(methods.any { it.name == "switchStyle" }) { "CardWidgetHostView.switchStyle not found" }
+        mapOf("callers" to callersOf(methods.map { it.descriptor }))
+    }
+
     /** DrawerSearchBar's opaque mask (`kc.i.q`): the launcher's only onDrawBehind { drawRect(color, …) } lambda. */
     val SEARCH_MASK = DexQuery("launcher.search_mask", Packages.NOTHING_LAUNCHER, R.string.query_search_mask, listOf("mask")) {
         val mask = bridge.findMethod {
@@ -429,7 +444,7 @@ object DexQueries {
     }
 
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
-        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, CLOCK_FONT, RECENTS_START,
+        APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, CLOCK_FONT, RECENTS_START,
         APP_NAME_SCORE)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }

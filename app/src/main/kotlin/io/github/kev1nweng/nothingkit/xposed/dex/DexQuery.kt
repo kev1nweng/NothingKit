@@ -47,11 +47,15 @@ class DexEnv(val bridge: DexKitBridge, private val resources: (rClass: String, t
      * Every method of the app that calls one of [methods] (dex descriptors), as one output that
      * [DexResults.executables] reads back. Hooks on small methods deoptimize these: once the
      * background dexopt compiles the app (speed-profile), ART inlines small callees into their
-     * callers and those calls skip the hook.
+     * callers and those calls skip the hook. `MethodData.callers` alone misses callers in another
+     * dex file of the app (ART inlines across them), so the calls are also matched by descriptor.
      */
     fun callersOf(methods: Collection<String>): String {
         check(methods.isNotEmpty()) { "no methods to find callers of" }
-        return methods.flatMap { d -> bridge.getMethodData(d)?.callers ?: error("$d not found") }
+        return methods.flatMap { d ->
+            val sameDex = bridge.getMethodData(d)?.callers ?: error("$d not found")
+            sameDex + bridge.findMethod { matcher { addInvoke(d) } }
+        }
             .filter { it.name != "<clinit>" }
             .map { it.descriptor }.distinct().sorted().joinToString(LIST_SEPARATOR)
     }
@@ -97,9 +101,12 @@ class DexResults(val query: DexQuery, private val found: Map<String, String>, pr
 object DexCache {
     const val GROUP = "nothingkit_dex"
 
+    /** Raise when a query finds something else in the same APK, so cached results are redone. */
+    private const val REVISION = 2
+
     fun fingerprint(apkPath: String): String {
         val apk = File(apkPath)
-        return "${Build.FINGERPRINT}|$apkPath|${apk.length()}|${apk.lastModified()}"
+        return "${Build.FINGERPRINT}|$apkPath|${apk.length()}|${apk.lastModified()}|r$REVISION"
     }
 
     private fun fingerprintKey(packageName: String) = "fp/$packageName"

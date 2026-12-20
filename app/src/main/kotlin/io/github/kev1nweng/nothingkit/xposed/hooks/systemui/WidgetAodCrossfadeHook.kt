@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import io.github.kev1nweng.nothingkit.shared.Features
 import io.github.kev1nweng.nothingkit.xposed.Hook
 import io.github.kev1nweng.nothingkit.xposed.HookContext
+import io.github.kev1nweng.nothingkit.xposed.dex.DexQueries
 import java.util.WeakHashMap
 import kotlin.math.pow
 
@@ -60,13 +61,19 @@ object WidgetAodCrossfadeHook : Hook {
             it.name == "switchStyle" && it.parameterCount == 3 && it.parameterTypes[0] == Int::class.javaPrimitiveType
         }
 
+        // All three hooked methods are small; a speed-profile compile inlines them into their callers.
+        runCatching { ctx.deoptimizeCallers(ctx.dex(DexQueries.WIDGET_STYLE)) }
+            .onFailure { ctx.logError("Widget style callers not deoptimized; the crossfade may be skipped", it) }
+
         // switchStyle(style, copyScrollStatus, smoothScroll)
         ctx.module.hook(switchStyle).intercept { chain ->
             val view = chain.thisObject as View
             val style = chain.getArg(0) as Int
             aodStyle = style == 2
-            val target = (if (style == 1) normalStyleView else simpleStyleView).get(view)
-            val switches = currentViewMode.getInt(view) == 1 && initialStyle.getInt(view) != style && target != null
+            // A widget with no simple view switches its normal one itself (`IStyleSwitchable`), if it can.
+            val simple = simpleStyleView.get(view)
+            val target = if (style == 1) normalStyleView.get(view) else simple
+            val switches = currentViewMode.getInt(view) == 1 && initialStyle.getInt(view) != style && (target != null || simple == null)
             val parent = view.parent as? ViewGroup
             if (!switches || parent == null || !view.isAttachedToWindow || !view.isShown || view.width == 0) {
                 return@intercept chain.proceed()
@@ -80,6 +87,7 @@ object WidgetAodCrossfadeHook : Hook {
             // Lucent live blur regions can't be in the snapshot; they fade with it.
             val blurs = LucentLiveBlurHook.overlayBlurs(view, parent, left, top, windowRect = false)
             val result = chain.proceed()
+            if (initialStyle.getInt(view) != style) return@intercept result
             runCatching { crossfade(view, parent, snapshot, blurs) }
                 .onFailure { ctx.logError("Widget crossfade failed", it) }
             result
@@ -99,10 +107,6 @@ object WidgetAodCrossfadeHook : Hook {
         if (update == null) {
             ctx.logError("NTWidgetElementProvider alpha update not found; widgets still fade in on wake")
         } else {
-            // It is tiny and called from a synthetic lambda; keep the call from being inlined.
-            (0 until 32).mapNotNull { ctx.findClassOrNull("$WIDGET_ELEMENT\$\$ExternalSyntheticLambda$it") }
-                .flatMap { it.declaredMethods.filter { m -> m.name == "invoke" } }
-                .forEach { ctx.deoptimize(it) }
             ctx.module.hook(update).intercept { chain ->
                 val result = chain.proceed()
                 val container = chain.getArg(2) as? View
