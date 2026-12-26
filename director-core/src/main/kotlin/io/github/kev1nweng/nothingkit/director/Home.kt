@@ -187,8 +187,23 @@ class Home(val director: Director, val journal: Journal? = null) {
     private var scaleTarget = Double.NaN
     private var scaleHandbackSince = NEVER
 
+    /**
+     * An unlock to the home screen: the screen came on (the launcher was parked: zoomed out and
+     * blurred) and nothing else happened since. SystemUI zooms the revealed surface itself
+     * (500 ms easeOutExpo: no finger releases an unlock, so a spring has no speed to carry), so
+     * the home screen's own scale and blur go to rest at once instead of springing in under it.
+     * Disarmed by any gesture or launch, and once used.
+     */
+    var unlockSnap = false
+        private set
+
     /** Steps the director and switches ownership with the event. */
     fun step(e: Event) {
+        when (e.type) {
+            Ev.SCREEN_ON -> unlockSnap = true
+            Ev.APP_SWIPE_START, Ev.HOME_SWIPE_START, Ev.BACK_DRAG_START, Ev.LAUNCH_REQUESTED, Ev.LAUNCH_STARTED -> unlockSnap = false
+            else -> {}
+        }
         val before = director.launcherState
         val fingerBefore = director.gesture != Gesture.NONE
         director.step(e)
@@ -386,6 +401,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         if (ownsBlur) driveBlur(t, realNanos, d, input)
         if (ownsScale) driveScale(t, realNanos, d, input)
         driveTip(t, input)
+        if (unlockSnap && d == HomeDemand.HOME) unlockSnap = false
         return t
     }
 
@@ -531,7 +547,7 @@ class Home(val director: Director, val journal: Journal? = null) {
                 else -> BLUR_FOLLOW
             }
             blurTarget = to
-            blurRadius.animTo(to, dynamics, t)
+            if (unlockSnap && d == HomeDemand.HOME) blurRadius.jump(to, REASON_UNSEEN, t) else blurRadius.animTo(to, dynamics, t)
         }
         if (blurRadius.isDone(t, EPSILON) && blurRadius.value(t) != to) blurRadius.jump(to, Reason.SETTLED, t)
         if (full) {
@@ -596,7 +612,7 @@ class Home(val director: Director, val journal: Journal? = null) {
         }
         if (!to.isNaN() && (scaleTarget.isNaN() || kotlin.math.abs(to - scaleTarget) > SCALE_EPSILON / 2)) {
             scaleTarget = to
-            if (director.covered) {
+            if (director.covered || (unlockSnap && d == HomeDemand.HOME)) {
                 scale.jump(to, REASON_UNSEEN, t)
             } else {
                 scale.animTo(to, if (to >= 1.0) SCALE_HOME else SCALE_LEAVE, t)

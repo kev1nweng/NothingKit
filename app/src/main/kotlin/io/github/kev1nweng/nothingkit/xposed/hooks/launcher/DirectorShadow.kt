@@ -408,7 +408,13 @@ internal object DirectorShadow {
         val interactive = runCatching {
             (activity.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         }.getOrDefault(true)
-        if (!interactive) {
+        // Locking from home stops the launcher as the keyguard shows, while the screen still
+        // counts as interactive (Nothing OS 2611271550): taken for an app covering it, the home
+        // screen sprang away (blur and zoom) under the lockscreen's fade.
+        val locked = runCatching {
+            (activity.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+        }.getOrDefault(false)
+        if (!interactive || locked) {
             emit(Ev.SCREEN_OFF)
         } else if (!director.covered && director.isQuiet) {
             // No launch callback, no gesture, and yet something covers the launcher (plan §2.2).
