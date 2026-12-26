@@ -47,6 +47,12 @@ internal object HomeLayer {
     private var workspace: ViewGroup? = null
     private var hotseat: ViewGroup? = null
 
+    /**
+     * The workspace's page dots: a sibling of the workspace and the hotseat, in neither's tree.
+     * Left in the window they stood sharp and unscaled over the blurred, zoomed icons.
+     */
+    private var dots: View? = null
+
     /** Content generations: drawn by the proxy, committed by SurfaceFlinger. */
     private var drawnGen = 0
     private var committedGen = -1
@@ -301,7 +307,13 @@ internal object HomeLayer {
             d.viewTreeObserver.addOnPreDrawListener(preDraw)
             d.viewTreeObserver.addOnDrawListener(onDraw)
         }
-        workspace = ws as? ViewGroup ?: workspace
+        if (ws is ViewGroup && ws !== workspace) {
+            dots?.transitionAlpha = 1f
+            workspace = ws
+            dots = runCatching { ws.javaClass.getMethod("getPageIndicator").invoke(ws) as View? }
+                .onFailure { ctx.logError("Home layer: no page indicator (the dots stay sharp in the window)", it) }.getOrNull()
+            if (shown) dots?.transitionAlpha = 0f
+        }
         hotseat = hs as? ViewGroup ?: hotseat
     }
 
@@ -699,6 +711,10 @@ internal object HomeLayer {
                 action(c, x + c.left - hs.scrollX, y + c.top - hs.scrollY)
             }
         }
+        dots?.takeIf { it.visibility == View.VISIBLE }?.let { v ->
+            val (x, y) = origin(v, root)
+            action(v, x, y)
+        }
     }
 
     /** [v]'s layout position in the window (no transforms). */
@@ -749,10 +765,15 @@ internal object HomeLayer {
     /** A page of the workspace or the hotseat: what the layer draws the children of. */
     private fun covers(v: View): Boolean = v === hotseat || (v.parent != null && v.parent === workspace)
 
-    /** The pages and the hotseat re-record: with their children while shown is false, without while true. */
+    /**
+     * The pages and the hotseat re-record: with their children while shown is false, without while
+     * true. The dots, a view drawn itself, leave the window by their transition alpha, which
+     * `View.draw` skips and the host never writes (it fades them through their own alpha).
+     */
     private fun rerecord() {
         workspace?.let { ws -> for (i in 0 until ws.childCount) ws.getChildAt(i).invalidate() }
         hotseat?.invalidate()
+        dots?.transitionAlpha = if (shown) 0f else 1f
     }
 
     /** Redraws the layer's content; [committedGen] follows once SurfaceFlinger has it. */
