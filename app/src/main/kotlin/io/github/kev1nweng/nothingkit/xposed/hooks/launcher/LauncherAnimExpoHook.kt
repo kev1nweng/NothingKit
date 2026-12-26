@@ -1037,6 +1037,7 @@ object LauncherAnimExpoHook : Hook {
         }
         runCatching { hookRecentsLaunchCut(ctx) }.onFailure { ctx.logError("Recents launch cut hook failed", it) }
         runCatching { SwipeOverlap.install(ctx) }.onFailure { ctx.logError("Swipe overlap hook failed", it) }
+        runCatching { RecentsStuckGuard.install(ctx) }.onFailure { ctx.logError("Stuck gesture guard not installed", it) }
         runCatching { SwipeVerdict.install(ctx) }.onFailure { ctx.logError("Swipe verdict hook failed", it) }
     }
 

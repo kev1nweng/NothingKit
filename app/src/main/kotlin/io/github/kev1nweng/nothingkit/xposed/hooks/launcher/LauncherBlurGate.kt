@@ -178,6 +178,7 @@ internal object LauncherBlurGate {
         private set
 
     private const val REASSERT_MS = 50L
+    private const val BLUR_HANDLES = 4
     private const val RESUME_REASSERT_MS = 300L
 
     /** The launcher of the last depth update ([DirectorDrive] reads its home screen outside swipes). */
@@ -192,6 +193,88 @@ internal object LauncherBlurGate {
     }.getOrDefault(0f)
 
     private var blurSurfaceField: java.lang.reflect.Field? = null
+
+    /**
+     * Our own handles of the last blur layers the launcher made: a layer whose removal was lost
+     * (dropped with a frame, overtaken by a held one) keeps its radius off the launcher's books,
+     * and the launcher's own handle is released with the removal, so nothing could reach it.
+     */
+    private val blurHandles = ArrayDeque<android.view.SurfaceControl>()
+    private var normalState: Any? = null
+    private var setRadius: java.lang.reflect.Method? = null
+
+    /** Recoveries of a blur left at rest whose radius the launcher itself still counted (health report). */
+    var restHealed = 0
+        private set
+
+    private fun keepHandle(layer: android.view.SurfaceControl) = runCatching {
+        val copy = android.view.SurfaceControl::class.java
+            .getConstructor(android.view.SurfaceControl::class.java, String::class.java)
+            .newInstance(layer, "NothingKit blur handle") as android.view.SurfaceControl
+        blurHandles.addLast(copy)
+        // Each handle keeps its layer's memory alive (offscreen once removed): only the last few.
+        while (blurHandles.size > BLUR_HANDLES) blurHandles.removeFirst().release()
+    }
+
+    /**
+     * The home screen at rest (NORMAL, nothing clearing; the caller knows no finger, gesture or
+     * transition is on) has no blur anywhere. A radius left over (a frame held in an unlock's sync
+     * group landing over our clear, a lost removal) blurred the whole home screen until something
+     * made the launcher write its blur again, and the launcher skips writes equal to what it last
+     * wrote. So every blur layer we know of is set to 0 directly, then the launcher's own value is
+     * written again in its frame order. Returns whether the launcher itself still counted a blur.
+     */
+    fun clearAtRest(): Boolean {
+        fun skip(why: String): Boolean {
+            LauncherTrace.log { "blur gate: rest check skipped, $why" }
+            return false
+        }
+        val c = lastDepthController?.get() ?: return skip("no depth controller")
+        if (timedClear || applyingDrawer) return skip("clearing")
+        val normal = normalState ?: return skip("no state")
+        val states = statesOf?.invoke(c).orEmpty()
+        if (states.isEmpty() || !states.all { it === normal }) return skip("states $states")
+        val radius = setRadius ?: return skip("no setter")
+        // A bottom sheet (the widget picker) blurs the home screen in NORMAL through its own depth.
+        val widget = depthValue(c, "widgetDepth")
+        if (widget == null || widget > 1e-3f) return skip("widget depth $widget")
+        // NORMAL's own depth is 0: one left above it (a spring cut off, a lost end) would only
+        // write its radius back, so it is brought to rest through the launcher.
+        val state = depthValue(c, "stateDepth") ?: 0f
+        if (state > 1e-3f) {
+            restHealed++
+            runCatching { depthProperty(c, "stateDepth")?.let { it.javaClass.getMethod("setValue", Float::class.javaPrimitiveType).invoke(it, 0f) } }
+            LauncherTrace.log { "blur gate: rest check, state depth $state at rest, set to 0" }
+        }
+        val counted = currentBlurField?.getInt(c) ?: 0
+        val layers = (listOf(blurSurfaceField?.get(c), baseSurfaceField?.get(c)) + blurHandles)
+            .filterIsInstance<android.view.SurfaceControl>().filter { it.isValid }
+        android.view.SurfaceControl.Transaction().use { t ->
+            layers.forEach { radius.invoke(t, it, 0) }
+            t.apply()
+        }
+        if (counted > 0) {
+            if (state <= 1e-3f) restHealed++
+            runCatching { applyNow?.invoke(c) }
+        }
+        reassert()
+        LauncherTrace.log { "blur gate: rest check, ${layers.size} layers to 0, launcher counted $counted" }
+        return counted > 0 || state > 1e-3f
+    }
+
+    private fun depthProperty(controller: Any, name: String): Any? {
+        var k: Class<*>? = controller.javaClass
+        while (k != null) {
+            val field = k.declaredFields.firstOrNull { it.name == name }
+            if (field != null) return runCatching { field.apply { isAccessible = true }.get(controller) }.getOrNull()
+            k = k.superclass
+        }
+        return null
+    }
+
+    private fun depthValue(controller: Any, name: String): Float? = runCatching {
+        depthProperty(controller, name)?.let { it.javaClass.getMethod("getValue").invoke(it) as Float }
+    }.getOrNull()
     private var baseSurfaceField: java.lang.reflect.Field? = null
 
     /**
@@ -251,6 +334,7 @@ internal object LauncherBlurGate {
             val result = chain.proceed()
             val after = blurSurface.get(chain.thisObject) as? android.view.SurfaceControl
             if (result != null && after != null && after !== before) {
+                keepHandle(after)
                 // Until the launcher's frame lands, the new layer is a shown display root, and a
                 // radius applied directly meanwhile (WindowChannel's flush after 100 ms without a
                 // frame, a write while stopped, a reassert) blurred the whole display, apps
@@ -361,6 +445,8 @@ internal object LauncherBlurGate {
             .onFailure { ctx.logError("Home dim: not moved with new blur layers", it) }
         val setBlurRadius = android.view.SurfaceControl.Transaction::class.java
             .getMethod("setBackgroundBlurRadius", android.view.SurfaceControl::class.java, Int::class.javaPrimitiveType)
+        setRadius = setBlurRadius
+        normalState = ctx.findClass("com.android.launcher3.LauncherState").getField("NORMAL").get(null)
         fun clearNow(controller: Any) = runCatching {
             val surface = (blurSurface.get(controller) ?: baseSurface.get(controller)) as? android.view.SurfaceControl
             if (surface != null && surface.isValid) {
@@ -368,6 +454,41 @@ internal object LauncherBlurGate {
                 reassert()
             }
         }.onFailure { ctx.logError("Immediate blur clear failed", it) }
+        // Locked from the home screen with its blur still clearing (a swipe home, then the power
+        // key within a moment): a stopped launcher draws no frame, so the radius stayed where it
+        // was on the window surface it keeps (`LauncherKeepSurface`), and the next unlock to home
+        // showed the whole screen blurred until the launcher's first frame. At rest the home screen
+        // has no blur: cleared directly at the stop, and again at the start that the unlock brings.
+        runCatching {
+            val launcherClass = ctx.findClass("com.android.launcher3.Launcher")
+            val normal = ctx.findClass("com.android.launcher3.LauncherState").getField("NORMAL").get(null)
+            var stoppedAtHome = false
+            ctx.module.hook(launcherClass.getDeclaredMethod("onStop")).intercept { chain ->
+                chain.proceed().also {
+                    runCatching {
+                        val activity = chain.thisObject as android.app.Activity
+                        val interactive = activity.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+                        val controller = lastDepthController?.get()
+                        if (!interactive && controller != null && statesOf?.invoke(controller)?.all { it === normal } == true) {
+                            stoppedAtHome = true
+                            if (currentBlur.getInt(controller) > 0) {
+                                LauncherTrace.log { "blur gate: locked at home with blur ${currentBlur.getInt(controller)}, cleared" }
+                                clearNow(controller)
+                            }
+                        }
+                    }
+                }
+            }
+            ctx.module.hook(launcherClass.getDeclaredMethod("onStart")).intercept { chain ->
+                chain.proceed().also {
+                    if (stoppedAtHome) {
+                        stoppedAtHome = false
+                        val controller = lastDepthController?.get()
+                        if (controller != null && statesOf?.invoke(controller)?.all { it === normal } == true) clearNow(controller)
+                    }
+                }
+            }
+        }.onFailure { ctx.logError("Blur gate: blur not cleared when locked at home", it) }
         // Resumed (an unlock, a return home): whatever a stopped window applied directly may have
         // been overtaken by a frame held until now.
         runCatching {

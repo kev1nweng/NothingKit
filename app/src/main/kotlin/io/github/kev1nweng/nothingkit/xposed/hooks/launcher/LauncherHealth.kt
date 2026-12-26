@@ -57,6 +57,15 @@ internal object LauncherHealth {
         }
     }
 
+    /** A stuck state was found and undone ([RecentsStuckGuard]): kept and logged, the drive stays on. */
+    fun healed(what: String) {
+        runCatching {
+            record("healed: $what")
+            ctx.log("Launcher director: healed, $what")
+            LauncherTrace.write("M healed: $what")
+        }
+    }
+
     private fun record(text: String) {
         violation = "${SystemClock.elapsedRealtime() / 1000}s $text"
     }
@@ -90,7 +99,7 @@ internal object LauncherHealth {
             c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode
         }.getOrDefault(-1L)
         return buildString {
-            appendLine("L$level · violations $violations")
+            appendLine("L$level · violations $violations · healed ${RecentsStuckGuard.healed} · blur ${LauncherBlurGate.restHealed}")
             appendLine(DirectorShadow.healthLine())
             appendLine(DirectorDrive.healthLine())
             append("key ${Build.FINGERPRINT} · launcher $version")
