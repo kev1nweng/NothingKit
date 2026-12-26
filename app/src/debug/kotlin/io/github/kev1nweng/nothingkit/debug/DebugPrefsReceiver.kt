@@ -38,16 +38,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Nothing's pop-up view; shell-posted notifications can't carry a content intent):
  *
  *     adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver \
- *         -a io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION [--ei id 2]
+ *         -a io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION [--ei id 2] [--ei lines 5]
  *
- * (`id`, default 1: a re-post of the same id gets no new heads-up.)
+ * (`id`, default 1: a re-post of the same id gets no new heads-up; `lines`: a big text of that
+ * many lines and an action, for a taller banner.)
  *
  * Result code: 0 ok, 1 bad arguments, 2 framework not connected.
  */
 class DebugPrefsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == POST_TEST_NOTIFICATION) {
-            postTestNotification(context, intent.getIntExtra("id", 1))
+            postTestNotification(context, intent.getIntExtra("id", 1), intent.getIntExtra("lines", 1))
             return
         }
         if (intent.action == CLEAR_DEX_CACHE) {
@@ -76,7 +77,7 @@ class DebugPrefsReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun postTestNotification(context: Context, id: Int) {
+    private fun postTestNotification(context: Context, id: Int, lines: Int) {
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         nm.createNotificationChannel(
             android.app.NotificationChannel("debug_test", "Debug test", android.app.NotificationManager.IMPORTANCE_HIGH),
@@ -93,6 +94,14 @@ class DebugPrefsReceiver : BroadcastReceiver() {
             .setContentText("Test notification $id")
             .setContentIntent(open)
             .setAutoCancel(true)
+            .apply {
+                if (lines > 1) {
+                    style = android.app.Notification.BigTextStyle()
+                        .bigText((1..lines).joinToString("\n") { "Test notification $id, line $it" })
+                    // Without an action the banner stays the compact one-line layout.
+                    addAction(android.app.Notification.Action.Builder(null, "Open", open).build())
+                }
+            }
             .build()
         runCatching { nm.notify(id, n) }.onFailure { Log.e(TAG, "notify failed", it); resultCode = 1 }
     }
