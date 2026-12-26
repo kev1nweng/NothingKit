@@ -482,6 +482,14 @@ object Features {
         targets = setOf(Packages.NOTHING_LAUNCHER),
     )
 
+    val DEBUG_SYSBAR_PROBE = Feature(
+        key = "debug_sysbar_probe",
+        category = Category.DEBUG,
+        title = R.string.feature_debug_probe_title,
+        summary = R.string.feature_debug_probe_summary,
+        targets = setOf(Packages.SYSTEM),
+    )
+
     val DEBUG_SF_FRAME_OVERLAY = Feature(
         key = "debug_sf_frame_overlay",
         category = Category.DEBUG,
@@ -498,6 +506,7 @@ object Features {
         LOCKSCREEN_HIDE_NAV_HANDLE,
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
+        AOD_WAKE_LEAN,
         UNLOCK_ZOOM_ANIMATION,
         UNLOCK_SOUND_ONCE,
         UNLOCK_KEEP_WALLPAPER,
@@ -506,7 +515,6 @@ object Features {
         BOUNCER_PIN_PAD_STYLE,
         BOUNCER_PIN_DOTS_POSITION,
         BOUNCER_EMERGENCY_ALIGN,
-        AOD_WAKE_LEAN,
         BOUNCER_SWIPE_FOLLOW,
         // Notifications & Quick Settings
         SHADE_BLUR,
@@ -525,6 +533,7 @@ object Features {
         DRAWER_BLUR,
         DRAWER_BACK,
         THUMB_REACH,
+        PINYIN_APP_SEARCH,
         // Navigation
         NAV_HANDLE_AOSP_WIDTH,
         NAV_HANDLE_FOLLOW,
@@ -536,7 +545,6 @@ object Features {
         LUCENT_LIVE_BLUR,
         LUCENT_ICONS,
         ICON_GLYPH_SIZE,
-        PINYIN_APP_SEARCH,
         GLASS_RIM,
         // Display
         REFRESH_IDLE_TIMEOUT,
@@ -553,5 +561,6 @@ object Features {
         DEBUG_ALLOW_SECURE_CAPTURE,
         DEBUG_SF_FRAME_OVERLAY,
         DEBUG_MOTION_RECORDER,
+        DEBUG_SYSBAR_PROBE,
     )
 }

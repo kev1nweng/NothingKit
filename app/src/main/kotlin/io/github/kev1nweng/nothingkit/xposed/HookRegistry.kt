@@ -112,6 +112,7 @@ object HookRegistry {
         HapticThrottleHook,
         SfFrameOverlayHook,
         io.github.kev1nweng.nothingkit.xposed.hooks.systemui.FluidStatusBarTintHook,
+        io.github.kev1nweng.nothingkit.xposed.hooks.system.SysBarProbeHook,
         MotionRecorderHook,
         RefreshIdleTimeoutHook,
         io.github.kev1nweng.nothingkit.xposed.hooks.system.GlassCornerRadiusHook,
