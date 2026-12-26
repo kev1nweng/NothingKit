@@ -29,6 +29,14 @@ internal object SwipeOverlap {
     private val held = ArrayList<() -> Unit>()
     private var deadline: Runnable? = null
 
+    /**
+     * Counts the host's recents starts, held or not. A start replaces the previous one's listeners
+     * (`removeAllListeners`), so a held start run after a newer one had started took that newer
+     * gesture's listeners away: its handler never heard of a start or a cancel and stayed in the
+     * gesture's pose (a lone card, icons hidden, swipes dead). Only the newest start may run.
+     */
+    private var starts = 0
+
     private val link: SwipeLink get() = DirectorShadow.swipe
 
     fun install(ctx: HookContext) {
@@ -46,6 +54,7 @@ internal object SwipeOverlap {
         }
         ctx.module.hook(run).intercept { chain ->
             val now = SystemClock.uptimeNanos()
+            val start = ++starts
             if (!LauncherAnimExpoHook.startingTakenRecents || !link.isTaken(now) || !link.holdsStart(now) || LauncherTrace.has('H')) {
                 return@intercept chain.proceed()
             }
@@ -55,7 +64,11 @@ internal object SwipeOverlap {
             held += {
                 if (!done) {
                     done = true
-                    runCatching { run.invoke(self, *args) }.onFailure { ctx.logError("Held recents start failed", it) }
+                    if (start != starts) {
+                        LauncherTrace.log { "swipe overlap: held start dropped, a newer one started" }
+                    } else {
+                        runCatching { run.invoke(self, *args) }.onFailure { ctx.logError("Held recents start failed", it) }
+                    }
                 }
             }
             LauncherTrace.log { "swipe overlap: recents start held for the finish back to the app" }

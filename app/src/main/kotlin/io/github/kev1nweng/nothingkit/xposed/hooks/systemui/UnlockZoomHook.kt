@@ -308,6 +308,32 @@ object UnlockZoomHook : Hook {
             chain.proceed()
         }
 
+        // Another transition is ready while the zoom plays: Shell only offers it to the playing
+        // transition's handler to merge, and the unlock's handler, done from its own view, never
+        // takes it, so it waited for the held finish (up to [HOLD_LIMIT_MS]). A swipe up right
+        // after unlocking had its recents transition start that late, under a gesture already
+        // running. The zoom ends at once instead and the held finish goes, so the queue moves.
+        runCatching {
+            val track = ctx.findClass("${transitions.name}\$Track")
+            val ready = track.getDeclaredField("mReadyTransitions").apply { isAccessible = true }
+            val processReadyQueue = transitions.getDeclaredMethod("processReadyQueue", track).apply { isAccessible = true }
+            ctx.module.hook(processReadyQueue).intercept { chain ->
+                val z = zoom
+                // The unlock's own later transitions (a going-away then a wake) wait as before.
+                val waiting = if (z == null || z.done) null else runCatching {
+                    (ready.get(chain.getArg(0)) as List<*>).firstOrNull()
+                        ?.takeUnless { ofUnlock(infoField.get(it)!!) }?.let { tokenField.get(it) as IBinder }
+                }.getOrNull()
+                if (z == null || waiting == null || waiting === z.token) return@intercept chain.proceed()
+                ctx.log("Unlock zoom: cut short at ${progress(z)}, another transition is ready")
+                val held = z.finishHeld
+                runCatching { if (z.leash.isValid) SurfaceControl.Transaction().also { frame(it, z, 1f) }.apply() }
+                // With the finish held, letting it go runs this queue itself.
+                release(chain.thisObject, z)
+                if (held) null else chain.proceed()
+            }
+        }.onFailure { ctx.logError("Unlock zoom: a transition queued behind it waits for the zoom", it) }
+
         // An unlock that comes while a transition with the task is already playing (a swipe had
         // started the going-away transition): adopt it on Shell's thread.
         adopt = {

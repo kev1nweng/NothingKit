@@ -10,6 +10,10 @@
 
 Screen geometry is the test phone's (1260 × 2800, gesture navigation, the overview card centred at
 y ≈ 1300). Taps only hit card / icon spots of apps where a stray tap is harmless (Amazon, Chrome, Zhihu).
+Icon taps go to the dock's Chrome only: a card scroll that lands on the home screen turns its page, and
+a tap on a home-screen slot then opened whatever sat there on the next page (Outlook, once). Every op
+is gated on the focused app, not only each chunk (the gate's dumpsys adds ≈0.1 s before each op, so
+sequences from before 2026-12-26 are not comparable seed for seed).
 """
 import os
 import random
@@ -17,7 +21,7 @@ import re
 import sys
 
 APPS = "com.nothing.launcher,com.amazon.mShop,com.android.chrome,com.zhihu.android,com.google.android.apps.maps,com.pinterest"
-ICONS = [(1052, 872), (768, 872), (772, 2360)]  # Amazon, Zhihu, Chrome on the home screen
+ICONS = [(772, 2360)]  # Chrome in the dock (the same on every home-screen page)
 
 # name, weight, builder(rng) → script lines
 def flick_home(r):
@@ -66,8 +70,8 @@ def gen(seed, chunks, per):
     r = random.Random(seed)
     names = []
     for _ in range(chunks):
-        print(f"focusany {APPS}")
         for _ in range(per):
+            print(f"focusany {APPS}")
             name, _, build = r.choices(OPS, weights=[w for _, w, _ in OPS])[0]
             names.append(name)
             for line in build(r):

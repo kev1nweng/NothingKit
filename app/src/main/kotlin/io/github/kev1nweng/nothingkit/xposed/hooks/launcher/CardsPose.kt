@@ -7,6 +7,7 @@ import android.view.View
 import io.github.kev1nweng.nothingkit.director.HostFollow
 import io.github.kev1nweng.nothingkit.xposed.HookContext
 import java.lang.reflect.Method
+import kotlin.math.abs
 
 /**
  * The recents cards' pose, shown continuous whoever writes it (M6, plan §5.6, the Cards channel).
@@ -109,7 +110,36 @@ internal object CardsPose {
         }
         val get = methods.first { it.name == "get" && it.parameterCount == 1 && !it.isBridge }
         ctx.module.hook(get).intercept { chain ->
-            if (!p.applied.isNaN() && !p.host.isNaN()) p.host else chain.proceed()
+            if (!rawRead && !p.applied.isNaN() && !p.host.isNaN()) p.host else chain.proceed()
+        }
+    }
+
+    /** The getters read the view itself, not the ledger ([adoptDirectWrites]). */
+    private var rawRead = false
+
+    /**
+     * The host also sets these through RecentsView's own setters (`setFullscreenProgress` in
+     * `RecentsViewStateController.setState` and the quick switch controllers), which the ledger
+     * never sees: a follower still easing then wrote over the state's value and, settled, left the
+     * stale one for good (a big rounded card at a background state's pose). What the view holds
+     * that differs from what was last written is such a write: it becomes the host's value.
+     */
+    private fun adoptDirectWrites(rv: View, t: Long) {
+        for (i in props.indices) {
+            val p = props[i] ?: continue
+            if (p.host.isNaN()) continue
+            val written = if (p.applied.isNaN()) p.host else p.applied
+            rawRead = true
+            val raw = try {
+                runCatching { p.property.get(rv) }.getOrNull()
+            } finally {
+                rawRead = false
+            } ?: continue
+            if (abs(raw - written) <= 1e-4f) continue
+            LauncherTrace.write("M cards ${p.name} written directly: $raw (ours $written)")
+            p.host = raw
+            p.applied = Float.NaN
+            p.follow?.reset(raw.toDouble(), t)
         }
     }
 
@@ -235,6 +265,7 @@ internal object CardsPose {
             return
         }
         val t = frameTime()
+        adoptDirectWrites(rv, t)
         var active = false
         for (i in props.indices) {
             val p = props[i] ?: continue
@@ -263,6 +294,7 @@ internal object CardsPose {
     /** Shows the host's values (with the rise) and forgets every offset. */
     private fun settleAll(rv: View) {
         val t = frameTime()
+        adoptDirectWrites(rv, t)
         for (i in props.indices) {
             val p = props[i] ?: continue
             if (p.host.isNaN()) continue

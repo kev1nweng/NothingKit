@@ -245,11 +245,23 @@ internal object LauncherBlurGate {
                 depthController.getDeclaredMethod("setBaseSurfaceOverride", android.view.SurfaceControl::class.java, Boolean::class.javaPrimitiveType)
             }.getOrNull(),
         ).filterNotNull().forEach(ctx::deoptimize)
+        val baseSurface = depthController.getDeclaredField("mBaseSurface").apply { isAccessible = true }
         ctx.module.hook(setup).intercept { chain ->
             val before = blurSurface.get(chain.thisObject)
             val result = chain.proceed()
             val after = blurSurface.get(chain.thisObject) as? android.view.SurfaceControl
             if (result != null && after != null && after !== before) {
+                // Until the launcher's frame lands, the new layer is a shown display root, and a
+                // radius applied directly meanwhile (WindowChannel's flush after 100 ms without a
+                // frame, a write while stopped, a reassert) blurred the whole display, apps
+                // included, until the held frame finally came. Placed under the window now (empty, a
+                // new layer has no radius: nothing shows), such a radius only blurs behind the window.
+                runCatching {
+                    val base = baseSurface.get(chain.thisObject) as? android.view.SurfaceControl
+                    if (base != null && base.isValid && after.isValid) {
+                        android.view.SurfaceControl.Transaction().reparent(after, base).apply()
+                    }
+                }.onFailure { ctx.logError("Launcher blur: a new blur layer stays unparented until the next frame", it) }
                 runCatching { HomeDim.joinNewBlur(txField.get(result) as android.view.SurfaceControl.Transaction, after) }
                     .onFailure { ctx.logError("Home dim: not moved with a new blur layer", it) }
             }

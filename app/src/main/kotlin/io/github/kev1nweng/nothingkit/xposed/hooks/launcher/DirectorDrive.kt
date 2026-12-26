@@ -459,7 +459,6 @@ internal object DirectorDrive {
             input.scaleShown = HomeScalePresenter.shown(v).toDouble()
         }
         val modeBefore = home.mode
-        val wasGated = !home.cardsMayEnter
         val t = home.frame(now, interval, input)
         lastReal = now
         lastMotion = t
@@ -483,12 +482,16 @@ internal object DirectorDrive {
         val sw = root?.width?.toFloat() ?: 0f
         val dimBusy = sw > 0f && HomeDim.frame(now, home.director.demand, sw, sw * ICON_FRACTION)
         CardsRise.apply(recents, home.rise.value(t).toFloat())
-        if (wasGated && home.cardsMayEnter) {
+        // Level, not edge: the gate also opens on events between frames, and a frame that only
+        // saw it open never replayed what it held (the neighbouring cards stayed off screen, or
+        // recents never attached: a lone card in a gesture's pose).
+        if (home.cardsMayEnter) {
             releaseAttach()
             releaseLiveTile()
         }
-        // The swipe is over: its handler is not to be called any more.
-        if (home.director.gesture == Gesture.NONE) heldAttach = null
+        // The swipe is over with a call still held: the host decides from its own end state now
+        // (dropped, RecentsView kept whatever attach state the pause had left).
+        if (home.director.gesture == Gesture.NONE) releaseAttach()
         WindowModeTip.drive(tip, tipWanted)
         // The one layer follows the mode in the window's pre-draw.
         root?.invalidate()
