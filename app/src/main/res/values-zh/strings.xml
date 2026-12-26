@@ -15,6 +15,8 @@
     <string name="feature_lockscreen_shortcut_spacing_summary">让手电筒和相机按钮到屏幕底部的距离与到屏幕两侧的距离相同；解锁时与锁屏其他内容一起消失，不再残留</string>
     <string name="feature_lockscreen_hide_nav_handle_title">锁屏隐藏小白条</string>
     <string name="feature_lockscreen_hide_nav_handle_summary">在锁屏界面隐藏手势导航条（上滑手势不受影响），并把底部提示文字下移到指纹与屏幕底边的正中间</string>
+    <string name="feature_lockscreen_carrier_text_title">自定义运营商名称</string>
+    <string name="feature_lockscreen_carrier_text_summary">把锁屏左上角的运营商名称换成你自己的文字</string>
     <string name="feature_lockscreen_wake_animation_title">亮屏 / 熄屏动画优化</string>
     <string name="feature_lockscreen_wake_animation_summary">亮屏时锁屏元素以 500ms easeOutExpo 上浮并淡入，熄屏时淡出而不是瞬间消失；息屏显示关闭、定时未到和常亮三种模式分别适配，AOD 可见时不淡入淡出</string>
     <string name="feature_lockscreen_widget_aod_crossfade_title">AOD 小组件交叉渐变</string>
@@ -216,4 +218,6 @@
     <string name="update_notification_title">NothingKit %1$s</string>
     <string name="update_notification_ready">已下载，点按安装</string>
     <string name="update_notification_available">有新版本可用</string>
+    <string name="lockscreen_carrier_text_label">锁屏运营商名称</string>
+    <string name="lockscreen_carrier_text_hint">留空则显示原本的名称；只填一个空格可以隐藏它。修改立即生效</string>
 </resources>

@@ -36,7 +36,10 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import io.github.kev1nweng.nothingkit.shared.LockscreenCarrier
 import io.github.kev1nweng.nothingkit.shared.RefreshIdle
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateOf
 import kotlin.math.roundToInt
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -119,6 +122,11 @@ private class SettingsStore private constructor(private val prefs: SharedPrefere
     fun set(category: Category, on: Boolean) = write(category.masterKey, on)
     fun set(feature: Feature, on: Boolean) = write(feature.key, on)
 
+    fun getString(key: String): String = prefs?.getString(key, "").orEmpty()
+    fun putString(key: String, value: String) {
+        prefs?.edit()?.putString(key, value)?.apply()
+    }
+
     fun getInt(key: String, default: Int): Int = prefs?.getInt(key, default) ?: default
     fun putInt(key: String, value: Int) {
         prefs?.edit()?.putInt(key, value)?.apply()
@@ -183,6 +191,10 @@ private fun CategoryPage(service: XposedService?, category: Category, features: 
         item { Box(Modifier.height(8.dp)) }
         segmented(features) { feature, shape ->
             FeatureRow(feature, store, enabled = masterOn, shape = shape)
+        }
+        if (category == Category.LOCKSCREEN) {
+            item { Box(Modifier.height(8.dp)) }
+            item { CarrierTextField(store, enabled = masterOn && store.editable && store.isOn(Features.LOCKSCREEN_CARRIER_TEXT)) }
         }
         if (category == Category.WALLPAPER) {
             item { Box(Modifier.height(8.dp)) }
@@ -416,6 +428,34 @@ private fun FeatureRow(feature: Feature, store: SettingsStore, enabled: Boolean,
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
             ),
         )
+    }
+}
+
+/** [Features.LOCKSCREEN_CARRIER_TEXT]'s text; SystemUI picks each change up at once. */
+@Composable
+private fun CarrierTextField(store: SettingsStore, enabled: Boolean) {
+    var text by remember { mutableStateOf(store.getString(LockscreenCarrier.KEY_TEXT)) }
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    val v = it.replace("\n", "").take(LockscreenCarrier.MAX_LENGTH)
+                    text = v
+                    store.putString(LockscreenCarrier.KEY_TEXT, v)
+                },
+                label = { Text(stringResource(R.string.lockscreen_carrier_text_label)) },
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                stringResource(R.string.lockscreen_carrier_text_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
     }
 }
 

@@ -75,6 +75,12 @@ object RefreshIdle {
     fun clamp(ms: Int) = ms.coerceIn(MIN_MS, MAX_MS)
 }
 
+object LockscreenCarrier {
+    /** String; empty keeps the stock name. Never rename once shipped. */
+    const val KEY_TEXT = "lockscreen_carrier_text_value"
+    const val MAX_LENGTH = 32
+}
+
 object ModulePrefs {
     /** Remote-preferences group written by the app and read by the hooks. */
     const val GROUP = "nothingkit"
@@ -103,6 +109,14 @@ object Features {
         title = R.string.feature_lockscreen_hide_nav_handle_title,
         summary = R.string.feature_lockscreen_hide_nav_handle_summary,
         targets = setOf(Packages.SYSTEM_UI, Packages.NOTHING_LAUNCHER),
+    )
+
+    val LOCKSCREEN_CARRIER_TEXT = Feature(
+        key = "lockscreen_carrier_text",
+        category = Category.LOCKSCREEN,
+        title = R.string.feature_lockscreen_carrier_text_title,
+        summary = R.string.feature_lockscreen_carrier_text_summary,
+        targets = setOf(Packages.SYSTEM_UI),
     )
 
     val LOCKSCREEN_WAKE_ANIMATION = Feature(
@@ -504,6 +518,7 @@ object Features {
         LOCKSCREEN_MEDIA_STYLE,
         LOCKSCREEN_SHORTCUT_SPACING,
         LOCKSCREEN_HIDE_NAV_HANDLE,
+        LOCKSCREEN_CARRIER_TEXT,
         LOCKSCREEN_WAKE_ANIMATION,
         LOCKSCREEN_WIDGET_AOD_CROSSFADE,
         AOD_WAKE_LEAN,
