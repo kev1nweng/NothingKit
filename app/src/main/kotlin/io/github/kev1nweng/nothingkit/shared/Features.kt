@@ -499,8 +499,8 @@ object Features {
     val DEBUG_SYSBAR_PROBE = Feature(
         key = "debug_sysbar_probe",
         category = Category.DEBUG,
-        title = R.string.feature_debug_probe_title,
-        summary = R.string.feature_debug_probe_summary,
+        title = R.string.feature_debug_sysbar_probe_title,
+        summary = R.string.feature_debug_sysbar_probe_summary,
         targets = setOf(Packages.SYSTEM),
     )
 

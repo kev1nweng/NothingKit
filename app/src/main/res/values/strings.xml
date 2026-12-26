@@ -102,6 +102,8 @@
     <string name="feature_sarasa_font_summary">Adds two options under Settings → Display → Default font: Sarasa Gothic (Sarasa Gothic SC for everything) and Vellum (Geist Serif for Latin, Noto Serif SC for Chinese). Pick one and reboot. Needs the ksu-sarasa-font module</string>
     <string name="feature_debug_probe_title">Injection probe</string>
     <string name="feature_debug_probe_summary">Logs a line when System UI starts, to confirm the module is injected</string>
+    <string name="feature_debug_sysbar_probe_title">Status bar appearance probe</string>
+    <string name="feature_debug_sysbar_probe_summary">Logs which window decides the status bar icon color, and why another does not. Reboot to apply</string>
     <string name="feature_debug_allow_secure_capture_title">Allow capturing the bouncer</string>
     <string name="feature_debug_allow_secure_capture_summary">Clears the bouncer\'s screenshot protection flag to help debug layouts. Turn it off when done</string>
     <string name="init_reason_first">First run: locating every hook target</string>

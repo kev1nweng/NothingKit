@@ -101,6 +101,8 @@
     <string name="feature_sarasa_font_summary">在系统设置“显示 → 默认字体”里加两个选项：更纱黑体（全部使用 Sarasa Gothic SC）和素笺（英文 Geist Serif，中文思源宋体 Noto Serif SC），选中并重启手机后生效。需要安装 ksu-sarasa-font 模块</string>
     <string name="feature_debug_probe_title">注入探针</string>
     <string name="feature_debug_probe_summary">SystemUI 启动时写一条日志，用来确认模块已注入</string>
+    <string name="feature_debug_sysbar_probe_title">状态栏外观探针</string>
+    <string name="feature_debug_sysbar_probe_summary">记录状态栏图标颜色由哪个窗口决定，以及其他窗口为什么没有生效。重启手机后生效</string>
     <string name="feature_debug_allow_secure_capture_title">允许截取锁屏密码界面</string>
     <string name="feature_debug_allow_secure_capture_summary">去掉密码键盘界面的防截屏标记，方便调试布局。调试完请关闭</string>
     <string name="init_reason_first">首次运行，正在定位各个 hook 的目标</string>
