@@ -129,6 +129,7 @@ internal object DirectorShadow {
                 unused(c)
             }
             after(launcher, "onResume") { emit(Ev.COVERED, flag = false) }
+            after(launcher, "onWindowFocusChanged") { emit(Ev.LAUNCHER_FOCUS, flag = it.args[0] as Boolean) }
             after(launcher, "onStop") { c -> stopped(c.thisObject as Activity) }
         }
         group("config") {
@@ -457,6 +458,17 @@ internal object DirectorShadow {
             LauncherTrace.write("S 17 verdict=$v host=$t ${if (agrees) "ok" else "MISMATCH"} ($mismatches/$swipes)")
         }
         emit(Ev.END_TARGET, arg = t.ordinal, flag = fingerMoved)
+    }
+
+    /**
+     * The launcher is focused and at rest ([RecentsStuckGuard]), so no app covers it. Returns true
+     * if the core still thought so: it held the home screen parked, and any blur cleared from
+     * outside came back with its next radius.
+     */
+    fun homeInFront(): Boolean {
+        if (!director.covered || director.gesture != Gesture.NONE || director.launcherState != LauncherState.NORMAL) return false
+        emit(Ev.LAUNCHER_FOCUS, flag = true)
+        return !director.covered
     }
 
     /** Steps [type] now on the main thread, or posts it there with its arrival time. */

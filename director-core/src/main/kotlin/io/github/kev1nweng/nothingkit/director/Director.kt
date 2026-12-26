@@ -30,6 +30,10 @@ class Director(val journal: Journal? = null) {
     var launcherStopped = false
         private set
 
+    /** The launcher's window has input focus: whatever was over it is not in front any more. */
+    var focused = false
+        private set
+
     /** The slot of a launch that was requested and has not started ([NO_INTENT] if none). */
     var intentSlot = NO_INTENT
         private set
@@ -200,6 +204,7 @@ class Director(val journal: Journal? = null) {
                 covered = e.flag
                 screenOff = false
                 launcherStopped = false
+                focused = false
             }
             Ev.STATE_TRANSITION, Ev.STATE_SETTLED -> launcherState = LAUNCHER_STATES[e.arg]
             Ev.SCREEN_OFF -> screenOff = true
@@ -208,7 +213,14 @@ class Director(val journal: Journal? = null) {
             // The recents transition ends at an app (a card tapped in overview, a swipe back to the
             // app): the launcher state turns NORMAL before the launcher stops, which must not read as home.
             Ev.RECENTS_FINISH_SENT -> if (!e.flag) covered = true
-            Ev.LAUNCHER_STOPPED -> launcherStopped = true
+            Ev.LAUNCHER_STOPPED -> {
+                launcherStopped = true
+                focused = false
+            }
+            Ev.LAUNCHER_FOCUS -> {
+                focused = e.flag
+                if (e.flag && gesture == Gesture.NONE) covered = false
+            }
             Ev.LAUNCHER_STARTED -> launcherStopped = false
             else -> {}
         }
@@ -222,9 +234,12 @@ class Director(val journal: Journal? = null) {
             GestureAction.STAY -> {}
             GestureAction.ANOMALY -> anomaly(e, ANOMALY_GESTURE)
             GestureAction.TO_NONE -> {
-                // A swipe that ends without going home or to recents leaves an app in front.
+                // A swipe that ends without going home or to recents leaves an app in front, unless
+                // the launcher has the focus: a swipe up begun as a close was landing went on over an
+                // app already gone, and WM cancelled it 1 ms after the launcher's last onResume. Read
+                // as covered, the home screen stayed parked (blurred) at rest.
                 if (leavesAppInFront(e.type) && (gesture == Gesture.APP_SWIPE || gesture == Gesture.APP_LIFTED || gesture == Gesture.RELEASED_TASK)) {
-                    covered = true
+                    covered = !focused
                 }
                 gesture = Gesture.NONE
             }

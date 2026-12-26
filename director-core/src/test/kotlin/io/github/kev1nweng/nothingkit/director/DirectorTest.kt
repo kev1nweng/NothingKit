@@ -69,6 +69,38 @@ class DirectorTest {
         assertEquals(0, d.anomalies)
     }
 
+    /** Phone, 2026-12-26 19:08:39: a swipe up as a close landed; WM cancelled it after the last onResume. */
+    private fun cancelledSwipeOverAGoneApp(focusFirst: Boolean) {
+        send(Ev.INIT, arg = LauncherState.NORMAL.ordinal)
+        send(Ev.APP_SWIPE_START, task = 1)
+        state(LauncherState.BACKGROUND_APP)
+        if (focusFirst) send(Ev.LAUNCHER_FOCUS, flag = true, afterMs = 23)
+        send(Ev.COVERED, flag = false, afterMs = 48)
+        send(Ev.RECENTS_ANIM_CANCELED, afterMs = 1)
+        send(Ev.HANDLER_INVALIDATED)
+        state(LauncherState.NORMAL, settled = false)
+        if (!focusFirst) send(Ev.LAUNCHER_FOCUS, flag = true)
+        state(LauncherState.NORMAL)
+        demand(HomeDemand.HOME)
+        assertTrue(d.isQuiet)
+    }
+
+    @Test
+    fun aCancelledSwipeWithTheLauncherFocusedIsHome() = cancelledSwipeOverAGoneApp(focusFirst = true)
+
+    @Test
+    fun theFocusAfterTheCancelBringsHomeBack() = cancelledSwipeOverAGoneApp(focusFirst = false)
+
+    @Test
+    fun aCancelledSwipeBackToTheAppStaysCovered() {
+        underApp()
+        send(Ev.APP_SWIPE_START, task = 1)
+        send(Ev.COVERED, flag = false)
+        send(Ev.RECENTS_ANIM_CANCELED)
+        state(LauncherState.NORMAL)
+        demand(HomeDemand.PARKED)
+    }
+
     @Test
     fun theSmallWindowTipAloneIsNotTheWindowVerdict() {
         // Phone, native launcher: tip shown, no pause, released still → the host went back to the app.

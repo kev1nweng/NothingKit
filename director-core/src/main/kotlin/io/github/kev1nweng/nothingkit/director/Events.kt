@@ -82,6 +82,9 @@ enum class Ev {
     SCREEN_OFF,
     SCREEN_ON,
 
+    /** The launcher's window gained or lost input focus: [Event.flag]. With it, no app is in front. */
+    LAUNCHER_FOCUS,
+
     // Internal events (plan §2.1 rule 5): found by the core, handled like any other.
 
     /** The window of [Event.task] reached its end: an opening one is in place, a closing one faded out. */

@@ -175,6 +175,13 @@ internal object RecentsStuckGuard {
                 LauncherTrace.log { "M rest check skipped, focus ${activity.hasWindowFocus()} gesture ${gestureActive?.invoke()} recents ${animating?.invoke()}" }
                 return
             }
+            if (DirectorShadow.homeInFront()) {
+                // The core clears the home screen itself; checked again once it has.
+                LauncherHealth.healed("home screen parked with no app over it")
+                main.removeCallbacks(restBlurLate)
+                main.postDelayed(restBlurLate, REST_BLUR_MS)
+                return
+            }
             if (LauncherBlurGate.clearAtRest()) LauncherHealth.healed("blur left on the home screen at rest")
         }.onFailure { ctx.logError("Rest blur check failed", it) }
     }

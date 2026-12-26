@@ -41,6 +41,7 @@ NONE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, the sc
 NONE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 NONE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 NONE SCREEN_ON STAY  # not about the gesture
+NONE LAUNCHER_FOCUS STAY  # not about the gesture
 NONE ARRIVED STAY  # not about the gesture
 NONE SUCCESSOR_TIMEOUT STAY  # not about the gesture
 NONE GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -88,6 +89,7 @@ APP_SWIPE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, t
 APP_SWIPE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 APP_SWIPE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 APP_SWIPE SCREEN_ON STAY  # not about the gesture
+APP_SWIPE LAUNCHER_FOCUS STAY  # not about the gesture
 APP_SWIPE ARRIVED STAY  # not about the gesture
 APP_SWIPE SUCCESSOR_TIMEOUT STAY  # not about the gesture
 APP_SWIPE GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -135,6 +137,7 @@ APP_LIFTED CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, 
 APP_LIFTED LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 APP_LIFTED SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 APP_LIFTED SCREEN_ON STAY  # not about the gesture
+APP_LIFTED LAUNCHER_FOCUS STAY  # not about the gesture
 APP_LIFTED ARRIVED STAY  # not about the gesture
 APP_LIFTED SUCCESSOR_TIMEOUT STAY  # not about the gesture
 APP_LIFTED GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -182,6 +185,7 @@ RELEASED_HOME CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotatio
 RELEASED_HOME LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_HOME SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_HOME SCREEN_ON STAY  # not about the gesture
+RELEASED_HOME LAUNCHER_FOCUS STAY  # not about the gesture
 RELEASED_HOME ARRIVED STAY  # not about the gesture
 RELEASED_HOME SUCCESSOR_TIMEOUT STAY  # not about the gesture
 RELEASED_HOME GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -229,6 +233,7 @@ RELEASED_WINDOW CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotat
 RELEASED_WINDOW LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_WINDOW SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_WINDOW SCREEN_ON STAY  # not about the gesture
+RELEASED_WINDOW LAUNCHER_FOCUS STAY  # not about the gesture
 RELEASED_WINDOW ARRIVED STAY  # not about the gesture
 RELEASED_WINDOW SUCCESSOR_TIMEOUT STAY  # not about the gesture
 RELEASED_WINDOW GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -276,6 +281,7 @@ RELEASED_RECENTS CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rota
 RELEASED_RECENTS LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_RECENTS SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_RECENTS SCREEN_ON STAY  # not about the gesture
+RELEASED_RECENTS LAUNCHER_FOCUS STAY  # not about the gesture
 RELEASED_RECENTS ARRIVED STAY  # not about the gesture
 RELEASED_RECENTS SUCCESSOR_TIMEOUT STAY  # not about the gesture
 RELEASED_RECENTS GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -323,6 +329,7 @@ RELEASED_TASK CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotatio
 RELEASED_TASK LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_TASK SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_TASK SCREEN_ON STAY  # not about the gesture
+RELEASED_TASK LAUNCHER_FOCUS STAY  # not about the gesture
 RELEASED_TASK ARRIVED STAY  # not about the gesture
 RELEASED_TASK SUCCESSOR_TIMEOUT STAY  # not about the gesture
 RELEASED_TASK GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -370,6 +377,7 @@ RELEASED_ALL_APPS CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rot
 RELEASED_ALL_APPS LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_ALL_APPS SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 RELEASED_ALL_APPS SCREEN_ON STAY  # not about the gesture
+RELEASED_ALL_APPS LAUNCHER_FOCUS STAY  # not about the gesture
 RELEASED_ALL_APPS ARRIVED STAY  # not about the gesture
 RELEASED_ALL_APPS SUCCESSOR_TIMEOUT STAY  # not about the gesture
 RELEASED_ALL_APPS GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -417,6 +425,7 @@ HOME_SWIPE CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, 
 HOME_SWIPE LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 HOME_SWIPE SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 HOME_SWIPE SCREEN_ON STAY  # not about the gesture
+HOME_SWIPE LAUNCHER_FOCUS STAY  # not about the gesture
 HOME_SWIPE ARRIVED STAY  # not about the gesture
 HOME_SWIPE SUCCESSOR_TIMEOUT STAY  # not about the gesture
 HOME_SWIPE GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -464,6 +473,7 @@ BACK_DRAG CONFIG_CHANGED TO_NONE  # no gesture survives a restart, a rotation, t
 BACK_DRAG LAUNCHER_DESTROYED TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 BACK_DRAG SCREEN_OFF TO_NONE  # no gesture survives a restart, a rotation, the screen going off or its watchdog
 BACK_DRAG SCREEN_ON STAY  # not about the gesture
+BACK_DRAG LAUNCHER_FOCUS STAY  # not about the gesture
 BACK_DRAG ARRIVED STAY  # not about the gesture
 BACK_DRAG SUCCESSOR_TIMEOUT STAY  # not about the gesture
 BACK_DRAG GESTURE_SUPERSEDED STAY  # not about the gesture
@@ -512,6 +522,7 @@ ABSENT CONFIG_CHANGED DROP  # no flight survives a restart, a rotation or the sc
 ABSENT LAUNCHER_DESTROYED DROP  # no flight survives a restart, a rotation or the screen going off: no record
 ABSENT SCREEN_OFF DROP  # no flight survives a restart, a rotation or the screen going off: no record
 ABSENT SCREEN_ON STAY  # not about a record
+ABSENT LAUNCHER_FOCUS STAY  # not about a record
 ABSENT ARRIVED DROP  # in place (opening) or faded out (closing): the window part is over: no record
 ABSENT SUCCESSOR_TIMEOUT DROP  # no successor leash within the wait: no record
 ABSENT GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -559,6 +570,7 @@ GESTURE CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation or t
 GESTURE LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 GESTURE SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 GESTURE SCREEN_ON STAY  # not about a record
+GESTURE LAUNCHER_FOCUS STAY  # not about a record
 GESTURE ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 GESTURE SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 GESTURE GESTURE_SUPERSEDED END  # a newer gesture is on another task
@@ -606,6 +618,7 @@ OPEN_FLYING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation 
 OPEN_FLYING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_FLYING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_FLYING SCREEN_ON STAY  # not about a record
+OPEN_FLYING LAUNCHER_FOCUS STAY  # not about a record
 OPEN_FLYING ARRIVED END  # in place (opening) or faded out (closing): the window part is over
 OPEN_FLYING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 OPEN_FLYING GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -653,6 +666,7 @@ OPEN_AWAIT CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation o
 OPEN_AWAIT LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_AWAIT SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_AWAIT SCREEN_ON STAY  # not about a record
+OPEN_AWAIT LAUNCHER_FOCUS STAY  # not about a record
 OPEN_AWAIT ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 OPEN_AWAIT SUCCESSOR_TIMEOUT END_JUMP  # no successor leash within the wait
 OPEN_AWAIT GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -700,6 +714,7 @@ OPEN_TRACKING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotatio
 OPEN_TRACKING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_TRACKING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 OPEN_TRACKING SCREEN_ON STAY  # not about a record
+OPEN_TRACKING LAUNCHER_FOCUS STAY  # not about a record
 OPEN_TRACKING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 OPEN_TRACKING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 OPEN_TRACKING GESTURE_SUPERSEDED TO_IDLE  # its offset decays on without the finger
@@ -747,6 +762,7 @@ CLOSE_FLYING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation
 CLOSE_FLYING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 CLOSE_FLYING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 CLOSE_FLYING SCREEN_ON STAY  # not about a record
+CLOSE_FLYING LAUNCHER_FOCUS STAY  # not about a record
 CLOSE_FLYING ARRIVED END  # in place (opening) or faded out (closing): the window part is over
 CLOSE_FLYING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 CLOSE_FLYING GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -794,6 +810,7 @@ CLOSE_AWAIT CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotation 
 CLOSE_AWAIT LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 CLOSE_AWAIT SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 CLOSE_AWAIT SCREEN_ON STAY  # not about a record
+CLOSE_AWAIT LAUNCHER_FOCUS STAY  # not about a record
 CLOSE_AWAIT ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 CLOSE_AWAIT SUCCESSOR_TIMEOUT END_JUMP  # no successor leash within the wait
 CLOSE_AWAIT GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -841,6 +858,7 @@ UNMANAGED_OPENING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rot
 UNMANAGED_OPENING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_OPENING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_OPENING SCREEN_ON STAY  # not about a record
+UNMANAGED_OPENING LAUNCHER_FOCUS STAY  # not about a record
 UNMANAGED_OPENING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 UNMANAGED_OPENING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 UNMANAGED_OPENING GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -888,6 +906,7 @@ UNMANAGED_CLOSING CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rot
 UNMANAGED_CLOSING LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_CLOSING SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_CLOSING SCREEN_ON STAY  # not about a record
+UNMANAGED_CLOSING LAUNCHER_FOCUS STAY  # not about a record
 UNMANAGED_CLOSING ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 UNMANAGED_CLOSING SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 UNMANAGED_CLOSING GESTURE_SUPERSEDED STAY  # not under the old gesture
@@ -935,6 +954,7 @@ UNMANAGED_IDLE CONFIG_CHANGED END_JUMP  # no flight survives a restart, a rotati
 UNMANAGED_IDLE LAUNCHER_DESTROYED END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_IDLE SCREEN_OFF END_JUMP  # no flight survives a restart, a rotation or the screen going off
 UNMANAGED_IDLE SCREEN_ON STAY  # not about a record
+UNMANAGED_IDLE LAUNCHER_FOCUS STAY  # not about a record
 UNMANAGED_IDLE ARRIVED STAY  # in place (opening) or faded out (closing): the window part is over: not in the other states
 UNMANAGED_IDLE SUCCESSOR_TIMEOUT STAY  # no successor leash within the wait: not in the other states
 UNMANAGED_IDLE GESTURE_SUPERSEDED STAY  # not under the old gesture
