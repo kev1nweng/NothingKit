@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import io.github.kev1nweng.nothingkit.shared.Category
 import io.github.kev1nweng.nothingkit.shared.Features
+import io.github.kev1nweng.nothingkit.shared.LockscreenCarrier
 import io.github.kev1nweng.nothingkit.shared.ModulePrefs
 import io.github.kev1nweng.nothingkit.ui.FrameworkState
 import io.github.kev1nweng.nothingkit.xposed.dex.DexCache
@@ -22,6 +23,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  *     adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver \
  *         -a io.github.kev1nweng.nothingkit.SET_FEATURE --es key <feature_key or category_xxx> --ez enabled true
+ *
+ * Set the lock screen carrier name (no `text`: empty, the stock name):
+ *
+ *     adb shell am broadcast -n io.github.kev1nweng.nothingkit/.debug.DebugPrefsReceiver \
+ *         -a io.github.kev1nweng.nothingkit.SET_CARRIER_TEXT --es text <text>
  *
  * Clear the DexKit cache, so the app runs its start-up analysis again on next launch:
  *
@@ -46,6 +52,14 @@ class DebugPrefsReceiver : BroadcastReceiver() {
         }
         if (intent.action == CLEAR_DEX_CACHE) {
             withService { it.getRemotePreferences(DexCache.GROUP).edit().clear().commit(); Log.i(TAG, "DexKit cache cleared") }
+            return
+        }
+        if (intent.action == SET_CARRIER_TEXT) {
+            val text = intent.getStringExtra("text").orEmpty().take(LockscreenCarrier.MAX_LENGTH)
+            withService {
+                it.getRemotePreferences(ModulePrefs.GROUP).edit().putString(LockscreenCarrier.KEY_TEXT, text).commit()
+                Log.i(TAG, "${LockscreenCarrier.KEY_TEXT} = \"$text\"")
+            }
             return
         }
         val key = intent.getStringExtra("key")
@@ -102,6 +116,7 @@ class DebugPrefsReceiver : BroadcastReceiver() {
     private companion object {
         const val TAG = "NothingKitDebug"
         const val CLEAR_DEX_CACHE = "io.github.kev1nweng.nothingkit.CLEAR_DEX_CACHE"
+        const val SET_CARRIER_TEXT = "io.github.kev1nweng.nothingkit.SET_CARRIER_TEXT"
         const val POST_TEST_NOTIFICATION = "io.github.kev1nweng.nothingkit.POST_TEST_NOTIFICATION"
     }
 }
