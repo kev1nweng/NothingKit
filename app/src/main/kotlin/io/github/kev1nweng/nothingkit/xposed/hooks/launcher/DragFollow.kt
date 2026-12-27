@@ -44,6 +44,19 @@ internal object DragFollow {
     private var following = false
     private var lastShown = Float.NaN
 
+    private var downX = 0f
+    private var downY = 0f
+
+    /** The swiping finger's travel since its touch-down, px, up negative; NaN when unknown ([SwipeVerdict]). */
+    var travelX = Float.NaN
+        private set
+    var travelY = Float.NaN
+        private set
+
+    /** The highest [travelY] so far. */
+    var peakY = 0f
+        private set
+
     /** Trace flag `L` (the latency probe): every step is logged. */
     private var logged = false
 
@@ -67,6 +80,15 @@ internal object DragFollow {
             val track = action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP
             if (ev != null) {
                 lastEventNanos = ev.eventTimeNanos
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    peakY = 0f
+                }
+                // A second finger ends the travel's meaning.
+                travelX = if (ev.pointerCount == 1) ev.rawX - downX else Float.NaN
+                travelY = if (ev.pointerCount == 1) ev.rawY - downY else Float.NaN
+                if (travelY < peakY) peakY = travelY
                 if (action == MotionEvent.ACTION_DOWN) {
                     following = false
                     spring?.begin()

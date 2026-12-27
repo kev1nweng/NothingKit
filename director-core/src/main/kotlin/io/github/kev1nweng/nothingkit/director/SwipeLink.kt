@@ -146,6 +146,50 @@ class SwipeLink {
     companion object {
         const val NEVER = Long.MIN_VALUE
 
+        /** Lifted past this share of the display's height, a swipe up is a swipe home unless [switchesFromHigh]. */
+        const val HIGH_LIFT = 0.12f
+
+        /** A switch from high up goes at least this share of the display's width sideways… */
+        const val SWITCH_WIDTH = 0.15f
+
+        /** … and at least this share of the lift. */
+        const val SWITCH_SLOPE = 0.4f
+
+        /** The share of the lift a fling down has undone when it means the app again. */
+        const val RETURN_SHARE = 0.2f
+
+        /** Sideways speed (px/ms) below which its sign says nothing. */
+        const val STILL_VX = 0.3f
+
+        /**
+         * May a release switch tasks, going by where the finger went (docs/gesture-start.md §4.5)?
+         * The host decides by the release velocity alone: a finger that carried the window far up
+         * and hooked sideways as it left the glass (978 px up, 52 px across, vx 6.9 px/ms)
+         * switched to the neighbouring app. Low down, where quick switches are made, the host's
+         * answer stands; from high up the finger must have travelled sideways too, the way it is
+         * moving. [dx] / [dy]: finger's travel since the touch-down, up negative.
+         */
+        fun switchesFromHigh(dx: Float, dy: Float, vx: Float, width: Float, height: Float): Boolean {
+            val lift = -dy
+            if (dx.isNaN() || dy.isNaN() || lift < HIGH_LIFT * height) return true
+            if (abs(vx) > STILL_VX && vx * dx < 0) return false
+            return abs(dx) >= maxOf(SWITCH_WIDTH * width, SWITCH_SLOPE * lift)
+        }
+
+        /**
+         * The target of a release whose switch [switchesFromHigh] refused, the host having decided
+         * [host] without it. A hook back is no way back to the app unless it is a real fling down
+         * ([flingY], more down than across, and [back] px down from the highest point, a good part
+         * of that [peak] lift); a pause's own answer (recents, or its replacement while recents
+         * are disabled) stays.
+         */
+        fun targetWithoutSwitch(host: EndTarget, vx: Float, vy: Float, flingY: Boolean, paused: Boolean, back: Float, peak: Float): EndTarget = when {
+            host != EndTarget.NEW_TASK && host != EndTarget.LAST_TASK -> host
+            flingY && vy > 0 && vy > abs(vx) && back >= RETURN_SHARE * peak -> EndTarget.LAST_TASK
+            paused && !flingY -> host
+            else -> EndTarget.HOME
+        }
+
         /** How long after a finish back to an app a touch-down may still find the launcher resumed. */
         const val TAKE_WINDOW_NANOS = 600_000_000L
 

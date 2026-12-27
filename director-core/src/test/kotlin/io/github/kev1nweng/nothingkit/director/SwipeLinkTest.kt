@@ -146,6 +146,32 @@ class SwipeLinkTest {
     }
 
     @Test
+    fun aHookAtTheEndOfAHighSwipeIsNoSwitch() {
+        fun switches(dx: Float, dy: Float, vx: Float) = SwipeLink.switchesFromHigh(dx, dy, vx, 1260f, 2800f)
+        assertFalse("the reported hook", switches(-52f, -978f, 6.9f))
+        assertFalse("the same hook along its drift", switches(52f, -978f, 6.9f))
+        assertFalse("far across, but hooked back", switches(500f, -978f, -5f))
+        assertTrue("a quick switch along the handle", switches(400f, -62f, 5f))
+        assertTrue("a short flick along the handle", switches(90f, 37f, 5f))
+        assertTrue("lifted, then clearly across", switches(520f, -978f, 5f))
+        assertTrue("a slow drag across, let go still", switches(-600f, -500f, 0.1f))
+        assertTrue("travel unknown: the host's answer", switches(Float.NaN, Float.NaN, 5f))
+    }
+
+    @Test
+    fun withoutTheSwitchAHookGoesHomeAndAFlingDownBack() {
+        fun target(host: EndTarget, vx: Float, vy: Float, fling: Boolean, paused: Boolean = false, back: Float = 40f) =
+            SwipeLink.targetWithoutSwitch(host, vx, vy, fling, paused, back, 1000f)
+        assertEquals(EndTarget.HOME, target(EndTarget.HOME, 6.9f, -3.1f, true))
+        assertEquals("a gentle hook down", EndTarget.HOME, target(EndTarget.LAST_TASK, 2f, 0.8f, false))
+        assertEquals("pages scrolled, hooked across", EndTarget.HOME, target(EndTarget.NEW_TASK, 5f, 3f, true))
+        assertEquals("a fling down", EndTarget.LAST_TASK, target(EndTarget.NEW_TASK, 1f, 6f, true, back = 400f))
+        assertEquals("a quick hook down, 50 px of it", EndTarget.HOME, target(EndTarget.LAST_TASK, 2.1f, 2.4f, true, back = 50f))
+        assertEquals("a pause", EndTarget.RECENTS, target(EndTarget.RECENTS, 1f, 0f, false, true))
+        assertEquals("a pause with recents disabled", EndTarget.LAST_TASK, target(EndTarget.LAST_TASK, 1f, 0f, false, true))
+    }
+
+    @Test
     fun hostDurationKeptWhereItsEndIsTheContract() {
         assertTrue(SwipeLink.keepsHostDuration(EndTarget.NEW_TASK))
         assertTrue(SwipeLink.keepsHostDuration(EndTarget.LAST_TASK))
