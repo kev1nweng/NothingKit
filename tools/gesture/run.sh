@@ -18,7 +18,7 @@ ICON="1057 875"
 SWIPE_HOME="swipe 640 2760 700 1700 140"
 
 focus() { adb shell 'dumpsys window | grep -o "mCurrentFocus=Window{[^ ]* u0 [^/ }]*"' </dev/null | sed 's/.* //'; }
-launch() { adb shell "monkey -p $1 -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 2" </dev/null; }
+launch() { adb shell "am start -n \$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $1 | tail -1) >/dev/null 2>&1; sleep 2" </dev/null; }
 touch_run() { tools/touch/run.sh >/dev/null 2>&1; }
 
 case "$(focus)" in

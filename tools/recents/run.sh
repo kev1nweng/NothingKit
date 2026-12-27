@@ -19,7 +19,7 @@ esac
 
 python3 tools/recents/fuzz.py gen "$SEED" "$CHUNKS" "$PER" > "$BASE.script" 2> "$BASE.ops"
 adb shell "input keyevent HOME; sleep 1; setprop debug.nothingkit.trace '$FLAGS'; killall com.nothing.launcher; sleep 5" </dev/null
-for p in $APPS; do adb shell "monkey -p $p -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 2" </dev/null; done
+for p in $APPS; do adb shell "am start -n \$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $p | tail -1) >/dev/null 2>&1; sleep 2" </dev/null; done
 adb shell 'input keyevent HOME; sleep 1.5' </dev/null
 DEV=$(adb shell 'getevent -pl 2>/dev/null' </dev/null | awk '/^add device/{d=$4} /ABS_MT_POSITION_X/{print d; exit}')
 # Build / push the touch replayer once, outside the capture.
