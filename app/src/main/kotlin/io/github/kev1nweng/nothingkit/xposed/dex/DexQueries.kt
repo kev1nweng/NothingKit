@@ -505,9 +505,37 @@ object DexQueries {
         mapOf("score" to score.descriptor)
     }
 
+    /**
+     * `PopUpDragFullscreenHook` (system_server): what a mini pop-up window's resize posts at its
+     * release to become a medium one, the resize hint's per-frame update, and their callers.
+     */
+    val POPUP_RELEASE = DexQuery("system.popup_release", Packages.SYSTEM, R.string.query_popup_release, listOf("enter", "hint", "callers"),
+        apkPath = "/system/framework/nt-services.jar") {
+        val enter = bridge.findMethod {
+            matcher {
+                declaredClass("com.android.server.wm.NtWindowPositionerImpl")
+                paramCount(0)
+                usingStrings(listOf("enterWindowformWindowingMode!"), StringMatchType.Equals)
+            }
+        }
+        check(enter.isNotEmpty()) { "enterWindowformWindowingMode not found" }
+        val hint = bridge.findMethod {
+            matcher {
+                declaredClass("com.android.server.wm.NtResizeHintController")
+                returnType("void")
+                paramTypes("android.graphics.Point", "android.graphics.Rect", "float", "boolean")
+            }
+        }.singleOrFail("NtResizeHintController's update")
+        mapOf(
+            "enter" to enter.map { it.descriptor }.sorted().joinToString(DexEnv.LIST_SEPARATOR),
+            "hint" to hint.descriptor,
+            "callers" to callersOf(enter.map { it.descriptor } + hint.descriptor),
+        )
+    }
+
     val all = listOf(BLUR_GATE, DRAWER_CARDS, SEARCH_CARDS, SEARCH_MASK, ZOOM, DEPTH_SPRING, SPRING_HOLDER, CARD_SLIDE, REMOTE_TRANSITION_WRAP,
         APP_ANIMATION, AI_WIDGET_ALPHA, FROSTED_SOURCE, THEMED_CLOCK_PLATE, ICON_GLYPH, CONTENT_ANIM, SCRIM_SPRING, PREFERENCE_API, QS_LARGE_TILES, WIDGET_STYLE, QS_BACKDROP, CLOCK_FONT, RECENTS_START,
-        APP_NAME_SCORE)
+        APP_NAME_SCORE, POPUP_RELEASE)
 
     private fun MethodData.writes() = usingFields.filter { it.usingType == FieldUsingType.Write }.map { it.field }.distinctBy { it.descriptor }
     private fun MethodData.reads() = usingFields.filter { it.usingType == FieldUsingType.Read }.map { it.field }.distinctBy { it.descriptor }

@@ -112,6 +112,7 @@ object HookRegistry {
         AospUiSoundsSettingsHook,
         AospUiSoundsHook,
         HapticThrottleHook,
+        io.github.kev1nweng.nothingkit.xposed.hooks.system.PopUpDragFullscreenHook,
         SfFrameOverlayHook,
         io.github.kev1nweng.nothingkit.xposed.hooks.systemui.FluidStatusBarTintHook,
         io.github.kev1nweng.nothingkit.xposed.hooks.system.SysBarProbeHook,

@@ -408,6 +408,14 @@ object Features {
         targets = setOf(Packages.SYSTEM_UI),
     )
 
+    val POPUP_DRAG_FULLSCREEN = Feature(
+        key = "popup_drag_fullscreen",
+        category = Category.LAUNCHER,
+        title = R.string.feature_popup_drag_fullscreen_title,
+        summary = R.string.feature_popup_drag_fullscreen_summary,
+        targets = setOf(Packages.SYSTEM),
+    )
+
     val VOLUME_DIALOG_BLUR = Feature(
         key = "volume_dialog_blur",
         category = Category.SOUND,
@@ -549,6 +557,7 @@ object Features {
         DRAWER_BACK,
         THUMB_REACH,
         PINYIN_APP_SEARCH,
+        POPUP_DRAG_FULLSCREEN,
         // Navigation
         NAV_HANDLE_AOSP_WIDTH,
         NAV_HANDLE_FOLLOW,

@@ -96,6 +96,8 @@
     <string name="feature_notification_popup_expo_summary">Dragging a notification down into a pop-up window resizes it straight to the window\'s size along one path; on release it finishes (or returns) on a spring carrying your drag\'s speed, instead of shrinking, overshooting and shrinking again. Translucent cards turn opaque along the way instead of cutting to a solid cover</string>
     <string name="feature_aosp_ui_sounds_title">\"Use AOSP sounds\" switch</string>
     <string name="feature_aosp_ui_sounds_summary">Adds a switch under Settings → Sound &amp; vibration → System sounds &amp; vibration that swaps the lock, charging, low battery, dock and screenshot sounds for stock Android ones, plus a row to choose which of them. Needs the ksu-aosp-sounds module, with \"Umount modules\" off for System UI</string>
+    <string name="feature_popup_drag_fullscreen_title">Drag pop-up window to full screen</string>
+    <string name="feature_popup_drag_fullscreen_summary">Keep dragging a mini pop-up window by its bottom handle or corner until it is as large as the screen, and it opens full screen on release, with the full-screen hint on the way. Stock stops at the medium size and needs a second drag. Restart the phone to apply</string>
     <string name="feature_haptic_no_throttle_title">No lost haptics on fast taps</string>
     <string name="feature_haptic_no_throttle_summary">Removes Nothing\'s 65ms throttle on key haptics, so every key press vibrates when typing or tapping fast instead of some being silently dropped. Restart the phone to apply</string>
     <string name="feature_sarasa_font_title">Custom system fonts</string>
@@ -146,6 +148,7 @@
     <string name="query_content_anim">Home content animation</string>
     <string name="query_scrim_spring">System UI scrim spring</string>
     <string name="query_ai_widget_alpha">AI widget alpha update</string>
+    <string name="query_popup_release">Pop-up window release</string>
     <string name="query_app_name_score">App search name score</string>
     <string name="query_frosted_source">Lucent frosted wallpaper source</string>
     <string name="query_themed_clock_plate">Plate of the themed clock icon</string>

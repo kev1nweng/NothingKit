@@ -103,6 +103,7 @@ All of these need Nothing Launcher in the scope.
 | Frosted app drawer | A translucent app drawer over a blurred wallpaper, with translucent cards and search results | |
 | App drawer back gesture | No predictive-back shrink, a lighter pull-back when swiping home, and a quick easeOutExpo close | |
 | One-handed reach | Swipe up from the right edge of the home screen to pull the icons toward the bottom-right corner; slide onto one and lift to open it | |
+| Drag pop-up window to full screen | Keep dragging a mini pop-up window by its bottom handle or corner until it is as large as the screen and it opens full screen on release; stock stops at the medium size and needs a second drag | System framework, reboot |
 
 With fluid windows, app animations and transition blur all on, the launcher's transitions are run
 as one: the icon is drawn on its own layer, the home screen dims behind an app as on iOS, and the
