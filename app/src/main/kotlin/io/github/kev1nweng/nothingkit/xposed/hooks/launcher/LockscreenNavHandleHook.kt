@@ -13,6 +13,11 @@ import io.github.kev1nweng.nothingkit.xposed.HookContext
  * After every SystemUI state update, hide that view while the keyguard (or bouncer) is
  * showing and not occluded. Gestures keep working: they are handled by the launcher's
  * TouchInteractionService, not by this view.
+ *
+ * Hidden by its transition alpha, which nothing in the taskbar writes. Its visibility is the
+ * host's: the handle's `MultiValueAlpha` sets it from the alpha at every alpha write
+ * (`setUpdateVisibility(true)`), so an alpha animation running after the state update (on waking
+ * the screen) showed the handle again on the lockscreen.
  */
 object LockscreenNavHandleHook : Hook {
     override val feature = Features.LOCKSCREEN_HIDE_NAV_HANDLE
@@ -36,8 +41,7 @@ object LockscreenNavHandleHook : Hook {
             val flags = chain.getArg(0) as Long
             val onLockscreen = flags and (KEYGUARD_SHOWING or BOUNCER_SHOWING) != 0L &&
                 flags and (KEYGUARD_OCCLUDED or KEYGUARD_GOING_AWAY) == 0L
-            (handleField.get(chain.thisObject) as? View)?.visibility =
-                if (onLockscreen) View.INVISIBLE else View.VISIBLE
+            (handleField.get(chain.thisObject) as? View)?.transitionAlpha = if (onLockscreen) 0f else 1f
             result
         }
     }
