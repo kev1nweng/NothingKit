@@ -37,6 +37,16 @@ internal object SwipeOverlap {
      */
     private var starts = 0
 
+    /**
+     * The order the host asked for its recents starts in, by gesture. While an older animation is
+     * being finished a start waits (`startRecentsAnimation` chains it after a screenshot and the
+     * finish), and a newer gesture's can run meanwhile: the older one, run last, took its
+     * listeners away just like a held one.
+     */
+    private val asked = java.util.WeakHashMap<Any, Int>()
+    private var lastAsked = 0
+    private var newestRun = 0
+
     private val link: SwipeLink get() = DirectorShadow.swipe
 
     fun install(ctx: HookContext) {
@@ -52,7 +62,18 @@ internal object SwipeOverlap {
             ctx.logError("Swipe overlap: no recents start to hold; swipes after a return to the app stay the host's", null)
             return
         }
+        val request = tam.declaredMethods.single { it.name == "startRecentsAnimation" && it.parameterCount == 3 }
+        ctx.module.hook(request).intercept { chain ->
+            chain.getArg(0)?.let { asked[it] = ++lastAsked }
+            chain.proceed()
+        }
         ctx.module.hook(run).intercept { chain ->
+            val order = asked[chain.getArg(0)] ?: 0
+            if (order in 1 until newestRun) {
+                LauncherTrace.log { "swipe overlap: recents start $order dropped, $newestRun already ran" }
+                return@intercept null
+            }
+            if (order > newestRun) newestRun = order
             val now = SystemClock.uptimeNanos()
             val start = ++starts
             if (!LauncherAnimExpoHook.startingTakenRecents || !link.isTaken(now) || !link.holdsStart(now) || LauncherTrace.has('H')) {
