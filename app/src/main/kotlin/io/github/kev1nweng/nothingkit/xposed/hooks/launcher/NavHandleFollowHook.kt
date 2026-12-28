@@ -138,22 +138,38 @@ object NavHandleFollowHook : Hook {
         // Over a fullscreen app the shown bar gets BarTransitions' semi-transparent background
         // (`TaskbarTransitions`: a `BarBackgroundDrawable` on the nav buttons' frame, filled with
         // `drawPaint`, which no view bound clips: the frame's parents don't clip children, the
-        // window did). In the taller window it filled all of it, a dark band 88dp high: clipped to
-        // the drawable's own bounds (in the stock window the same thing).
+        // window did). In the taller window it filled all of it, a dark band 88dp high, so it is
+        // clipped to the window's bottom strip of the frame's own height (the stock window). Not
+        // to the frame itself: the launcher moves it up for its buttons (`updateNavButtonTranslationY`,
+        // −262 of 264 px), which left 2 px of it as a line at the window's top.
         runCatching {
             val drawable = ctx.findClass("com.android.systemui.shared.statusbar.phone.BarTransitions\$BarBackgroundDrawable")
             ctx.module.hook(drawable.getMethod("draw", android.graphics.Canvas::class.java)).intercept { chain ->
                 val d = chain.thisObject as android.graphics.drawable.Drawable
                 val b = d.bounds
-                if (b.isEmpty) return@intercept chain.proceed()
+                val view = d.callback as? View
+                val window = view?.rootView?.height ?: 0
+                // As tall as the window (three buttons): nothing of ours above it.
+                if (view == null || b.isEmpty || window <= b.height()) return@intercept chain.proceed()
+                val at = IntArray(2)
+                view.getLocationInWindow(at)
                 val canvas = chain.getArg(0) as android.graphics.Canvas
                 val save = canvas.save()
                 try {
-                    canvas.clipRect(b)
+                    val bottom = window - at[1]
+                    canvas.clipRect(-at[0], bottom - b.height(), view.rootView.width - at[0], bottom)
                     chain.proceed()
                 } finally {
                     canvas.restoreToCount(save)
                 }
+            }
+            // The strip is recorded relative to the frame: again whenever that moves.
+            val buttons = ctx.findClass("com.android.launcher3.taskbar.NavbarButtonsViewController")
+            val frame = buttons.getDeclaredField("mNavButtonsView").apply { isAccessible = true }
+            ctx.module.hook(buttons.getDeclaredMethod("updateNavButtonTranslationY")).intercept { chain ->
+                val view = frame.get(chain.thisObject) as? View
+                val before = view?.translationY
+                chain.proceed().also { if (view != null && view.translationY != before) view.invalidate() }
             }
         }.onFailure { ctx.logError("Nav handle follow: bar background not clipped (a tall band over fullscreen apps)", it) }
 

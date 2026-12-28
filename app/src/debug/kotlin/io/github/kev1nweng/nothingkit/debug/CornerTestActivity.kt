@@ -19,6 +19,16 @@ import kotlin.math.pow
  * `adb shell am start -n io.github.kev1nweng.nothingkit/.debug.CornerTestActivity`
  */
 class CornerTestActivity : Activity() {
+    /** Immersive (a swipe from an edge shows the bars for a while); no effect without the focus. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        window.insetsController?.run {
+            systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsets.Type.systemBars())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.attributes = window.attributes.apply {
@@ -28,7 +38,6 @@ class CornerTestActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val view = Chart(this)
         setContentView(view)
-        view.windowInsetsController?.hide(WindowInsets.Type.systemBars())
     }
 
     /**
