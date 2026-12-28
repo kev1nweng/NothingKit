@@ -34,6 +34,7 @@ import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.BouncerSwipeFollowHo
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.DebugProbeHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenCarrierTextHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenIndicationOffsetHook
+import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.SleepDimSignalHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenMediaStyleHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenShortcutSpacingHook
 import io.github.kev1nweng.nothingkit.xposed.hooks.systemui.LockscreenWakeAnimationHook
@@ -66,6 +67,7 @@ object HookRegistry {
         LockscreenShortcutSpacingHook,
         LockscreenNavHandleHook,
         LockscreenIndicationOffsetHook,
+        SleepDimSignalHook,
         LockscreenCarrierTextHook,
         LockscreenWakeAnimationHook,
         WidgetAodCrossfadeHook,
