@@ -5,7 +5,6 @@ import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import io.github.kev1nweng.nothingkit.xposed.HookContext
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 
 /**
@@ -31,9 +30,6 @@ internal object RecentsFade {
 
     private var getContentAlpha: Method? = null
     private var taskViewClass: Class<*>? = null
-    private var containers: Method? = null
-    private var snapshotView: Method? = null
-    private var uiState: Field? = null
     private var applying = false
     private var fade: ValueAnimator? = null
     private var target = Float.NaN
@@ -75,9 +71,7 @@ internal object RecentsFade {
         val rv = ctx.findClass("com.android.quickstep.views.RecentsView")
         val tv = ctx.findClass("com.android.quickstep.views.TaskView")
         taskViewClass = tv
-        containers = tv.getMethod("getTaskContainers")
-        snapshotView = ctx.findClass("com.android.quickstep.views.TaskContainer").getMethod("getSnapshotView")
-        uiState = ctx.findClass("com.android.quickstep.task.thumbnail.TaskThumbnailView").getDeclaredField("uiState").apply { isAccessible = true }
+        LiveCard.install(ctx)
         val get = rv.getMethod("getContentAlpha")
         getContentAlpha = get
         ctx.hookMethod(rv, "getContentAlpha") { chain ->
@@ -147,15 +141,9 @@ internal object RecentsFade {
         for (i in 0 until group.childCount) {
             val card = group.getChildAt(i)
             if (taskViewClass?.isInstance(card) != true || !card.isShown) continue
-            if (isLive(card)) continue
+            if (LiveCard.isLive(card)) continue
             if (card.getGlobalVisibleRect(r) && r.width() > rv.rootView.width / 10) return current
         }
         return null
     }
-
-    private fun isLive(card: View): Boolean = runCatching {
-        @Suppress("UNCHECKED_CAST")
-        val list = containers?.invoke(card) as List<Any>
-        list.any { uiState?.get(snapshotView?.invoke(it))?.javaClass?.simpleName == "LiveTile" }
-    }.getOrDefault(true)
 }

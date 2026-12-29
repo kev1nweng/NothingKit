@@ -130,4 +130,22 @@ class HostFollowTest {
         assertEquals(0.0, s2, 1e-9)
         assertEquals(1, f.absorbed.toLong())
     }
+
+    /** A masked card taking over from its window 37 px beside it (the privacy trace at 426766). */
+    @Test
+    fun takingOverStartsWhereTheWindowWasAndLandsOnTheHost() {
+        val f = HostFollow("t", 48.0)
+        val frame = 8_333_333L
+        for (i in 0..5) f.write(630.0, i * frame, HostFollow.Writer.ANIMATOR)
+        f.write(522.0, 6 * frame)
+        f.showFrom(592.5, 6 * frame)
+        org.junit.Assert.assertEquals(592.5, f.shown(6 * frame), 1e-6)
+        var last = 592.5
+        for (i in 7..120) {
+            val v = f.write(522.0, i * frame)
+            org.junit.Assert.assertTrue("frame $i: $last → $v", kotlin.math.abs(v - last) < 12)
+            last = v
+        }
+        org.junit.Assert.assertEquals(522.0, last, 0.5)
+    }
 }

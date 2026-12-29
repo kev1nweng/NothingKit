@@ -151,6 +151,14 @@ class HostFollow(val site: String, private val jump: Double, response: Double = 
 
     fun shown(timeNanos: Long): Double = if (host.isNaN()) host else host + offset.value(timeNanos)
 
+    /**
+     * What was on screen until now was at [value], not where this follower had it (a card taking
+     * over from its window): shown from there at [timeNanos], after that frame's [write].
+     */
+    fun showFrom(value: Double, timeNanos: Long) {
+        if (!host.isNaN()) offset.absorb(value - shown(timeNanos), 0.0, timeNanos)
+    }
+
     /** Whether the shown value still differs from the host's by more than [threshold]. */
     fun isActive(timeNanos: Long, threshold: Double): Boolean = !offset.isDone(timeNanos, threshold)
 

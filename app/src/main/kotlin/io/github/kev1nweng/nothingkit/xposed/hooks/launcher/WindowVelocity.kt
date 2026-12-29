@@ -129,6 +129,14 @@ internal object WindowVelocity {
         return floatArrayOf(slope(t, t.left), slope(t, t.top), slope(t, t.right), slope(t, t.bottom))
     }
 
+    /** The dragged window's last rect as written (left, top, right, bottom, display px), if at most [maxAgeNs] old at [now]. */
+    fun lastRect(now: Long, maxAgeNs: Long): FloatArray? {
+        val t = tracks.values.filter { it.count > 0 }.maxByOrNull { newest(it) } ?: return null
+        if (now - newest(t) > maxAgeNs) return null
+        val i = (t.head + SAMPLES - 1) % SAMPLES
+        return floatArrayOf(t.left[i], t.top[i], t.right[i], t.bottom[i])
+    }
+
     /** While recording: the width of the window the gesture drags (the layer updated last), else null. */
     fun width(): Float? {
         if (!recording) return null

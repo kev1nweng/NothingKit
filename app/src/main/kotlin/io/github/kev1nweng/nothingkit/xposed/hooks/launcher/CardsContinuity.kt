@@ -34,6 +34,8 @@ import java.lang.reflect.Method
  */
 internal object CardsContinuity {
     private const val JUMP_DP = 16.0
+    /** A window drawn at most this long ago is what a masked card takes over from. */
+    private const val HAND_NS = 60_000_000L
     /** A card unseen this long is forgotten (a frame or two off screen keeps its follower). */
     private const val FORGET_NS = 150_000_000L
 
@@ -44,6 +46,9 @@ internal object CardsContinuity {
         val h = HostFollow("card h", jump)
         val all get() = arrayOf(cx, cy, w, h)
         var seen = 0L
+        /** Followed behind its window (a masked task); [handed]: the frame the window was hidden and the card shown. */
+        var masked = false
+        var handed = -1L
         /** The last shown rect's horizontal extent in window px (on screen or not). */
         var left = Float.NaN
         var right = Float.NaN
@@ -52,9 +57,6 @@ internal object CardsContinuity {
     private val cards = HashMap<Int, Card>()
     private var taskViewClass: Class<*>? = null
     private var taskIds: Method? = null
-    private var containers: Method? = null
-    private var snapshotView: Method? = null
-    private var uiState: Field? = null
     private var handlingTouch: Method? = null
     private var contentAlpha: android.util.FloatProperty<Any>? = null
     private var lastFrameTime: Field? = null
@@ -68,9 +70,7 @@ internal object CardsContinuity {
         val tv = ctx.findClass("com.android.quickstep.views.TaskView")
         taskViewClass = tv
         taskIds = tv.getMethod("getTaskIds")
-        containers = tv.getMethod("getTaskContainers")
-        snapshotView = ctx.findClass("com.android.quickstep.views.TaskContainer").getMethod("getSnapshotView")
-        uiState = ctx.findClass("com.android.quickstep.task.thumbnail.TaskThumbnailView").getDeclaredField("uiState").apply { isAccessible = true }
+        LiveCard.install(ctx)
         handlingTouch = ctx.findClass("com.android.launcher3.PagedView").getMethod("isHandlingTouch")
         @Suppress("UNCHECKED_CAST")
         contentAlpha = rv.getField("CONTENT_ALPHA").get(null) as android.util.FloatProperty<Any>
@@ -185,12 +185,6 @@ internal object CardsContinuity {
         }
     }
 
-    private fun isLive(card: View): Boolean = runCatching {
-        @Suppress("UNCHECKED_CAST")
-        val list = containers?.invoke(card) as List<Any>
-        list.any { uiState?.get(snapshotView?.invoke(it))?.javaClass?.simpleName == "LiveTile" }
-    }.getOrDefault(true)
-
     private val w = Matrix()
     private val q = Matrix()
     private val qInv = Matrix()
@@ -244,13 +238,16 @@ internal object CardsContinuity {
         var live = false
         for (i in 0 until group.childCount) {
             val card = group.getChildAt(i)
-            if (taskViewClass?.isInstance(card) == true && card.width > 0 && isLive(card)) live = true
+            if (taskViewClass?.isInstance(card) == true && card.width > 0 && LiveCard.isLive(card)) live = true
         }
         for (i in 0 until group.childCount) {
             val card = group.getChildAt(i)
             if (taskViewClass?.isInstance(card) != true) continue
             val id = (taskIds?.invoke(card) as? IntArray)?.firstOrNull() ?: -1
-            if (id < 0 || isLive(card) || card.width == 0) {
+            // Hidden behind its window until the release, which shows it where the host puts it, up to
+            // 150 px from the window: followed all along, so that step is absorbed.
+            val masked = live && LiveCard.isMasked(card)
+            if (id < 0 || !masked && LiveCard.isLive(card) || card.width == 0) {
                 if (card.animationMatrix != null) card.animationMatrix = null
                 if (id >= 0) cards.remove(id)
                 continue
@@ -274,10 +271,22 @@ internal object CardsContinuity {
                 HostFollow.Writer.ANIMATOR else HostFollow.Writer.OTHER
             val other = if (live || launching) HostFollow.Writer.ANIMATOR else HostFollow.Writer.OTHER
             val before = f.all.sumOf { it.absorbed }
-            val sx = f.cx.write(hx, t, xWriter)
-            val sy = f.cy.write(host.centerY().toDouble(), t, other)
-            val sw = f.w.write(host.width().toDouble(), t, other)
-            val sh = f.h.write(host.height().toDouble(), t, other)
+            var sx = f.cx.write(hx, t, xWriter)
+            var sy = f.cy.write(host.centerY().toDouble(), t, other)
+            var sw = f.w.write(host.width().toDouble(), t, other)
+            var sh = f.h.write(host.height().toDouble(), t, other)
+            if (f.masked && !masked) f.handed = t
+            f.masked = masked
+            if (f.handed == t) WindowVelocity.lastRect(t, HAND_NS)?.let { r ->
+                // The window it takes over from, where it was last drawn (the drag's spring and
+                // the host's own scroll offset put it up to 40 px from the hidden card).
+                f.cx.showFrom((r[0] + r[2]) / 2.0, t)
+                f.cy.showFrom((r[1] + r[3]) / 2.0, t)
+                f.w.showFrom((r[2] - r[0]).toDouble(), t)
+                f.h.showFrom((r[3] - r[1]).toDouble(), t)
+                sx = f.cx.shown(t); sy = f.cy.shown(t); sw = f.w.shown(t); sh = f.h.shown(t)
+                LauncherTrace.write("M card $id takes over from its window at ${r.joinToString(",") { "%.0f".format(it) }}")
+            }
             f.left = (sx - sw / 2).toFloat()
             f.right = (sx + sw / 2).toFloat()
             if (f.all.sumOf { it.absorbed } != before) {
@@ -285,7 +294,7 @@ internal object CardsContinuity {
             }
             val off = kotlin.math.abs(sx - hx) > 0.25 || kotlin.math.abs(sy - host.centerY()) > 0.25 ||
                 kotlin.math.abs(sw - host.width()) > 0.25 || kotlin.math.abs(sh - host.height()) > 0.25
-            if (!off) {
+            if (!off || masked) {
                 if (card.animationMatrix != null) card.animationMatrix = null
                 continue
             }
