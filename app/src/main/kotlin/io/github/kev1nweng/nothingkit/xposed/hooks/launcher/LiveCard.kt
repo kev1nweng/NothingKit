@@ -53,7 +53,9 @@ internal object LiveCard {
     /** [card] is a mask while its window is in the scene: the host shows it, elsewhere, as it hides the window. */
     fun isMasked(card: View): Boolean = runCatching { maskedOverWindow(card) && !hasLiveTile(card) }.getOrDefault(false)
 
-    private fun hasLiveTile(card: View): Boolean {
+    /** [card]'s thumbnail is a hole for its window (its picture not there yet). Not a task card: false. */
+    fun hasLiveTile(card: View): Boolean {
+        if (containers?.declaringClass?.isInstance(card) != true) return false
         @Suppress("UNCHECKED_CAST")
         val list = containers?.invoke(card) as List<Any>
         return list.any { uiState?.get(snapshotView?.invoke(it))?.javaClass?.simpleName == "LiveTile" }

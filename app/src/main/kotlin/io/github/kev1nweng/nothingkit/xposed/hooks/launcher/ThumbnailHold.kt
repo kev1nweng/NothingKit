@@ -18,7 +18,10 @@ import java.lang.reflect.Method
  * So a change from a state with a picture (snapshot, splash) to one without (uninitialized,
  * background only) is held while the view is shown: the old picture stays until a state with a
  * picture arrives (applied at once), the card is bound to another task, the view is recycled, or
- * [HOLD_MS] pass (then the held state is applied as the host asked).
+ * [HOLD_MS] pass (then the held state is applied as the host asked). The hold outlasts a swipe that
+ * cuts overview's way home: `reset()` comes at its start, the cards leave with it (≈0.9 s later).
+ *
+ * The same reset empties each card's icon and title ([holdIcon]).
  *
  * A list reload (`applyLoadPlan`) instead recycles every card into the pool (`onRecycle` sets
  * `Uninitialized` without `setState`) and binds them again, the pictures a few frames later. So
@@ -27,7 +30,7 @@ import java.lang.reflect.Method
  * turns it off.
  */
 internal object ThumbnailHold {
-    private const val HOLD_MS = 400L
+    private const val HOLD_MS = 1200L
     private const val CACHE_MS = 1000L
 
     private class Cached(val state: Any, val at: Long)
@@ -94,6 +97,7 @@ internal object ThumbnailHold {
         taskIds = tv.getMethod("getTaskIds")
         containers = tv.getMethod("getTaskContainers")
         snapshotView = ctx.findClass("com.android.quickstep.views.TaskContainer").getMethod("getSnapshotView")
+        runCatching { holdIcon(ctx, tv) }.onFailure { ctx.logError("Recents cards leaving lose their icon and title", it) }
         ctx.hookMethod(rv, "onAttachedToWindow") { chain ->
             val r = chain.proceed()
             val view = chain.thisObject as View
@@ -104,6 +108,46 @@ internal object ThumbnailHold {
                 }
             }
             r
+        }
+    }
+
+    /** Cards whose emptied icon is still to be applied, by task container: how. */
+    private val heldIcons = java.util.WeakHashMap<Any, Runnable>()
+
+    /** `cancelJobs` (from `reset()`) empties the icon chip of a card still on screen: later. */
+    private fun holdIcon(ctx: HookContext, tv: Class<*>) {
+        val set = tv.declaredMethods.single { it.name == "setIconState" && it.parameterCount == 2 }.apply { isAccessible = true }
+        ctx.deoptimize(tv.getDeclaredMethod("cancelJobs"))
+        var passing = false
+        ctx.module.hook(set).intercept { chain ->
+            val card = chain.thisObject as View
+            val container = chain.getArg(0)
+            if (!passing) heldIcons.remove(container)?.let { main.removeCallbacks(it) }
+            if (passing || container == null || chain.getArg(1) != null || !DirectorDrive.isOn() ||
+                !card.isAttachedToWindow || !card.isShown
+            ) return@intercept chain.proceed()
+            val apply = Runnable {
+                heldIcons.remove(container)
+                passing = true
+                try {
+                    runCatching { set.invoke(card, container, null) }.onFailure { LauncherHealth.violation("icon hold", it) }
+                } finally {
+                    passing = false
+                }
+            }
+            heldIcons[container] = apply
+            main.postDelayed(apply, HOLD_MS)
+            null
+        }
+        // Recycled: another task's card next.
+        ctx.hookMethod(tv, "onRecycle") { chain ->
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                (containers?.invoke(chain.thisObject) as? List<Any>)?.forEach { c ->
+                    heldIcons[c]?.let { main.removeCallbacks(it); it.run() }
+                }
+            }.onFailure { LauncherHealth.violation("icon hold recycle", it) }
+            chain.proceed()
         }
     }
 

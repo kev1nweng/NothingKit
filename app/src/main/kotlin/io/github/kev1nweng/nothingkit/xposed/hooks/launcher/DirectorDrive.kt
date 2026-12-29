@@ -145,6 +145,7 @@ internal object DirectorDrive {
         runCatching { CardsPose.install(ctx) }.onFailure { ctx.logError("Recents cards keep the host's pose (no rise, no smoothing)", it) }
         runCatching { CardsContinuity.install(ctx) }.onFailure { ctx.logError("Recents cards drawn where the host puts them (no continuity)", it) }
         runCatching { ThumbnailHold.install(ctx) }.onFailure { ctx.logError("Recents thumbnails clear as the host binds them", it) }
+        runCatching { HomeFinishFrame.install(ctx) { liveTileMethod?.invoke(it, false) } }.onFailure { ctx.logError("Recents: a cut way home can blink its card", it) }
         runCatching { RecentsFade.install(ctx) }.onFailure { ctx.logError("Recents hidden as the host sets it", it) }
         runCatching { RecentsScrollHold.install(ctx) }.onFailure { ctx.logError("Gesture window placed from a stale page layout", it) }
         runCatching { HomeQuickSwitchFade.install(ctx) }.onFailure { ctx.logError("Quick switch from home keeps the host's fade", it) }
@@ -171,7 +172,7 @@ internal object DirectorDrive {
                 null
             } else {
                 if (!below) heldLiveTile = null
-                chain.proceed()
+                if (!below && HomeFinishFrame.holdsBlur(chain.thisObject)) null else chain.proceed()
             }
         }
         runCatching { ctx.deoptimize(m) }
