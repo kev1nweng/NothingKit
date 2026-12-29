@@ -15,6 +15,10 @@ class SwipeLink {
     private var toAppCommitted = true
     private var launcherStoppedSince = NEVER
 
+    // A recents animation the host will still finish to the launcher ([oweFinish]).
+    private var finishOwedAt = NEVER
+    private var owedCommitted = false
+
     // The current app swipe.
     /** An app swipe is under way: from its start to its handler's end. */
     var active = false
@@ -38,6 +42,13 @@ class SwipeLink {
     private var takenAt = NEVER
 
     fun step(e: Event) {
+        when (e.type) {
+            Ev.LAUNCH_REQUESTED, Ev.LAUNCH_STARTED, Ev.LAUNCHER_DESTROYED, Ev.INIT -> finishOwedAt = NEVER
+            Ev.RECENTS_FINISH_COMMITTED -> owedCommitted = true
+            // Focus alone may be from before: the finish is what gives the home screen the front.
+            Ev.LAUNCHER_FOCUS -> if (e.flag && owedCommitted) finishOwedAt = NEVER
+            else -> {}
+        }
         when (e.type) {
             Ev.RECENTS_FINISH_SENT -> if (!e.flag) {
                 toAppSentAt = e.time
@@ -80,6 +91,25 @@ class SwipeLink {
             else -> {}
         }
     }
+
+    /**
+     * At [now] the host set out to finish the running recents animation to the launcher: a swipe
+     * up in overview was released home, or a masked task (camera, finance, app lock) settled in
+     * overview. It sends the finish only once a screenshot replaced the live window (made on a
+     * background thread, 3–60 ms), and WM brings the launcher to the front after that.
+     */
+    fun oweFinish(now: Long) {
+        finishOwedAt = now
+        owedCommitted = false
+    }
+
+    /**
+     * That finish is still to come: a gesture starting now is the launcher's. The host sees a
+     * recents animation still running and no live tile any more, and let the gesture continue
+     * that animation; the finish owed ended it a few ms later under the finger (a
+     * lone card with no blur or icons, its release going nowhere).
+     */
+    fun finishOwed(now: Long): Boolean = finishOwedAt != NEVER && now - finishOwedAt <= OWED_NANOS
 
     private fun forgetFinishToApp() {
         toAppSentAt = NEVER
@@ -192,6 +222,9 @@ class SwipeLink {
 
         /** How long after a finish back to an app a touch-down may still find the launcher resumed. */
         const val TAKE_WINDOW_NANOS = 600_000_000L
+
+        /** A finish owed is over within this whatever became of it. */
+        const val OWED_NANOS = 1_000_000_000L
 
         /** A touch-down's take applies to the gesture that starts within this. */
         const val TAKE_TO_START_NANOS = 400_000_000L

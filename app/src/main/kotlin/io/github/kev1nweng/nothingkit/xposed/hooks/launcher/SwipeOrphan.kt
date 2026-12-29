@@ -81,9 +81,10 @@ internal object SwipeOrphan {
             val target = (endTarget.invoke(gesture.get(h)) as? Enum<*>)?.name
             val came = hasStates.invoke(state, received) == true
             if (came) {
-                // It came and is gone, the gesture still open. In recents that is a settled state;
-                // elsewhere the end follows the finish within a few frames, so look twice.
-                if (controller.get(h) != null || target == "RECENTS") return
+                // It came and is gone, the gesture still open: also in recents, whose settled
+                // state ended the handler (above). The end follows the finish within a few
+                // frames, so look twice.
+                if (controller.get(h) != null) return
                 if (!again) {
                     main.postDelayed({
                         runCatching { check(h, velocity, true) }.onFailure { ctx.logError("Swipe without a recents animation: check failed", it) }

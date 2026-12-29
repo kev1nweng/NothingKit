@@ -1084,6 +1084,9 @@ object LauncherAnimExpoHook : Hook {
     /** While the input consumer for a new gesture is chosen after cutting a recents launch short. */
     private var cuttingLaunch = false
 
+    /** While the host chooses the input consumer for a new gesture. */
+    private var choosingConsumer = false
+
     private lateinit var cachedInfo: Class<*>
 
     /** Gives [gesture] a running task list with [task] on top (the rest as cached). */
@@ -1121,7 +1124,10 @@ object LauncherAnimExpoHook : Hook {
             if (set == null || !set.isRunning) {
                 // Row 4 of the overlap table (SwipeOverlap): right after a finish back to the app,
                 // the gesture is the app's, taken the way a cut launch's is.
-                if (!SwipeOverlap.take(chain.args[5], android.os.SystemClock.uptimeNanos())) return@intercept chain.proceed()
+                if (!SwipeOverlap.take(chain.args[5], android.os.SystemClock.uptimeNanos())) {
+                    choosingConsumer = true
+                    return@intercept try { chain.proceed() } finally { choosingConsumer = false }
+                }
                 cutUntil = android.os.SystemClock.uptimeMillis() + 1000
                 cuttingLaunch = true
                 return@intercept try {
@@ -1149,7 +1155,50 @@ object LauncherAnimExpoHook : Hook {
         }
         val resumed = ctx.findClass("com.android.quickstep.BaseActivityInterface").getDeclaredMethod("isResumed")
         for (m in listOf(liveTile, toLauncher, resumed)) {
-            ctx.module.hook(m).intercept { chain -> if (cuttingLaunch) false else chain.proceed() }
+            ctx.module.hook(m).intercept { chain ->
+                when {
+                    cuttingLaunch -> false
+                    // SwipeLink.finishOwed: the launcher's consumer, as while a gesture animates to it.
+                    m === toLauncher && choosingConsumer && DirectorShadow.swipe.finishOwed(android.os.SystemClock.uptimeNanos()) -> {
+                        LauncherTrace.log { "consumer: the recents animation is about to be finished, the launcher takes the gesture" }
+                        true
+                    }
+                    else -> chain.proceed()
+                }
+            }
+        }
+        // A swipe up in overview released home, its recents animation still to be finished.
+        val toHome = ctx.findClass("com.android.launcher3.uioverrides.touchcontrollers.NavBarToHomeTouchController")
+        val homeLauncher = toHome.getDeclaredField("mLauncher").apply { isAccessible = true }
+        val recentsPanel = ctx.findClass("com.android.launcher3.Launcher").getMethod("getOverviewPanel")
+        val toHomeController = ctx.findClass("com.android.quickstep.views.RecentsView").getMethod("getRecentsAnimationController")
+        val goingHome = ctx.findClass("com.android.quickstep.views.RecentsView").declaredMethods
+            .filter { it.name == "switchToScreenshot" && it.parameterCount == 2 }
+        var draggingEnd = false
+        ctx.module.hook(toHome.declaredMethods.single { it.name == "onDragEnd" && it.parameterCount == 1 }).intercept { chain ->
+            draggingEnd = runCatching {
+                toHomeController.invoke(recentsPanel.invoke(homeLauncher.get(chain.thisObject))) != null
+            }.onFailure { ctx.logError("Overview to home: recents animation unknown", it) }.getOrDefault(false)
+            try { chain.proceed() } finally { draggingEnd = false }
+        }
+        // A masked task (camera, finance, app lock) settled in overview: the same, right away.
+        val handler = ctx.findClass("com.android.quickstep.AbsSwipeUpHandler")
+        val masked = handler.getDeclaredMethod("isNeedFinishLiveTileWindow").apply { isAccessible = true }
+        ctx.hookMethod(handler, "finishCurrentTransitionToRecents") { chain ->
+            runCatching {
+                if (masked.invoke(chain.thisObject) == true) {
+                    LauncherTrace.log { "masked task settled in overview, its recents animation about to be finished" }
+                    DirectorShadow.swipe.oweFinish(android.os.SystemClock.uptimeNanos())
+                }
+            }.onFailure { ctx.logError("Recents: a masked task's owed finish unknown", it) }
+            chain.proceed()
+        }
+        // Only the release that goes home asks for the screenshot.
+        goingHome.forEach { m ->
+            ctx.module.hook(m).intercept { chain ->
+                if (draggingEnd) DirectorShadow.swipe.oweFinish(android.os.SystemClock.uptimeNanos())
+                chain.proceed()
+            }
         }
         cachedInfo = ctx.findClass("com.android.quickstep.TopTaskTracker\$CachedTaskInfo")
         // AnonymousClass9's rest state after WM's finish (the posting lambda and the posted one).

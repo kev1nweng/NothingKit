@@ -45,6 +45,27 @@ class SwipeLinkTest {
         assertFalse("an app swipe of the host's own since", u.takesAfterFinishToApp(300 * ms, true, false))
     }
 
+    /** The momentum trace at 832088–832119: home from overview, a third swipe before the owed finish. */
+    @Test
+    fun aGestureWhileOverviewIsLeftForHomeIsTheLaunchers() {
+        val s = SwipeLink()
+        assertFalse(s.finishOwed(0))
+        s.oweFinish(88 * ms)
+        assertTrue("the finish is still owed", s.finishOwed(93 * ms))
+        s.at(97, Ev.RECENTS_FINISH_SENT, flag = true)
+        s.at(100, Ev.LAUNCHER_FOCUS, flag = true)
+        assertTrue("sent, not committed", s.finishOwed(105 * ms))
+        s.at(119, Ev.RECENTS_FINISH_COMMITTED)
+        assertTrue("committed, the home screen not in front yet", s.finishOwed(125 * ms))
+        s.at(134, Ev.LAUNCHER_FOCUS, flag = true)
+        assertFalse(s.finishOwed(135 * ms))
+        s.oweFinish(200 * ms)
+        s.at(210, Ev.LAUNCH_STARTED)
+        assertFalse("an app was launched since", s.finishOwed(220 * ms))
+        s.oweFinish(300 * ms)
+        assertFalse("never for long", s.finishOwed(1400 * ms))
+    }
+
     @Test
     fun aTakenGestureKeepsItsHoldAndUsesTheFinishUp() {
         val s = SwipeLink()
