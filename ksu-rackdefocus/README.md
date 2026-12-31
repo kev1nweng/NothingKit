@@ -40,6 +40,11 @@ Every site is found by content (stock shader text, the kScales floats, the clamp
 pattern inside the function named by the binary's MiniDebugInfo) and must match exactly once, or
 nothing is written.
 
+Two compiler outputs are known: Phone (3) and Phone (3a) Lite (MediaTek). They differ at the depth
+clamp (nine instructions between the constant and its `fminnm`), the stretch uniforms (another
+schedule and stack layout, `STRETCH_VARIANTS`) and the stretch buffer check. Phone (3a) Lite is
+checked statically only: the patched code has not run on a device.
+
 ## Install
 
 ```sh

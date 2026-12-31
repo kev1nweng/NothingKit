@@ -116,6 +116,57 @@ def fmov_imm(insn):
 IMM_1_0, IMM_2_5, IMM_3_0, IMM_3_5, IMM_10_0 = 0x70, 0x04, 0x08, 0x0C, 0x24
 
 
+# Step 6, per compiler output: (build, [(stock instruction, replacement or None to keep)]).
+# Both leave: radius in uInverseDistanceStretchedX, crop left / top in uInverseDistanceStretchedY /
+# uDistanceStretchedY, maxAmountX in uDistanceStretchedX, mappedChildBounds right / bottom in
+# uDistDiffX / Y. x20 = the effect, at LayerSettings + 0x2a8.
+NOP = 0xD503201F
+SUB_X9 = 0xD10A2289  # sub x9, x20, #0x288 (LayerSettings + 0x20)
+LDR_RADIUS = 0xBD405130  # ldr s16, [x9, #0x50]
+LDR_AMOUNT = 0xBD401282  # ldr s2, [x20, #0x10] (maxAmountX)
+LDP_CROP = 0x2D510D31  # ldp s17, s3, [x9, #0x88] (left, top)
+STRETCH_VARIANTS = [
+    ("Phone (3)", [
+        (0x2D401A85, None),  # ldp s5, s6, [x20]
+        (0x2D3E03A1, None),  # stp s1, s0, [x29, #-0x10]
+        (0x52A7F008, SUB_X9),  # mov w8, #1.0
+        (0xB81E43A8, LDR_RADIUS),  # stur w8, [x29, #-0x1c]
+        (0x1E242842, LDR_AMOUNT),  # fadd s2, s2, s4
+        (0x1E242863, LDP_CROP),  # fadd s3, s3, s4
+        (0x2D3F17A6, None),  # stp s6, s5, [x29, #-8]
+        (0xB90023E8, 0xBD0023F1),  # str w8, [sp, #0x20] → str s17
+        (0x1E221882, 0xBD402280),  # fdiv s2 → ldr s0, [x20, #0x20] (right)
+        (0x1E231883, 0xBD402681),  # fdiv s3 → ldr s1, [x20, #0x24] (bottom)
+        (0x2D431E84, None),  # ldp s4, s7, [x20, #0x18]
+        (0xAA1603F4, None),  # mov x20, x22
+        (0xF8408E88, None),  # ldr x8, [x20, #8]!
+        (0x1E251884, None),  # fdiv s4, s4, s5
+        (0x1E3E1005, None),  # fmov s5, #-1.0
+        (0x1E252840, 0xBC1E43B0),  # fadd s0 → stur s16, [x29, #-0x1c]
+        (0x1E252861, NOP),  # fadd s1
+    ]),
+    ("Phone (3a) Lite", [
+        (0x2D3D03A1, None),  # stp s1, s0, [x29, #-0x18]
+        (0x2D401A85, None),  # ldp s5, s6, [x20]
+        (0x1E3E1000, 0xBD402281),  # fmov s0 → ldr s1, [x20, #0x20] (right): x20 moves on below
+        (0x52A7F008, SUB_X9),  # mov w8, #1.0
+        (0x1E242842, LDR_AMOUNT),  # fadd s2, s2, s4
+        (0x1E242863, LDP_CROP),  # fadd s3, s3, s4
+        (0x2D3E17A6, None),  # stp s6, s5, [x29, #-0x10]
+        (0xB81DC3A8, LDR_RADIUS),  # stur w8, [x29, #-0x24]
+        (0x1E221882, 0xBC1DC3B0),  # fdiv s2 → stur s16, [x29, #-0x24]
+        (0xB9002BE8, 0xBD002BF1),  # str w8, [sp, #0x28] → str s17
+        (0x1E231883, 0xBD402680),  # fdiv s3 → ldr s0, [x20, #0x24] (bottom: the other order here)
+        (0x2D431E84, None),  # ldp s4, s7, [x20, #0x18]
+        (0xAA1603F4, None),  # mov x20, x22
+        (0x1E202841, NOP),  # fadd s1
+        (0xF8408E88, None),  # ldr x8, [x20, #8]!
+        (0x1E251884, None),  # fdiv s4, s4, s5
+        (0x1E202860, NOP),  # fadd s0
+    ]),
+]
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -204,9 +255,13 @@ def main():
         for k, w in enumerate(window):
             g = fmov_imm(w)
             if fdiv and g and g[0] == IMM_3_0:
-                after = insns[i + 1 + k + 1:i + 1 + k + 3]
-                if any(a & 0xFFE0FC00 == 0x1E207800 for a in after):  # fminnm Sd, Sn, Sm
-                    sites.append(i + 1 + k)
+                # Phone (3a) Lite's build schedules nine unrelated instructions in between.
+                for a in insns[i + 1 + k + 1:i + 1 + k + 13]:
+                    if a & 0xFC000000 == 0x94000000:  # bl: the constant doesn't survive a call
+                        break
+                    if a & 0xFFE0FC00 == 0x1E207800 and g[1] in ((a >> 5) & 0x1F, (a >> 16) & 0x1F):
+                        sites.append(i + 1 + k)  # fminnm Sd, Sn, Sm reading it
+                        break
     if len(sites) != 1:
         fail(f"filter depth clamp: {len(sites)} candidates")
     at = base + 4 * sites[0]
@@ -258,34 +313,15 @@ def main():
     gva, gsize = symbol(bytes(elf), b"_ZN7android12renderengine4skia20StretchShaderFactory14createSkShaderE")
     gbase = vaddr_to_offset(elf, gva)
     ginsns = [struct.unpack_from("<I", elf, gbase + 4 * i)[0] for i in range(gsize // 4)]
-    stock_seq = [0x1E242842, 0x1E242863, None, None, 0x1E221882, 0x1E231883]  # fadd s2/s3 …, fdiv s2/s3
-    hits = [i for i in range(len(ginsns) - 12)
-            if ginsns[i - 4] == 0x2D401A85  # ldp s5, s6, [x20]
-            and all(w is None or ginsns[i + k] == w for k, w in enumerate(stock_seq))
-            and ginsns[i + 11] == 0x1E252840 and ginsns[i + 12] == 0x1E252861]  # fadd s0/s1, s2/s3, s5
+    hits = [(i, v) for v in STRETCH_VARIANTS for i in range(len(ginsns) - len(v[1]) + 1)
+            if all(ginsns[i + k] == old for k, (old, _) in enumerate(v[1]))]
     if len(hits) != 1:
         fail(f"createSkShader uniform math: {len(hits)} candidates")
-    i = hits[0]
-    if ginsns[i - 2] != 0x52A7F008 or ginsns[i - 1] != 0xB81E43A8 or ginsns[i + 3] != 0xB90023E8:
-        fail("createSkShader: the 1.0 stores aren't where expected")  # mov w8, #1.0; stur / str w8
-    # Also the layer's own rounded-corner state (LayerSettings: positionTransform at +0x20, read as
-    # such by drawLayersInternal's canvas concat; gui::CornerRadii roundedCornersRadius at +0x60,
-    # its first radius' x at +0x70 (getBoundsAndClip and the has-radii test read +0x10 of it);
-    # FloatRect roundedCornersCrop at +0xa8; the effect at +0x2a8, right after
-    # blurRegionTransform at +0x268): SurfaceFlinger maps a layer's corner radius and crop into
-    # each descendant's own px, which the shader turns into the descendant's scale and offset
-    # under the stretched layer (sf_genie.sksl). They replace the constants
-    # uInverseDistanceStretchedX/Y (1.0) and maxAmountY: uInverseDistanceStretchedX = radius,
-    # uInverseDistanceStretchedY = crop left, uDistanceStretchedY = crop top.
-    for k, w in ((-2, 0xD10A2289),  # sub x9, x20, #0x288 (LayerSettings + 0x20)
-                 (-1, 0xBD405130),  # ldr s16, [x9, #0x50] (radius x)
-                 (0, 0xBD401282),  # ldr s2, [x20, #0x10] (maxAmountX)
-                 (1, 0x2D510D31),  # ldp s17, s3, [x9, #0x88] (crop left, top)
-                 (3, 0xBD0023F1),  # str s17, [sp, #0x20]
-                 (4, 0xBD402280), (5, 0xBD402681),  # ldr s0 / s1, [x20, #0x20 / 0x24] (right, bottom)
-                 (11, 0xBC1E43B0),  # stur s16, [x29, #-0x1c]
-                 (12, 0xD503201F)):  # nop
-        struct.pack_into("<I", elf, gbase + 4 * (i + k), w)
+    i, (stretch_build, code) = hits[0]
+    stretch_at = gva + 4 * i
+    for k, (old, new) in enumerate(code):
+        if new is not None:
+            struct.pack_into("<I", elf, gbase + 4 * (i + k), new)
 
     # 7. LayerSnapshotBuilder::updateSnapshot: a child takes its parent's stretch only when its
     #    clientChanges has eStretchChanged, inherited through AFFECTS_CHILDREN, which lacks it, so a
@@ -319,9 +355,11 @@ def main():
 
     # 8. SkiaRenderEngine::createRuntimeEffectShader applies the stretch only to layers with a
     #    buffer, so a window's solid color layers (a SurfaceView's "Background for …") stayed an
-    #    undeformed rect behind the genie. Drops the buffer check before the stretch:
-    #    `ldur x8, [x29, #-0x48]` (buffer); `str x22, [x19]`; `cbz x8, skip`; `ldr x8, [x20]`
-    #    (shader); `cbz x8` → the first cbz becomes a nop. Color layers then also reach the edge
+    #    undeformed rect behind the genie. Drops the buffer check before the stretch.
+    #    Phone (3): `ldur x8, [x29, #-0x48]` (buffer); `str x22, [x19]`; `cbz x8, skip`;
+    #    `ldr x8, [x20]` (shader); `cbz x8`. Phone (3a) Lite: `ldr x10, [sp, #0x128]` (buffer);
+    #    `ldr x9, [x20]` (shader); `cbz x10, skip`; `cbz x9, skip`; `ldr s0, [x25, #0x2b0]`.
+    #    The buffer's cbz becomes a nop. Color layers then also reach the edge
     #    extension shader, which only moves sample points: a solid color stays the same.
     rva, rsize = symbol(bytes(elf), b"_ZN7android12renderengine4skia16SkiaRenderEngine25createRuntimeEffectShaderE")
     rbase = vaddr_to_offset(elf, rva)
@@ -331,6 +369,13 @@ def main():
               and rinsns[i - 2] == 0xF85B83A8  # ldur x8, [x29, #-0x48]
               and rinsns[i + 1] == 0xF9400288  # ldr x8, [x20]
               and rinsns[i + 2] & 0xFF00001F == 0xB4000008]
+    checks += [i for i in range(2, len(rinsns) - 2)
+               if rinsns[i] & 0xFF00001F == 0xB400000A  # cbz x10
+               and rinsns[i - 2] == 0xF94097EA  # ldr x10, [sp, #0x128]
+               and rinsns[i - 1] == 0xF9400289  # ldr x9, [x20]
+               and rinsns[i + 1] & 0xFF00001F == 0xB4000009  # cbz x9, to the same place
+               and (rinsns[i + 1] >> 5) & 0x7FFFF == ((rinsns[i] >> 5) & 0x7FFFF) - 1
+               and rinsns[i + 2] == 0xBD42B320]  # ldr s0, [x25, #0x2b0] (the stretch vector)
     if len(checks) != 1:
         fail(f"stretch buffer check: {len(checks)} candidates")
     struct.pack_into("<I", elf, rbase + 4 * checks[0], 0xD503201F)
@@ -368,7 +413,7 @@ def main():
     Path(sys.argv[2]).write_bytes(elf)
     print(f"patched: shaders, kScales, depth clamp at {va + 4 * sites[0]:#x}, "
           f"edge clamp at {', '.join(hex(offset_to_vaddr(elf, t)) for t in tiles)}, "
-          f"cache limit at {cva + 4 * limits[0]:#x}, stretch uniforms at {gva + 4 * hits[0]:#x}, "
+          f"cache limit at {cva + 4 * limits[0]:#x}, stretch uniforms ({stretch_build}) at {stretch_at:#x}, "
           f"child mask {val:#x} at {uva + 4 * k:#x}, color stretch at {rva + 4 * checks[0]:#x}, "
           f"corner inheritance at {', '.join(hex(uva + 4 * i) for i, _ in corner_sites)}")
 
