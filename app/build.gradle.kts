@@ -22,8 +22,8 @@ android {
         // Nothing OS 4.x is Android 16; keep a little headroom below that.
         minSdk = 34
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.6.4"
+        versionCode = 14
+        versionName = "0.6.5"
         // DexKit's native library: Nothing phones are arm64 only.
         ndk { abiFilters += "arm64-v8a" }
     }
