@@ -246,4 +246,4 @@ service; hooks read the same group in the target process.
 
 ## License
 
-To be decided.
+NothingKit is licensed under the [GNU General Public License v3.0](LICENSE).

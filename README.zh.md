@@ -235,4 +235,4 @@ app/src/main/
 
 ## 许可
 
-待定。
+NothingKit 以 [GNU 通用公共许可证第 3 版（GPL-3.0）](LICENSE) 发布。
